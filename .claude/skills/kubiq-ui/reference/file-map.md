@@ -34,6 +34,8 @@ Re-exports live in `state/mod.rs`; the work's own records are **not** re-exporte
 | `git.rs` | The Git screen's view of a repository. Owns `SIDEBAR_WIDTH`, `CHANGES_WIDTH`, `DIFF_HEIGHT`, `LANE_PITCH` |
 | `image_edit.rs` | The buffer behind an annotated-capture tab (`ImageEdit`, `EditOp`, `ImageTool`, `ShapeKind`) |
 | `layout.rs` | Where the graph puts things, kept apart from what they are |
+| `pack.rs` | Boxes against a frame: packing, trees, free room and separation, for every level of the Teams graph |
+| `route.rs` | The path of a connector round the blocks in its way |
 | `logs.rs` | The console's subsystem, level floor, and whether it follows the tail |
 | `nav.rs`, `nav/text.rs` | Where the user is, as a value (`Destination`, `Locus`, `View`); and that value as text |
 | `navigator.rs` | The ⌘K navigator: one field over everywhere the window can go |
@@ -97,7 +99,7 @@ this far: a pane is an ID, a title, and an emulator reading one end of the bus.
 | `code_nav.rs` | Go to definition and find occurrences, in the file and across the project: the buffer's `show_document` hook, the nav family's requests (`FindDefinition`, `FindReferences`, `ProjectSymbols`, `CancelNav`) and replies (`receive_nav`), the syntax hints, the popover's state changes, the References panel's mutators, the outline's right-click menu, `go_to_symbol`, one history entry for each jump |
 | `tests.rs`, `discovery.rs`, `exec.rs` | The `Tests`, `Discovery` and `Exec` families: the requests, the receivers for the host's events, and the actions of the test explorer, the discovery view and Settings → Execution |
 | `git.rs` | The Git screen |
-| `browser.rs` | The browser tab's lifecycle, the drain of the page's events, and the API the `kubiq-browser` handler calls |
+| `browser.rs` | The browser tab's lifecycle, the drain of the page's events, and the API the `kubiq-browser` handler calls. `browser/space.rs` runs the command of a space, with the check of the origin in the script of the page (`D323`) |
 | `api/` | API mode's behaviour — `mod.rs` (the requests and the answers), `tab.rs`, `settings.rs`, `widgets.rs` |
 | `db/` | DB mode's behaviour — `mod.rs` (every `Db*` request has one sender here; `receive_db` is called from `wire.rs`), `explorer.rs`, `table.rs`, `sql.rs`, `settings.rs` (the connection form, Test, New database) |
 | `graph.rs`, `board.rs` | Orchestration and the tasks board |
@@ -149,6 +151,7 @@ process, a path on disk or a file descriptor.
 | `api/` | API mode — `explorer.rs` (the APIs section), `tab.rs` with `request.rs`, `response.rs`, `tables.rs`; `environment.rs`, `dialogs.rs`, `settings.rs` |
 | `db/` | DB mode — `mod.rs` (the empty centre page), `explorer.rs` (the tree panel and password prompt), `table.rs` with `grid.rs`, `cell_input.rs`, `json.rs`; `sql.rs` with `results.rs`, `plan.rs`; `conn_form.rs`, `settings.rs` (the Databases section body), `keys.rs` (actions and bindings in the `DbTable`/`DbSql` contexts) |
 | `stats.rs` | The Control screen |
+| `spaces/` | The spaces of the window. The dialogs of Kubiq are `pick.rs` (a selection, a secret, a site), `setup.rs` (the start of an agent) and `step.rs` (the text of a confirm), and `overlay.rs` draws the consent card |
 | `sink/` | The kitchen sink — `style.rs` is **the style reference: every token, surface, control and field on one page**, and where every new kit primitive gets its specimen. Also `docs.rs`, `files.rs`, `project.rs`, `settings.rs`, `messages.rs` |
 | `settings.rs` | Application settings over the window: a nav, a column of rows, one `kit::settings::dialog` frame. The largest UI module |
 | `agent_definitions.rs` | The Agent definitions section: one renderer, a `record_list` with a drill-in editor, for the application settings and for a project's |

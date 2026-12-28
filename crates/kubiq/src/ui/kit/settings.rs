@@ -170,12 +170,41 @@ pub struct DialogSpec {
     /// A line under the title (the project's path, elided), if any.
     pub subtitle: Option<AnyElement>,
     pub on_close: OnClick,
+    /// The size the user dragged the dialog to (`UiSettings::settings_size`).
+    pub size: Option<(f32, f32)>,
+    /// The corner grip ([`resize_grip`]). `None` is a dialog that does not resize.
+    pub grip: Option<AnyElement>,
+}
+
+/// The corner a settings dialog is resized by. A double click puts the design size back. The drag
+/// is followed on the overlay's full-window layer, so a pointer that leaves the corner keeps it.
+pub fn resize_grip(
+    id: &str,
+    on_down: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    div()
+        .id(ElementId::Name(format!("{id}-grip").into()))
+        .absolute()
+        .bottom(px(0.))
+        .right(px(0.))
+        .size(px(16.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor(gpui::CursorStyle::ResizeUpLeftDownRight)
+        .child(
+            gpui_component::Icon::new(IconName::ResizeCorner)
+                .with_size(gpui_component::Size::XSmall)
+                .text_color(theme::text_faint()),
+        )
+        .on_mouse_down(gpui::MouseButton::Left, on_down)
+        .into_any_element()
 }
 
 /// The frame **both** settings dialogs draw: the header ([`theme::SETTINGS_HEADER_HEIGHT`] high,
 /// the close an `icon_button` "Close (Esc)") over the body `split` builds — a [`settings_split`].
 ///
-/// The size is the design size, or the window less [`theme::SETTINGS_DIALOG_MARGIN`] when the
+/// The size is [`DialogSpec::size`], or the design size, or the window less [`theme::SETTINGS_DIALOG_MARGIN`] when the
 /// window is smaller (D12), so the body never scrolls sideways. `split` is called after the frame
 /// has published the body's height ([`theme::set_detail_height`]), which is what every
 /// [`detail_page`] and [`section_page`] in it is sized by.
@@ -185,12 +214,12 @@ pub fn dialog(
     split: impl FnOnce() -> AnyElement,
 ) -> gpui::Stateful<gpui::Div> {
     let viewport = window.viewport_size();
-    let (width, height) =
-        theme::settings_dialog_size(f32::from(viewport.width), f32::from(viewport.height));
-    theme::set_detail_height(Some(theme::dialog_detail_height(
+    let (width, height) = theme::settings_dialog_size(
+        f32::from(viewport.width),
         f32::from(viewport.height),
-        0.,
-    )));
+        spec.size,
+    );
+    theme::set_detail_height(Some(theme::detail_height_in(height)));
     let id = spec.id;
     let on_close = spec.on_close;
     let title = div()
@@ -226,6 +255,7 @@ pub fn dialog(
         ));
     div()
         .id(ElementId::Name(format!("{id}-dialog").into()))
+        .relative()
         .w(px(width))
         .h(px(height))
         .flex()
@@ -237,6 +267,7 @@ pub fn dialog(
         .shadow_lg()
         .child(header)
         .child(split())
+        .children(spec.grip)
 }
 
 /// One run of nav rows in a [`settings_split`], under an optional group label.

@@ -38,7 +38,7 @@ use super::work::WorkProjection;
 
 pub use super::layout::{
     Algo, CARD_WIDTH, GROUP_LABEL, GROUP_PAD, Layout, RING_PAD, Rings, SUB_BOX, SUB_GAP,
-    SUB_HEIGHT, SUB_WIDTH, TEAMS_CARD_HEIGHT, fence, sub_slot,
+    SUB_HEIGHT, SUB_WIDTH, TEAMS_CARD_HEIGHT, VIEW_ASPECT, View, fence, sub_slot, union,
 };
 
 /// The work this mode draws: the host's projection, narrowed to the agents this window actually
@@ -245,12 +245,9 @@ pub struct TeamsView {
     seated: HashSet<(AgentId, bool)>,
     /// The overall agents that the user moved. They stay where they are until a relayout.
     moved: HashSet<AgentId>,
-    /// The pan that the last [`Self::seat_overall`] asked for. A pan that is not this one is the
-    /// user's own.
-    home: (f32, f32),
 
     /// Where the work is drawn. Thrown away and recomputed whole by `relayout`, and topped up one
-    /// arriving card at a time by `Layout::place_new`.
+    /// arriving card at a time by `Layout::place_new_in`.
     pub layout: Layout,
     /// Which arrangement `relayout` and `absorb_new` compute. The window's own fact, like zoom —
     /// it is not sent anywhere, and nothing outside this window has an opinion about it.
@@ -292,6 +289,14 @@ pub struct TeamsView {
     /// The frame's `(x, y, w, h)` in window coordinates, as the last paint saw it. Written by the
     /// view's grid layer, read by [`Self::to_canvas`] — the one screen-to-canvas conversion.
     pub frame: Rc<Cell<(f32, f32, f32, f32)>>,
+    /// Whether the canvas keeps its whole content in the frame by itself. On until the user pans,
+    /// zooms or drags something, and on again after Fit, Rearrange or a pick of an arrangement.
+    pub follow: bool,
+    /// Whether [`Self::settle_view`] has laid the graph out for the frame it is drawn in. The work
+    /// arrives before the first paint, so the first arrangement cannot know the frame.
+    opened: bool,
+    /// The rings changed since the arrangement last made room for them.
+    pub crowded: bool,
     pub selection: Option<TeamsSelection>,
     pub tab: TeamsInspectorTab,
     pub tasks_open: bool,
@@ -306,6 +311,11 @@ pub struct TeamsView {
     /// this module learning what a transcript is. Refreshed by the window each frame, in
     /// `settle_teams`.
     pub rings: HashMap<AgentId, Vec<String>>,
+    /// Which project each session is in, under the window span. The arrangement keeps the
+    /// sessions of one project together and the projects apart. Empty is one project, which is
+    /// what the project span draws. Written by the window with the merged projection, because
+    /// the projection itself does not say whose a session is.
+    pub projects: HashMap<SessionId, ProjectId>,
 
     pub carry: Option<TeamsCarry>,
     pub sand: Vec<TeamsGrain>,
@@ -320,7 +330,6 @@ impl Default for TeamsView {
             span: TeamsSpan::Project,
             seated: HashSet::new(),
             moved: HashSet::new(),
-            home: (0.0, 0.0),
             layout: Layout::default(),
             algo: Algo::default(),
             sessions: Vec::new(),
@@ -329,12 +338,16 @@ impl Default for TeamsView {
             zoom: 0.8,
             pan: (0.0, 0.0),
             frame: Rc::new(Cell::new((0.0, 0.0, 0.0, 0.0))),
+            follow: true,
+            opened: false,
+            crowded: false,
             // Nothing is selected until there is something to select; the window points the
             // selection at the first agent the moment the work arrives.
             selection: None,
             tab: TeamsInspectorTab::Chat,
             tasks_open: false,
             rings: HashMap::new(),
+            projects: HashMap::new(),
             carry: None,
             sand: Vec::new(),
         }
@@ -342,9 +355,14 @@ impl Default for TeamsView {
 }
 
 /// The zoom range and the step the toolbar's `−` and `+` move in.
-pub const ZOOM_MIN: f32 = 0.25;
+pub const ZOOM_MIN: f32 = 0.1;
 pub const ZOOM_MAX: f32 = 4.0;
 pub const ZOOM_STEP: f32 = 0.1;
+
+/// What [`TeamsView::fit`] leaves clear on each side of the frame, in screen pixels.
+pub const FIT_PAD: f32 = 28.0;
+/// The closest [`TeamsView::fit`] zooms in: a small graph is centred at its own size, not enlarged.
+pub const FIT_MAX: f32 = 1.0;
 
 impl TeamsView {
     /// The window's own view, over every project that it holds.
@@ -391,14 +409,16 @@ impl TeamsView {
             .place_agent(id, (at.0 - origin.0, at.1 - origin.1));
     }
 
-    /// Throw the arrangement away and compute it again from the records, in the chosen algorithm.
+    /// Throw the arrangement away and compute it again from the records, in the chosen algorithm,
+    /// for the frame the canvas is drawn in.
     pub fn relayout(&mut self, work: &WorkProjection) {
-        self.layout = Layout::auto(
+        self.layout = Layout::auto_in(
             &self.packed(work),
             &work.tasks,
             self.algo,
             &self.ring_counts(),
             (CARD_WIDTH, TEAMS_CARD_HEIGHT),
+            &self.view(),
         );
         self.seated.clear();
         self.moved.clear();
@@ -421,7 +441,7 @@ impl TeamsView {
     /// row along. Cards usually arrive one at a time, and an overall agent can be the first of
     /// them, so the row follows the fences until the user moves it.
     ///
-    /// The row ends up above the canvas origin. The pan moves with it, unless the user panned.
+    /// The row ends up above the canvas origin, and [`Self::fit`] brings it into the frame.
     fn seat_overall(&mut self, work: &WorkProjection) {
         if self.span != TeamsSpan::Window {
             return;
@@ -473,15 +493,6 @@ impl TeamsView {
         } else {
             (LAYOUT_MARGIN, LAYOUT_MARGIN + tall)
         };
-
-        let home = (
-            ((LAYOUT_MARGIN - x) * self.zoom).max(0.0),
-            ((LAYOUT_MARGIN - (bottom - tall)) * self.zoom).max(0.0),
-        );
-        if self.pan == self.home {
-            self.pan = home;
-        }
-        self.home = home;
 
         for (id, size, lead) in row {
             self.layout
@@ -536,18 +547,70 @@ impl TeamsView {
     }
 
     /// Give an arriving card a place, and leave every placed card alone — the "topped up" path
-    /// `relayout` is not: a card the user has not seen yet gets slotted in by the chosen algorithm,
-    /// nothing already on the canvas moves. Forwards to [`Layout::place_new`] so no caller outside
-    /// this module has to know which algorithm is current.
+    /// `relayout` is not: a card the user has not seen yet goes into free room near its relatives,
+    /// and nothing already on the canvas moves unless the arrival grew a container into its
+    /// neighbour. Forwards to [`Layout::place_new_in`] so no caller outside this module has to
+    /// know which algorithm is current.
     pub fn absorb_new(&mut self, work: &WorkProjection) {
-        self.layout.place_new(
+        let rings = self.ring_counts();
+        let view = View {
+            aspect: self.aspect(),
+            projects: Some(&self.projects),
+        };
+        self.layout.place_new_in(
             &self.packed(work),
             &work.tasks,
             self.algo,
-            &self.ring_counts(),
+            &rings,
             (CARD_WIDTH, TEAMS_CARD_HEIGHT),
+            &view,
         );
         self.seat_overall(work);
+    }
+
+    /// Give the rings and the containers that grew their room back, and answer whether anything
+    /// moved. What the window calls when [`Self::rings`] changed: a ring grows long after its card
+    /// was placed. Forwards to [`Layout::make_room`], which moves the least that clears a clash
+    /// and nothing where there is none.
+    pub fn make_room(&mut self, work: &WorkProjection) -> bool {
+        let rings = self.ring_counts();
+        let view = View {
+            aspect: self.aspect(),
+            projects: Some(&self.projects),
+        };
+        let moved = self.layout.make_room(
+            &self.packed(work),
+            &work.tasks,
+            self.algo,
+            &rings,
+            (CARD_WIDTH, TEAMS_CARD_HEIGHT),
+            &view,
+        );
+        // The row of the overall agents stands above the fences where they are now.
+        if moved {
+            self.seated.clear();
+            self.seat_overall(work);
+        }
+        moved
+    }
+
+    /// The shape of the frame the canvas is drawn in, width over height. [`VIEW_ASPECT`] until a
+    /// paint has measured the frame.
+    pub fn aspect(&self) -> f32 {
+        let (_, _, wide, tall) = self.frame.get();
+        if wide > 1.0 && tall > 1.0 {
+            wide / tall
+        } else {
+            VIEW_ASPECT
+        }
+    }
+
+    /// What the arrangement is told about this canvas: the frame's shape and the projects.
+    fn view(&self) -> View<'_> {
+        View {
+            aspect: self.aspect(),
+            projects: Some(&self.projects),
+        }
     }
 
     /// How many delegates each card wears, which is all the arrangement needs of them.
@@ -844,8 +907,70 @@ impl TeamsView {
         (frame.2 / 2.0, frame.3 / 2.0)
     }
 
+    /// The rectangle round everything the canvas draws, `(x, y, w, h)` at 100% zoom: every visible
+    /// card with its ring and its fence, and every task container. `None` for an empty canvas.
+    pub fn drawn_bounds(&self, work: &WorkProjection) -> Option<(f32, f32, f32, f32)> {
+        let mut rects: Vec<(f32, f32, f32, f32)> = work
+            .agents
+            .iter()
+            .filter(|agent| self.visible(agent))
+            .map(|agent| self.solo_bounds(agent.id, self.at(agent)))
+            .collect();
+        if rects.is_empty() {
+            return None;
+        }
+        rects.extend(
+            work.tasks
+                .iter()
+                .filter_map(|task| self.bounds_of(work, task.id)),
+        );
+        Some(union(&rects))
+    }
+
+    /// Zoom and pan so that everything drawn is in the frame, centred. A frame that no paint has
+    /// measured yet, or an empty canvas, changes nothing.
+    pub fn fit(&mut self, work: &WorkProjection) {
+        let (_, _, wide, tall) = self.frame.get();
+        let Some((x, y, w, h)) = self.drawn_bounds(work) else {
+            return;
+        };
+        if wide <= 0.0 || tall <= 0.0 {
+            return;
+        }
+        let room = (
+            (wide - FIT_PAD * 2.0).max(1.0),
+            (tall - FIT_PAD * 2.0).max(1.0),
+        );
+        self.zoom = (room.0 / w).min(room.1 / h).clamp(ZOOM_MIN, FIT_MAX);
+        self.pan = (
+            (wide - w * self.zoom) / 2.0 - x * self.zoom,
+            (tall - h * self.zoom) / 2.0 - y * self.zoom,
+        );
+    }
+
+    /// Bring the arrangement and the view in step with the frame and the rings, once per frame of
+    /// a canvas on screen. The first call with a measured frame lays the graph out for its shape.
+    /// After that a grown ring gets its room, and nothing else moves. A carry holds all of it off.
+    pub fn settle_view(&mut self, work: &WorkProjection) {
+        let (_, _, wide, tall) = self.frame.get();
+        if self.carry.is_some() || wide <= 0.0 || tall <= 0.0 || work.agents.is_empty() {
+            return;
+        }
+        // The first arrangement is not laid over a place the user already chose.
+        if !std::mem::replace(&mut self.opened, true) && self.follow {
+            self.crowded = false;
+            self.relayout(work);
+        } else if std::mem::take(&mut self.crowded) {
+            self.make_room(work);
+        }
+        if self.follow {
+            self.fit(work);
+        }
+    }
+
     /// Slide the canvas by a screen-pixel delta. No bounds.
     pub fn pan_by(&mut self, delta: (f32, f32)) {
+        self.follow = false;
         self.pan = (self.pan.0 + delta.0, self.pan.1 + delta.1);
     }
 
@@ -853,6 +978,7 @@ impl TeamsView {
     /// the frame) where it is.
     pub fn zoom_at(&mut self, factor: f32, anchor: (f32, f32)) {
         let under = self.to_canvas(anchor);
+        self.follow = false;
         self.zoom = (self.zoom * factor).clamp(ZOOM_MIN, ZOOM_MAX);
         self.pan = (
             anchor.0 - under.0 * self.zoom,
@@ -882,6 +1008,8 @@ impl TeamsView {
     }
 
     pub fn start_carry(&mut self, held: TeamsHeld, grab: (f32, f32)) {
+        // A canvas that refits while the user arranges it by hand moves things under the pointer.
+        self.follow = false;
         self.carry = Some(TeamsCarry {
             held,
             grab,
@@ -976,7 +1104,7 @@ impl TeamsView {
         let at = self.at_id(work, id)?;
         let origin = self.layout.task_origin(task);
         self.layout
-            .place_agent(id, (at.0 - origin.0, at.1 - origin.1));
+            .file_agent(id, Some(task), (at.0 - origin.0, at.1 - origin.1));
         Some((id, task))
     }
 

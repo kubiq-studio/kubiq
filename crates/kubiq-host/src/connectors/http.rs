@@ -67,8 +67,13 @@ pub fn get_json(pin: Option<&str>, url: &str, token: Option<&str>) -> Result<Val
 /// A GET that answers JSON, with a personal access token as the password of a basic pair whose
 /// user is empty. Azure DevOps answers 401 to the same token sent as a bearer.
 pub fn get_json_basic(pin: Option<&str>, url: &str, token: &str) -> Result<Value, Failure> {
+    get(pin, url, Some(basic(token)))
+}
+
+/// The `Authorization` header of a personal access token with no user name.
+pub fn basic(token: &str) -> String {
     let pair = base64::engine::general_purpose::STANDARD.encode(format!(":{token}"));
-    get(pin, url, Some(format!("Basic {pair}")))
+    format!("Basic {pair}")
 }
 
 fn get(pin: Option<&str>, url: &str, authorization: Option<String>) -> Result<Value, Failure> {

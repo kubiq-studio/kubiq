@@ -3,7 +3,7 @@
 //! The format is version 1 (`manifest = 1`). An unknown key is an error, because a misspelt
 //! permission that is ignored is a space that fails in a way nobody can read.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -117,6 +117,40 @@ pub struct Permissions {
     pub proc: Vec<Proc>,
     /// Since API 0.2.
     pub kubiq: Option<Kubiq>,
+    // Since API 0.5. A key that is not set changes no text, so the answers of the user stay.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub connections: Vec<Connection>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<Secret>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agents: Option<Agents>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pick: Option<Pick>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shell: Vec<Shell>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<Tools>,
+}
+
+impl Permissions {
+    /// The first table that API 0.5 brought.
+    fn since_0_5(&self) -> Option<&'static str> {
+        let message = |k: &Kubiq| k.agents == Some(AgentAccess::Message);
+        [
+            ("connections", !self.connections.is_empty()),
+            ("secrets", !self.secrets.is_empty()),
+            ("agents", self.agents.is_some()),
+            ("pick", self.pick.is_some()),
+            ("shell", !self.shell.is_empty()),
+            ("tools", !self.tools.is_empty()),
+            (
+                "kubiq.agents = \"message\"",
+                self.kubiq.as_ref().is_some_and(message),
+            ),
+        ]
+        .into_iter()
+        .find_map(|(name, set)| set.then_some(name))
+    }
 }
 
 /// What the space may see and change of Kubiq itself. `projects` is the scope of the other two.
@@ -125,7 +159,7 @@ pub struct Permissions {
 pub struct Kubiq {
     pub projects: Option<Scope>,
     pub tasks: Option<Access>,
-    pub agents: Option<ReadOnly>,
+    pub agents: Option<AgentAccess>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,8 +180,234 @@ pub enum Access {
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum ReadOnly {
+pub enum AgentAccess {
     Read,
+    /// Send a text to an agent that the user selected. It includes `read`. Since API 0.5.
+    Message,
+}
+
+/// Requests with one kind of connection of the user. The user selects which one.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Connection {
+    /// The id of a provider of Kubiq: `github`.
+    pub provider: String,
+    #[serde(default = "read")]
+    pub access: Access,
+    /// Anchored expressions. A path must match one of them. Without any, each path is good.
+    #[serde(default)]
+    pub paths: Vec<String>,
+}
+
+fn read() -> Access {
+    Access::Read
+}
+
+/// A value that Kubiq keeps for the space, and that goes to the named hosts only.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Secret {
+    pub name: String,
+    /// Each one is also in `[permissions.http].hosts`.
+    pub hosts: Vec<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    /// The value can go into the body too. A service can keep a body as a text and give it back in a
+    /// later answer, so this is an ask of its own.
+    #[serde(default)]
+    pub body: bool,
+}
+
+/// The start of agents. The table itself is the ask.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct Agents {
+    /// A chat that the user sees and answers.
+    pub chat: bool,
+    /// An agent with no tab. It ends with the space.
+    pub headless: bool,
+    /// The MCP servers that the space may give to an agent.
+    pub mcps: Vec<String>,
+    /// The agent definitions that the space may name.
+    pub definitions: Vec<String>,
+}
+
+impl Default for Agents {
+    fn default() -> Self {
+        Agents {
+            chat: true,
+            headless: false,
+            mcps: Vec::new(),
+            definitions: Vec::new(),
+        }
+    }
+}
+
+/// Files that the user selects in a dialog, anywhere on the disk.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct Pick {
+    pub read: bool,
+    /// Also write the ones that were not selected to save in.
+    pub write: bool,
+}
+
+impl Default for Pick {
+    fn default() -> Self {
+        Pick {
+            read: true,
+            write: false,
+        }
+    }
+}
+
+/// One line of the shell. A parameter is a variable of that shell and never a part of the text.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Shell {
+    pub name: String,
+    pub command: String,
+    /// An anchored expression for each parameter.
+    #[serde(default)]
+    pub params: BTreeMap<String, String>,
+    /// For `shell.run` only.
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+    /// `shell.spawn` may start it too.
+    #[serde(default)]
+    pub stream: bool,
+    /// As [`Proc::env`].
+    #[serde(default)]
+    pub env: Vec<String>,
+}
+
+/// Tools of one MCP server of Kubiq, each by its exact name.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Tools {
+    pub server: String,
+    pub tools: Vec<String>,
+}
+
+/// The parameters of one `[[permissions.shell]]` row.
+pub const SHELL_PARAMS_CAP: usize = 16;
+/// The tools of one `[[permissions.tools]]` row, and the entries of the other lists of names.
+pub const NAMES_CAP: usize = 32;
+
+/// Servers that a space may not give to an agent: each one acts for the user or opens a way back
+/// to the spaces.
+pub const NO_MCPS: [&str; 4] = [
+    "kubiq-spaces",
+    "kubiq-mission",
+    "kubiq-discovery",
+    "kubiq-canvas-page",
+];
+
+/// Servers that a space may not call. They make no sense without a conversation, or they give more
+/// than the card can say. `crate::tools::REFUSED` has the single tools of the other servers.
+pub const NO_TOOLS: [&str; 9] = [
+    "kubiq-spaces",
+    "kubiq-ask",
+    "kubiq-mission",
+    "kubiq-discovery",
+    "kubiq-canvas-page",
+    "kubiq-remote",
+    "kubiq-figure",
+    "kubiq-canvas",
+    "use-task",
+];
+
+/// A plain name: the parts of a consent key and of a mark are made of it.
+fn plain_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+/// A name for a parameter of a shell line. Lower case only, so none is `PATH`, `IFS` or `LD_*`.
+fn param_name(name: &str) -> bool {
+    name.len() <= 32
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        // Programs read `http_proxy` and its family in lower case too, and npm reads its settings.
+        && !name.ends_with("_proxy")
+        && !name.starts_with("npm_")
+        && !name.starts_with("pnpm_")
+}
+
+/// The variables in lower case that a shell line names, and if each one is inside double quotes.
+/// A text in single quotes names none. The text of `$(…)` and of backticks is a line of its own, so
+/// the quotes around it do not count.
+pub(crate) fn shell_names(command: &str) -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    let mut chars = command.chars().peekable();
+    let (mut single, mut double) = (false, false);
+    // What was open around each `(` and each backtick, with the character that ends it.
+    let mut around: Vec<(char, bool)> = Vec::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' if !double => single = !single,
+            _ if single => {}
+            '"' => double = !double,
+            '\\' => {
+                chars.next();
+            }
+            ')' | '`' if !double && around.last().is_some_and(|(end, _)| *end == c) => {
+                double = around.pop().is_some_and(|(_, double)| double);
+            }
+            '`' => around.push(('`', std::mem::take(&mut double))),
+            '(' if !double => around.push((')', false)),
+            '$' if chars.next_if_eq(&'(').is_some() => {
+                around.push((')', std::mem::take(&mut double)));
+            }
+            '$' => {
+                if chars.peek() == Some(&'{') {
+                    chars.next();
+                    // `${#name}` is the length of it, and `${!name}` the variable that it names.
+                    chars.next_if(|c| matches!(c, '#' | '!'));
+                }
+                let mut name = String::new();
+                while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
+                    name.push(c);
+                }
+                let first = name.trim_start_matches('_').chars().next();
+                if first.is_some_and(|c| c.is_ascii_lowercase()) {
+                    out.push((name, double));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Where a shell line reads a value as code again, also inside double quotes: `eval`, a second shell,
+/// and arithmetic, in which some shells run what an index holds.
+pub(crate) fn shell_reads_again(command: &str) -> Option<&'static str> {
+    if command.contains("$((") {
+        return Some("$((");
+    }
+    let mut words = command
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')' | '`' | '"'))
+        .filter(|w| !w.is_empty())
+        .peekable();
+    while let Some(word) = words.next() {
+        let shell = matches!(
+            word.rsplit('/').next(),
+            Some("sh" | "bash" | "dash" | "zsh" | "ksh")
+        );
+        if word == "eval" {
+            return Some("eval");
+        }
+        if shell && words.peek().is_some_and(|next| *next == "-c") {
+            return Some("sh -c");
+        }
+    }
+    None
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -262,6 +522,8 @@ pub const STEP_MS: std::ops::RangeInclusive<u32> = 50..=30_000;
 pub const NAME_CHARS: usize = 80;
 pub const DESCRIPTION_CHARS: usize = 2_000;
 pub const ASK_CHARS: usize = 512;
+/// A line of the shell can be a pipeline.
+pub const COMMAND_CHARS: usize = 1_000;
 /// The rows of one consent card. Nobody reads more, and a long card hides what matters.
 pub const MAX_ASKS: usize = 64;
 
@@ -272,8 +534,15 @@ pub fn hidden(c: char) -> bool {
         || matches!(
             c,
             '\u{00ad}'
+                | '\u{034f}'
                 | '\u{061c}'
-                | '\u{180e}'
+                // Letters that are empty.
+                | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}' | '\u{2800}'
+                | '\u{17b4}' | '\u{17b5}'
+                // Each one selects a form of the character before it.
+                | '\u{180b}'..='\u{180f}'
+                | '\u{fe00}'..='\u{fe0f}'
+                | '\u{e0100}'..='\u{e01ef}'
                 | '\u{200b}'..='\u{200f}'
                 | '\u{2028}'..='\u{202e}'
                 | '\u{2060}'..='\u{206f}'
@@ -283,11 +552,19 @@ pub fn hidden(c: char) -> bool {
         )
 }
 
+pub const RESERVED: &str = "space.name `Kubiq` is the name of the application. Use another name.";
+
+/// Is this the name of the application? A dialog has the name of its space in the title, so such a
+/// name would make it one of Kubiq.
+pub fn reserved(name: &str) -> bool {
+    name.trim().eq_ignore_ascii_case("kubiq")
+}
+
 /// Why `text` cannot be shown to a person as it is, or `None`.
 fn unreadable(text: &str, max: usize) -> Option<String> {
     if let Some(c) = text.chars().find(|c| hidden(*c)) {
         return Some(format!(
-            "holds the character U+{:04X}, which cannot be seen. Remove it.",
+            "holds the hidden character U+{:04X}. Remove it.",
             c as u32
         ));
     }
@@ -339,6 +616,9 @@ impl Manifest {
         }
         if self.space.name.trim().is_empty() {
             out.push("space.name is empty.".into());
+        }
+        if reserved(&self.space.name) {
+            out.push(RESERVED.into());
         }
         if self.space.version.trim().is_empty() {
             out.push("space.version is empty.".into());
@@ -397,6 +677,26 @@ impl Manifest {
                 texts.push(("permissions.proc.env".into(), name, NAME_CHARS));
             }
         }
+        for c in &self.permissions.connections {
+            for re in &c.paths {
+                texts.push(("permissions.connections.paths".into(), re, ASK_CHARS));
+            }
+        }
+        for secret in &self.permissions.secrets {
+            if let Some(label) = &secret.label {
+                texts.push(("permissions.secrets.label".into(), label, NAME_CHARS));
+            }
+        }
+        for shell in &self.permissions.shell {
+            texts.push((
+                "permissions.shell.command".into(),
+                &shell.command,
+                COMMAND_CHARS,
+            ));
+            for re in shell.params.values() {
+                texts.push(("permissions.shell.params".into(), re, ASK_CHARS));
+            }
+        }
         for key in self.settings.keys() {
             texts.push(("settings".into(), key, NAME_CHARS));
         }
@@ -404,6 +704,16 @@ impl Manifest {
             if let Some(why) = unreadable(text, max) {
                 let shown: String = text.chars().filter(|c| !hidden(*c)).take(40).collect();
                 out.push(format!("{key}: `{shown}` {why}"));
+            }
+            // The card shows these texts between backticks, so one of them cannot end that.
+            if key.starts_with("permissions.")
+                && key != "permissions.secrets.label"
+                && text.contains('`')
+            {
+                out.push(format!(
+                    "{key}: `{}` holds a backtick, which would end the text on the card. Write `$(…)` in a command, and `\\x60` in an expression.",
+                    shown(text).replace('`', "'")
+                ));
             }
         }
         // A description may have lines. Nothing else that is hidden.
@@ -449,10 +759,20 @@ impl Manifest {
                 usize::from(k.projects.is_some())
                     + usize::from(k.tasks.is_some())
                     + usize::from(k.agents.is_some())
-            });
+            })
+            + self.permissions.connections.len()
+            + self.permissions.secrets.len()
+            + self.permissions.agents.as_ref().map_or(0, |a| {
+                usize::from(a.chat) + usize::from(a.headless)
+            })
+            + usize::from(self.permissions.pick.is_some())
+            + self.permissions.shell.len()
+            // One row for the tools that only read, and one for the others.
+            + 2 * self.permissions.tools.len();
+        self.check_0_5(&mut out);
         if let Some(kubiq) = &self.permissions.kubiq {
             if kubiq.projects.is_none() {
-                out.push("permissions.kubiq: `projects` is missing. Write `projects = \"current\"` or `projects = \"all\"`. It says which projects the space sees.".into());
+                out.push("permissions.kubiq: `projects` is missing. Write `projects = \"current\"` or `projects = \"all\"`. It sets the projects that are allowed.".into());
             }
             let api = self.space.api.as_deref().and_then(crate::api::wanted);
             if let Some(api) = api.filter(|api| *api < (0, 2)) {
@@ -464,7 +784,7 @@ impl Manifest {
         }
         if rows > MAX_ASKS {
             out.push(format!(
-                "The space asks for {rows} permissions. The limit is {MAX_ASKS}."
+                "The manifest has {rows} permissions. The limit is {MAX_ASKS}."
             ));
         }
         if let Some(http) = &self.permissions.http {
@@ -501,7 +821,7 @@ impl Manifest {
                 ));
             }
         }
-        let mut names = std::collections::BTreeSet::new();
+        let mut names = BTreeSet::new();
         for proc in &self.permissions.proc {
             if proc.name.is_empty() || !names.insert(&proc.name) {
                 out.push(format!(
@@ -526,21 +846,11 @@ impl Manifest {
                     ));
                 }
             }
-            if proc.env.len() > PROC_ENV_CAP {
-                out.push(format!(
-                    "permissions.proc.{}: `env` has more than {PROC_ENV_CAP} names.",
-                    proc.name
-                ));
-            }
-            for name in proc.env.iter().filter(|n| !env_name(n)) {
-                let shown: String = name.chars().filter(|c| !hidden(*c)).take(64).collect();
-                out.push(format!(
-                    "permissions.proc.{}: `env` may not name `{shown}`. A name ends with one of {}, or is one of {}.",
-                    proc.name,
-                    ENV_LAST_WORDS.map(|w| format!("_{w}")).join(", "),
-                    ENV_NAMES.join(", ")
-                ));
-            }
+            check_env(
+                &format!("permissions.proc.{}", proc.name),
+                &proc.env,
+                &mut out,
+            );
         }
         if !MEMORY_MB.contains(&self.limits.memory_mb) {
             out.push(format!(
@@ -564,6 +874,173 @@ impl Manifest {
             }
         }
         out
+    }
+
+    /// The tables that API 0.5 brought.
+    fn check_0_5(&self, out: &mut Vec<String>) {
+        let p = &self.permissions;
+        let api = self.space.api.as_deref().and_then(crate::api::wanted);
+        if let Some(name) = p.since_0_5()
+            && let Some(api) = api.filter(|api| *api < (0, 5))
+        {
+            out.push(format!(
+                "permissions.{name} needs API 0.5, and space.api is `{}.{}`.",
+                api.0, api.1
+            ));
+        }
+        // A name is a part of a key of the consent card. It must be plain and used once.
+        let mut names = BTreeSet::new();
+        let mut name = |table: &str, name: &str, out: &mut Vec<String>| {
+            if !plain_name(name) {
+                out.push(format!(
+                    "permissions.{table}: `{}` is not a name. Use letters, digits, `-`, `_` and `.`, 64 at most.",
+                    shown(name)
+                ));
+            } else if !names.insert(format!("{table}:{name}")) {
+                out.push(format!("permissions.{table}: `{name}` is there twice."));
+            }
+        };
+        for c in &p.connections {
+            name("connections", &c.provider, out);
+            if c.paths.len() > NAMES_CAP {
+                out.push(format!(
+                    "permissions.connections: `paths` of `{}` has more than {NAMES_CAP} entries.",
+                    shown(&c.provider)
+                ));
+            }
+            for re in &c.paths {
+                if let Err(e) = arg_pattern(re) {
+                    out.push(format!(
+                        "permissions.connections: `{re}` is not a regular expression: {e}"
+                    ));
+                }
+            }
+        }
+        for secret in &p.secrets {
+            name("secrets", &secret.name, out);
+            if secret.hosts.is_empty() {
+                out.push(format!(
+                    "permissions.secrets: `{}` names no host. A secret goes to the hosts in `hosts` only.",
+                    shown(&secret.name)
+                ));
+            }
+            let http = p.http.iter().flat_map(|h| &h.hosts);
+            let http: BTreeSet<&String> = http.collect();
+            for host in secret.hosts.iter().filter(|h| !http.contains(h)) {
+                out.push(format!(
+                    "permissions.secrets: the host `{}` of `{}` is not in `[permissions.http].hosts`. Add it there too.",
+                    shown(host),
+                    shown(&secret.name)
+                ));
+            }
+        }
+        if let Some(agents) = &p.agents {
+            if !agents.chat && !agents.headless {
+                out.push("permissions.agents: `chat` or `headless` must be true. Remove the table when no agent is started.".into());
+            }
+            if !p.kubiq.as_ref().is_some_and(|k| k.projects.is_some()) {
+                out.push("permissions.agents needs `projects` in `[permissions.kubiq]`. It sets the projects where an agent can start.".into());
+            }
+            for (key, list) in [("mcps", &agents.mcps), ("definitions", &agents.definitions)] {
+                if list.len() > NAMES_CAP {
+                    out.push(format!(
+                        "permissions.agents: `{key}` has more than {NAMES_CAP} entries."
+                    ));
+                }
+                for one in list {
+                    name(&format!("agents.{key}"), one, out);
+                }
+            }
+            for no in agents.mcps.iter().filter(|m| NO_MCPS.contains(&m.as_str())) {
+                out.push(format!(
+                    "permissions.agents: not allowed in a space: the server `{no}` for an agent."
+                ));
+            }
+        }
+        if p.pick.as_ref().is_some_and(|p| p.write && !p.read) {
+            out.push("permissions.pick: `write = true` needs `read = true`.".into());
+        }
+        for shell in &p.shell {
+            name("shell", &shell.name, out);
+            let at = format!("permissions.shell.{}", shown(&shell.name));
+            check_env(&at, &shell.env, out);
+            if shell.command.trim().is_empty() {
+                out.push(format!("{at}: `command` is empty."));
+            }
+            if shell.params.len() > SHELL_PARAMS_CAP {
+                out.push(format!(
+                    "{at}: `params` has more than {SHELL_PARAMS_CAP} entries."
+                ));
+            }
+            for (param, re) in &shell.params {
+                if !param_name(param) {
+                    out.push(format!(
+                        "{at}: `{}` cannot be a parameter. Use lower-case letters, digits and `_`, and not a name that ends with `_proxy` or starts with `npm_` or `pnpm_`.",
+                        shown(param)
+                    ));
+                }
+                if let Err(e) = arg_pattern(re) {
+                    out.push(format!("{at}: `{re}` is not a regular expression: {e}"));
+                }
+            }
+            let used: BTreeSet<String> = (shell_names(&shell.command).into_iter())
+                .map(|(name, _)| name)
+                .collect();
+            // A program could read it as a setting, and the line does not show that.
+            for param in shell.params.keys().filter(|p| !used.contains(*p)) {
+                out.push(format!(
+                    "{at}: `{0}` is in `params`, and the command does not use it. Write `\"${0}\"` in the command, or remove it.",
+                    shown(param)
+                ));
+            }
+            for name in used.iter().filter(|n| !shell.params.contains_key(*n)) {
+                out.push(format!(
+                    "{at}: the command uses `${name}`, and `params` has no such name. Add it with its expression."
+                ));
+            }
+        }
+        for row in &p.tools {
+            name("tools", &row.server, out);
+            let server = shown(&row.server);
+            if NO_TOOLS.contains(&row.server.as_str()) {
+                out.push(format!(
+                    "permissions.tools: not allowed in a space: the server `{server}`."
+                ));
+            }
+            if row.tools.is_empty() || row.tools.len() > NAMES_CAP {
+                out.push(format!(
+                    "permissions.tools: `{server}` must name from 1 to {NAMES_CAP} tools, each by its exact name."
+                ));
+            }
+            for tool in &row.tools {
+                name(&format!("tools.{server}"), tool, out);
+                if let Some(why) = crate::tools::refused(&row.server, tool) {
+                    out.push(format!(
+                        "permissions.tools: not allowed in a space: `{}` of `{server}`: {why}.",
+                        shown(tool)
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// A text of the author inside a message about it.
+fn shown(text: &str) -> String {
+    text.chars().filter(|c| !hidden(*c)).take(64).collect()
+}
+
+fn check_env(at: &str, env: &[String], out: &mut Vec<String>) {
+    if env.len() > PROC_ENV_CAP {
+        out.push(format!("{at}: `env` has more than {PROC_ENV_CAP} names."));
+    }
+    for name in env.iter().filter(|n| !env_name(n)) {
+        out.push(format!(
+            "{at}: not allowed in `env`: `{}`. A name ends with one of {}, or is one of {}.",
+            shown(name),
+            ENV_LAST_WORDS.map(|w| format!("_{w}")).join(", "),
+            ENV_NAMES.join(", ")
+        ));
     }
 }
 
@@ -671,6 +1148,153 @@ mod tests {
         assert!(read("tags = [\" \"]").is_err());
         let many = vec!["\"t\""; TAGS_CAP + 1].join(", ");
         assert!(read(&format!("tags = [{many}]")).is_err());
+    }
+
+    fn asks(more: &str) -> Result<Manifest, String> {
+        let head = "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1.0.0\"\napi = \"0.5\"\n";
+        Manifest::parse(&format!("{head}{more}"))
+    }
+
+    #[test]
+    fn each_table_of_0_5_reads_and_an_older_space_may_not_have_it() {
+        let all = "[permissions.kubiq]\nprojects = \"current\"\nagents = \"message\"\n[permissions.agents]\nheadless = true\nmcps = [\"kubiq-kb\"]\n[permissions.pick]\n[permissions.http]\nhosts = [\"api.a.com\"]\n[[permissions.secrets]]\nname = \"key\"\nhosts = [\"api.a.com\"]\n[[permissions.connections]]\nprovider = \"github\"\n[[permissions.shell]]\nname = \"log\"\ncommand = 'git log -n \"$count\" | head'\nparams = { count = \"[0-9]+\" }\n[[permissions.tools]]\nserver = \"kubiq-kb\"\ntools = [\"read_kb_document\"]\n";
+        let m = asks(all).unwrap();
+        let agents = m.permissions.agents.as_ref().unwrap();
+        assert!(agents.chat && agents.headless);
+        assert_eq!(m.permissions.connections[0].access, Access::Read);
+        assert!(
+            m.permissions
+                .pick
+                .as_ref()
+                .is_some_and(|p| p.read && !p.write)
+        );
+        for table in [
+            "[permissions.pick]\n",
+            "[permissions.kubiq]\nprojects = \"all\"\nagents = \"message\"\n",
+            "[[permissions.connections]]\nprovider = \"github\"\n",
+        ] {
+            let text = format!(
+                "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1.0.0\"\napi = \"0.4\"\n{table}"
+            );
+            let why = Manifest::parse(&text).unwrap_err();
+            assert!(why.contains("needs API 0.5"), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_bad_ask_of_0_5_is_refused() {
+        for (text, want) in [
+            (
+                "[[permissions.secrets]]\nname = \"k\"\nhosts = [\"a.com\"]\n",
+                "is not in",
+            ),
+            (
+                "[[permissions.secrets]]\nname = \"k}}\"\nhosts = []\n",
+                "is not a name",
+            ),
+            (
+                "[[permissions.connections]]\nprovider = \"g\"\npaths = [\"a)|(?:b\"]\n",
+                "not a regular",
+            ),
+            (
+                "[[permissions.connections]]\nprovider = \"g\"\n[[permissions.connections]]\nprovider = \"g\"\naccess = \"write\"\n",
+                "there twice",
+            ),
+            ("[permissions.agents]\n", "needs `projects`"),
+            (
+                "[permissions.agents]\nmcps = [\"kubiq-spaces\"]\n",
+                "for an agent",
+            ),
+            ("[permissions.agents]\nchat = false\n", "must be true"),
+            (
+                "[permissions.pick]\nread = false\nwrite = true\n",
+                "needs `read",
+            ),
+            (
+                "[[permissions.tools]]\nserver = \"kubiq-kb\"\ntools = [\"*\"]\n",
+                "is not a name",
+            ),
+            (
+                "[[permissions.tools]]\nserver = \"kubiq-kb\"\ntools = []\n",
+                "from 1 to",
+            ),
+            (
+                "[[permissions.tools]]\nserver = \"kubiq-remote\"\ntools = [\"a\"]\n",
+                "not allowed in a space",
+            ),
+            (
+                "[[permissions.shell]]\nname = \"a\"\ncommand = 'echo $x'\n",
+                "uses `$x`",
+            ),
+            (
+                "[[permissions.shell]]\nname = \"a\"\ncommand = 'echo \"${x:-1}\"'\n",
+                "uses `$x`",
+            ),
+            (
+                "[[permissions.shell]]\nname = \"a\"\ncommand = 'a'\nparams = { PATH = \".*\" }\n",
+                "cannot be a parameter",
+            ),
+            (
+                "[[permissions.shell]]\nname = \"a\"\ncommand = 'a'\nparams = { https_proxy = \".*\" }\n",
+                "cannot be a parameter",
+            ),
+            (
+                "[[permissions.shell]]\nname = \"a\"\ncommand = \"a\\nb\"\n",
+                "hidden character",
+            ),
+            (
+                "[[permissions.shell]]\nname = \"a\"\ncommand = 'a'\nenv = [\"LD_PRELOAD\"]\n",
+                "not allowed in `env`",
+            ),
+        ] {
+            let why = asks(text).unwrap_err();
+            assert!(why.contains(want), "{text}: {why}");
+        }
+    }
+
+    #[test]
+    fn the_names_of_a_shell_line_are_found() {
+        let names = |c: &str| shell_names(c);
+        assert_eq!(
+            names("a \"$x\" $y '$z' \\$w $PATH ${n} ${#m} \"'$q'\""),
+            [
+                ("x", true),
+                ("y", false),
+                ("n", false),
+                ("m", false),
+                ("q", true)
+            ]
+            .map(|(n, d)| (n.to_string(), d))
+        );
+    }
+
+    #[test]
+    fn the_name_of_the_application_is_not_one_of_a_space() {
+        let of = |name: &str| {
+            Manifest::parse(&format!(
+                "manifest = 1\n[space]\nid = \"a.b\"\nname = \"{name}\"\nversion = \"1.0.0\"\n"
+            ))
+        };
+        for name in ["Kubiq", "KUBIQ", " kubiq "] {
+            assert!(of(name).unwrap_err().contains(RESERVED), "{name}");
+        }
+        of("Kubiq board").unwrap();
+    }
+
+    #[test]
+    fn a_character_that_nobody_sees_is_hidden() {
+        for c in "\u{3164}\u{115f}\u{1160}\u{ffa0}\u{2800}\u{034f}\u{fe0f}\u{e0101}\u{e0041}\u{180b}\u{202e}".chars() {
+            assert!(hidden(c), "U+{:04X}", c as u32);
+        }
+        for c in "aÜ概한ａ⠁👍 ".chars() {
+            assert!(!hidden(c), "{c}");
+        }
+        let toml = "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\u{3164}\"\nversion = \"1\"\n";
+        assert!(
+            Manifest::parse(toml)
+                .unwrap_err()
+                .contains("hidden character")
+        );
     }
 
     #[test]

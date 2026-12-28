@@ -13,7 +13,7 @@ depends_on: [feat-workbench, tech-ui]
 
 # Teams block positioning
 
-> **Status, 2026-12-24.** The spike is finished and its arrangements are in the tree. Open: `G305` to `G308` and `G335`.
+> **Status, 2026-12-24.** The spike is finished and its arrangements are in the tree. Open: `G306` to `G308` and `G335`.
 > [`../features/workbench.md`](../../features/workbench.md) owns the Teams screen.
 
 The teams graph had four arrangements and all four grew downward. A canvas that runs five viewport
@@ -199,6 +199,6 @@ takes in the Rust — the Rust one is folded like every other non-original arran
 
 `Layout::auto` stacks sessions down the page unconditionally, so three sessions are at least three
 times as tall as one however well each is arranged. No arrangement can reach it: the session loop is
-above them all. It is the largest readability loss left, and it is `G305` in the backlog with the
-rest of what the port turned up — `G306` for the tree that becomes a ribbon, `G307` for the packing
+above them all. It was the largest readability loss left, and the arrangement by level has since
+removed it. The backlog holds the rest of what the port turned up — `G306` for the tree that becomes a ribbon, `G307` for the packing
 that wins on area and loses on shape, `G308` for two smaller ones.

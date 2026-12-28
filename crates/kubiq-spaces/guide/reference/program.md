@@ -117,6 +117,43 @@ layout.update("main", { badge: "14" });
 `flush` removes the padding. Use it for a table, a tree, a log and a canvas. Leave it out for a form.
 A left region of 200 to 240 and a right region of 280 to 320 leave room for the centre at 1100 px.
 
+## A line of the shell
+
+`proc` runs one program with its arguments. For a pipe or a redirect, the manifest holds a whole line. The
+user sees it on the card. Needs `api = "0.5"`. It does not work on Windows.
+
+```toml
+[[permissions.shell]]
+name = "log"
+command = 'git log --oneline -n "$count" | head -n 50'
+params = { count = "[0-9]{1,4}" }
+# timeout_ms = 30000   stream = true   env = ["PROJECT_ID"]
+```
+
+```ts check
+import { shell } from "kubiq";
+
+export async function log(count: number): Promise<string> {
+  const out = await shell.run("log", { count });
+  if (out.code !== 0) throw new Error(out.stderr);
+  return out.stdout;
+}
+```
+
+* The line runs with `/bin/sh -c`. A parameter is a variable of that shell. Its value is never a part of the
+  text of the line.
+* A parameter name is in lower case. It does not end in `_proxy`, and it does not start with `npm_` or
+  `pnpm_`. A row has 16 at most.
+* The command uses each parameter of `params`.
+* The command and the expressions hold no backtick. Write `$(…)` in a command, and `\x60` in an expression.
+* Each value must match its whole expression. A missing or unknown parameter is an error.
+* Write each parameter inside double quotes: `"$count"`. `space_check` warns when you do not, and for
+  `eval`, `sh -c` and `$((`, which read a value as code.
+* A value that starts with `-` can still be an option of the program. Put `--` before it, or make the
+  expression refuse it.
+* `shell.spawn` is `proc.spawn` for a line with `stream = true`. It counts in the limit of 8 programs.
+* The environment, the folder and `env` are those of [`proc`](permissions.md#ask-for-the-least).
+
 ## Commands, status and messages
 
 * `commands.add` puts an action in the command list. `pinned` shows it as a button in the title row

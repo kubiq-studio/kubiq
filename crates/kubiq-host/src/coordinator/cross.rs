@@ -221,7 +221,7 @@ impl Coordinator {
             .unwrap_or_default();
         (
             format!(
-                "{from} wants to {does} of project {project}, which is not its own: {}{about}.",
+                "{from} requires permission: {does} of the other project {project}, with {}{about}.",
                 call.tool
             ),
             format!("{covers} of {project} by {from}"),
@@ -345,7 +345,9 @@ impl Coordinator {
                 let name = self.name_of_project(*project);
                 let folder = self.projects.record(*project).map(|it| it.path.clone());
                 Some(proposal(
-                    format!("{from} wants to open the project {name}, behind the one on screen."),
+                    format!(
+                        "{from} requires permission: open the project {name}, behind the one on screen."
+                    ),
                     OPEN,
                     &format!(
                         "Folder: {}{}\nReason: {reason}",
@@ -383,7 +385,7 @@ impl Coordinator {
                 }
                 Some(proposal(
                     format!(
-                        "{from} wants to create the project {} from {source}, in {}.",
+                        "{from} requires permission: create the project {} from {source}, in {}.",
                         new.name,
                         new.path.display()
                     ),

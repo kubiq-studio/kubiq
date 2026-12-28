@@ -175,6 +175,7 @@ pub fn overlay(
                 .children(children),
         ));
 
+    crate::ui::kit::overlay::raise();
     deferred(
         anchored()
             .position(point(px(at.0), px(at.1)))

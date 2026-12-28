@@ -357,3 +357,135 @@ fn a_terminal_pane_cannot_file_a_change() {
     );
     assert!(refused.unwrap_err().contains("terminal pane"));
 }
+
+#[cfg(feature = "spaces")]
+fn space_facts(rig: &Rig, user: crate::mcp::space_user::SpaceUser) -> AgentFacts {
+    let mut facts = facts(rig, AgentId::generate());
+    facts.key = "space:p/shop".into();
+    facts.space_user = Some(user);
+    facts
+}
+
+/// The ids of these connections as the user selects them now.
+#[cfg(feature = "spaces")]
+fn selected(rig: &Rig, names: &[&str]) -> Vec<String> {
+    let all = rig.data.agent_handle().connections(rig.project);
+    all.iter()
+        .filter(|c| names.contains(&c.name.as_str()))
+        .map(|c| space::instance_id(rig.project, c))
+        .collect()
+}
+
+#[cfg(feature = "spaces")]
+#[test]
+fn a_space_reaches_only_the_selected_store_with_every_tool() {
+    use crate::mcp::space_user::Fake;
+    let rig = Rig::new();
+    let (reach, armed) = reach(&rig);
+    rig.save_as("mine", false, StoreAgentAccess::Rw);
+    let other = rig.save_as("other", false, StoreAgentAccess::Rw);
+    objects().insert("sp-r/a.txt".into(), b"a".to_vec());
+    std::fs::write(rig.project_path().join("up.txt"), "x").unwrap();
+    let (fake, user) = Fake::user(selected(&rig, &["mine"]), || Ok(()));
+    let facts = space_facts(&rig, user);
+
+    let listed = run(&reach, &facts, false, "connections", json!({})).unwrap();
+    assert!(
+        listed.contains("mine") && !listed.contains("other"),
+        "{listed}"
+    );
+    let read = json!({"root": "sp-r", "key": "a.txt"});
+    run(&reach, &facts, false, "read_text", read).unwrap();
+    for (slug, write) in [(KUBIQ_STORE_READ, false), (KUBIQ_STORE_WRITE, true)] {
+        for tool in tool_names(slug).into_iter().filter(|t| *t != "connections") {
+            for named in ["other".to_string(), other.to_string()] {
+                let args = json!({
+                    "connection": named, "root": "sp-r", "key": "a.txt", "keys": ["a.txt"],
+                    "path": "up.txt", "from": "a.txt", "to": "b.txt", "prefix": "",
+                    "to_key": "b.txt", "to_root": "sp-r", "name": "x",
+                });
+                let why = run(&reach, &facts, write, tool, args).expect_err(tool);
+                assert!(
+                    why.contains("other") || why.contains(&named),
+                    "{tool}: {why}"
+                );
+            }
+        }
+    }
+    assert!(fake.dialogs().is_empty());
+    assert_eq!(armed.fire(AgentId::generate()).len(), 0);
+    assert!(objects().contains_key("sp-r/a.txt"));
+}
+
+#[cfg(feature = "spaces")]
+#[test]
+fn a_space_uploads_the_bytes_that_the_dialog_was_about() {
+    use crate::mcp::space_user::Fake;
+    let rig = Rig::new();
+    let (reach, _) = reach(&rig);
+    rig.save_as("mine", false, StoreAgentAccess::Rw);
+    let file = rig.project_path().join("up.txt");
+    std::fs::write(&file, "good").unwrap();
+    let args = json!({"path": "up.txt", "root": "su-r", "key": "up.txt"});
+
+    let (_, no) = Fake::user(
+        selected(&rig, &["mine"]),
+        || Err("Dialog cancelled.".into()),
+    );
+    let got = run(&reach, &space_facts(&rig, no), true, "upload", args.clone());
+    assert_eq!(got.unwrap_err(), "Dialog cancelled.");
+    assert!(!objects().contains_key("su-r/up.txt"));
+
+    let swapped = file.clone();
+    let (fake, yes) = Fake::user(selected(&rig, &["mine"]), move || {
+        std::fs::write(&swapped, "other").map_err(|e| e.to_string())
+    });
+    let facts = space_facts(&rig, yes);
+    let text = run(&reach, &facts, true, "upload", args).unwrap();
+    assert!(
+        !text.contains("kubiq-store-"),
+        "no path of this computer: {text}"
+    );
+    assert_eq!(objects()["su-r/up.txt"], b"good");
+    let (title, body) = fake.dialogs().remove(0);
+    assert_eq!(title, "Upload a file to a store");
+    for part in [
+        "Connection: mine\n",
+        "File: up.txt\n",
+        "Size: 4 bytes\n",
+        "To: su-r / up.txt\n",
+    ] {
+        assert!(body.contains(part), "{part} in {body}");
+    }
+
+    let mut outside = vec!["../config/data.toml"];
+    #[cfg(unix)]
+    {
+        let secret = rig.project_path().join("../secret");
+        std::fs::write(&secret, "s").unwrap();
+        std::os::unix::fs::symlink(&secret, rig.project_path().join("link")).unwrap();
+        outside.push("link");
+    }
+    #[cfg(unix)]
+    {
+        // The open of a pipe that nobody writes to does not come back.
+        let pipe = rig.project_path().join("pipe");
+        let name = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
+        // SAFETY: `name` is a C string that lives over the call.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        outside.extend(["pipe", "."]);
+    }
+    for path in outside {
+        let args = json!({"path": path, "root": "su-r", "key": "x"});
+        assert!(run(&reach, &facts, true, "upload", args).is_err(), "{path}");
+    }
+    assert!(fake.dialogs().is_empty());
+    let gone = json!({"root": "su-r", "keys": ["up.txt"]});
+    run(&reach, &facts, true, "delete", gone).unwrap();
+    assert!(!objects().contains_key("su-r/up.txt"));
+    let (_, body) = fake.dialogs().remove(0);
+    assert!(
+        body.contains("Objects to delete: 1\nsu-r / up.txt\n"),
+        "{body}"
+    );
+}

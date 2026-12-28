@@ -6,20 +6,21 @@ Do this loop after each panel.
 2. `space_check {path}`. It reports problems with file and line, the modules and the sizes.
 3. `space_test {path}`. It runs `tests/*.json` with no window: [testing.md](testing.md).
 4. `space_run {path}`. It opens the space in the user's window, next to its source.
-5. `space_state {path}` to read what the screen holds. `space_act {path, steps}` to use it.
-6. Fix, and save. A save reloads the running space by itself.
+5. `space_screenshot {path}`. Look at the picture.
+6. `space_state {path}` and `space_logs {path}` to read what it holds and what it wrote.
+   `space_act {path, steps}` to use it.
+7. Fix, and save. A save reloads the running space by itself.
 
 `space_validate {text}` checks the text of a `space.toml` before you write it. It reports each problem
 with line, key and message, and what the consent card would ask.
 
-**A check and a test without errors do not mean that the screen is right.** Read the state, and ask the
-user to look at the window.
+**A check and a test without errors do not mean that the screen is right.** Look at the picture.
 
 ## Run
 
 `space_run` answers when the space is ready, when it stopped, or when it waits for the user on the
 consent card. In the last case, tell the user what the card asks and why. A call to `space_run` for an
-open space reloads it.
+open space starts it again. `space_stop {path}` closes it, with its programs and its tab.
 
 ## Read and use the running space
 
@@ -41,10 +42,42 @@ open space reloads it.
 This acts on the real space, with real permissions and real data. Do not send steps that delete or change
 something that the user did not ask you to change.
 
+## Read the console
+
+`space_logs {path}` gives the newest lines, the oldest of them first, and a `cursor`. Give the cursor as
+`after` in the next call, and only the new lines come. `level` is the least level: `warn` gives warnings and
+errors. `dropped` is the number of lines that are gone, because Kubiq keeps 500. `reason` says why the space
+stopped. After a stop, the last console stays until the window closes.
+
+## Run code
+
+`space_eval {path, code}` runs code in the running space and gives its value or its error:
+
+```json
+{ "path": "board", "code": "state.get(\"cards\").length" }
+```
+
+* The code sees the names of the entry module. It is an expression or statements, and `await` works.
+* It has 10 s for its value. A step that runs longer than `step_ms` is cut off, and three in a row stop the
+  space.
+* It is no click of the user. `ui.clipboard.write` throws, as in a timer.
+* It works only in a space of your project. A space of the library can have permissions that the user gave
+  to its own code, so Kubiq refuses there. The same holds for the step `eval` of `space_act`.
+
+Use it to look at a value or to try one call. Write what must stay in the files.
+
 ## Look at the screen
 
-There is no tool that takes a picture. Ask the user to look, or to send a screenshot. Ask for dark and
-light, a wide and a narrow window, at the start and after real use. Then ask these questions:
+`space_screenshot {path, view}` gives a picture of the running space. `view` is the id of a panel or of a
+surface. Without it you get the whole space, and the text says which panels are behind another tab. Look
+after `space_run`, after each change of how the space looks, and after real use.
+
+The picture holds the space alone. There is none while a card, a dialog or a menu covers the window, or while
+the user looks at another project. The error says what to ask of the user. The part of a page in a live
+browser is blank, so ask the user to look at that.
+
+You see the theme and the window size that the user has. Ask the user to look in the other theme, and in a
+narrow window. Then ask these questions:
 
 1. Can a person say in two seconds what this screen is for?
 2. Is any text cut, any panel empty with no reason, any number without a unit?
@@ -70,9 +103,10 @@ light, a wide and a narrow window, at the start and after real use. Then ask the
 | Nothing changes after a click | Did the handler call `refresh()`? Does the component have a stable `id`? |
 | An input loses its text or its focus | The key or the `id` changes on each render |
 | An empty panel | `space_state`: is the surface in the layout, and is its data there? |
+| Data that is not what you expect | `space_eval`: read the value in the script |
 | "Stopped" after some seconds | A step ran longer than `step_ms`. Stats shows the longest step |
 | Slow, with no error | Stats: the first handler of the table, then [metrics.md](metrics.md). Messages: a large message each second means that you send everything and not the change |
-| A page stays grey | A blocked address in the console |
+| A page stays grey | A blocked address in `space_logs` |
 | A call fails only for some users | The `message` of the error, then [permissions.md](permissions.md) and [scopes.md](scopes.md) |
 
 ## Outside Kubiq

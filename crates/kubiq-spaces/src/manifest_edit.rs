@@ -60,6 +60,31 @@ pub fn diagnose(text: &str) -> Diagnosis {
                     ));
                 }
             }
+            for shell in &manifest.permissions.shell {
+                let open = manifest::shell_names(&shell.command);
+                for (name, _) in open.iter().filter(|(_, quoted)| !quoted) {
+                    problems.push(problem(
+                        &format!(
+                            "permissions.shell.{}: `${name}` is outside double quotes, so the shell splits its value. Write `\"${name}\"`.",
+                            shell.name
+                        ),
+                        key_place(text, "permissions.shell"),
+                        Severity::Warning,
+                    ));
+                }
+                if !shell.params.is_empty()
+                    && let Some(what) = manifest::shell_reads_again(&shell.command)
+                {
+                    problems.push(problem(
+                        &format!(
+                            "permissions.shell.{}: `{what}` can read a value as code, also inside double quotes. Only the expressions of `params` protect the line then.",
+                            shell.name
+                        ),
+                        key_place(text, "permissions.shell"),
+                        Severity::Warning,
+                    ));
+                }
+            }
             Diagnosis {
                 asks: grants::asks(&manifest, &Asker::default()),
                 manifest: Some(manifest),
@@ -510,6 +535,19 @@ program = "a"
 extra_args = "x"
 max_args = 1
 timeout_ms = 1
+[[permissions.connections]]
+provider = "github"
+[[permissions.secrets]]
+name = "a"
+hosts = ["a.com"]
+[permissions.agents]
+[permissions.pick]
+[[permissions.shell]]
+name = "a"
+command = "a"
+[[permissions.tools]]
+server = "a"
+tools = ["a"]
 "#;
         let manifest: Manifest = toml::from_str(full).unwrap();
         let value = serde_json::to_value(&manifest).unwrap();

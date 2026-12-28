@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::Read;
-use std::process::Child;
+use std::process::{Child, Command};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -170,11 +170,29 @@ pub struct Programs(Arc<Mutex<HashMap<u64, Arc<Running>>>>);
 
 /// Says to the loop of the instance that the program `id` has output.
 pub type Notice = Arc<dyn Fn(u64) + Send + Sync>;
+/// Checks a call and gives the program that it may start.
+pub(crate) type Prepare = fn(&Env, &Value) -> Result<Ready, CallError>;
 /// Takes the end of the program, once.
 pub type End = Box<dyn FnOnce(Result<Value, CallError>) + Send>;
 
+/// A program that passed every check, with its environment.
+pub(crate) struct Ready {
+    /// The name of its row in the manifest.
+    pub name: String,
+    pub program: String,
+    pub command: Command,
+}
+
 impl Programs {
-    pub fn spawn(&self, id: u64, env: Arc<Env>, args: Value, notice: Notice, end: End) {
+    pub(crate) fn spawn(
+        &self,
+        id: u64,
+        env: Arc<Env>,
+        args: Value,
+        prepare: Prepare,
+        notice: Notice,
+        end: End,
+    ) {
         let running = Arc::new(Running::default());
         {
             let mut all = self.0.lock().unwrap();
@@ -194,7 +212,7 @@ impl Programs {
             .name("space-program".into())
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    supervise(&running, id, &env, &args, &notice)
+                    prepare(&env, &args).and_then(|ready| supervise(&running, id, ready, &notice))
                 }))
                 .unwrap_or_else(|_| Err(CallError::fail("The call failed inside the host.")));
                 running.buffer.lock().unwrap().gone = true;
@@ -320,12 +338,14 @@ fn signal(child: &mut Child, hard: bool) {
 fn supervise(
     running: &Arc<Running>,
     id: u64,
-    env: &Env,
-    args: &Value,
+    ready: Ready,
     notice: &Notice,
 ) -> Result<Value, CallError> {
-    let (spec, given) = powers::proc_row(env, args, true)?;
-    let mut command = powers::proc_command(env, spec, &given);
+    let Ready {
+        name,
+        program,
+        mut command,
+    } = ready;
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
@@ -348,9 +368,9 @@ fn supervise(
     }
     let mut child = command
         .spawn()
-        .map_err(|e| powers::proc_start_error(&spec.program, e))?;
+        .map_err(|e| powers::proc_start_error(&program, e))?;
     running.buffer.lock().unwrap().open = 2;
-    *running.who.lock().unwrap() = Some((spec.program.clone(), child.id()));
+    *running.who.lock().unwrap() = Some((program, child.id()));
     let mut readers = true;
     for (err, pipe) in [
         (
@@ -392,7 +412,7 @@ fn supervise(
             Ok(None) => {}
             Err(e) => {
                 signal(&mut child, true);
-                return Err(CallError::fail(format!("proc: `{}`: {e}", spec.name)));
+                return Err(CallError::fail(format!("proc: `{name}`: {e}")));
             }
         }
         let (gone, kill) = {

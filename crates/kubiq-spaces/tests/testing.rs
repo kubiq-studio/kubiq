@@ -45,6 +45,8 @@ fn a_test_cannot_answer_a_card_or_use_the_files_of_spaces() {
         r#"{"close": {}}"#,
         r#"{"rules": {}}"#,
         r#"{"theme": {"dark": true, "tokens": {}}}"#,
+        r#"{"picked": {"pick": 1, "chosen": ["x"]}}"#,
+        r#"{"unpick": {"key": "x"}}"#,
     ];
     for (i, step) in steps.iter().enumerate() {
         let test = format!(r#"{{ "steps": [ {step} ] }}"#);
@@ -169,4 +171,122 @@ fn in_the_application_a_test_gets_only_what_the_user_allowed() {
     h.line("echoed hi");
     let after = run(dir.path(), None, &setup).unwrap();
     assert_eq!(after.failed(), 0, "{after:?}");
+}
+
+/// A step stands for the user in the dialog of Kubiq. The files come out of the space, and as copies.
+#[test]
+fn a_step_answers_the_picker() {
+    let toml = manifest(
+        "[permissions.pick]\nwrite = true\n[[permissions.connections]]\nprovider = \"github\"\n",
+    )
+    .replace("api = \"0.1\"", "api = \"0.5\"");
+    let script = r#"
+import { commands, connections, fs } from "kubiq";
+const add = (id: string, run: () => Promise<any>) => commands.add({ id, title: id, run: () => {
+  run().then((v) => console.log(id, JSON.stringify(v)), (e) => console.log(id, "threw", e.message));
+} });
+add("file", async () => { const [f] = await fs.pick(); await fs.write(f.path, "new"); return [f.path, await fs.read(f.path), await fs.read("$bundle/data/a.txt")]; });
+add("folder", async () => { const [f] = await fs.pick({ kind: "folder" }); return fs.read(f.path + "/a.txt"); });
+add("save", async () => { const [f] = await fs.pick({ kind: "save" }); if (!f) return "none"; await fs.write(f.path, "x"); return f.path; });
+add("connection", () => connections.pick({ provider: "github" }));
+"#;
+    let steps = r##"{ "allow": true,
+      "kubiq": { "connections": { "list": [ { "id": "c1", "provider": "github", "label": "Work" } ] } },
+      "steps": [
+        {"command": "file"}, {"expect": {"at": "/pick/what/select", "equals": "file"}},
+        {"pick": "data/a.txt"}, {"expect": {"console": "file [\"$picked/0/a.txt\",\"new\",\"old\"]"}},
+        {"command": "folder"}, {"pick": ["data"]}, {"expect": {"console": "folder \"old\""}},
+        {"command": "save"}, {"pick": ["out.txt"]}, {"expect": {"console": "save \"$picked/2/out.txt\""}},
+        {"command": "save"}, {"pick": []}, {"expect": {"console": "save \"none\""}},
+        {"command": "connection"}, {"pick": ["c1"]}, {"expect": {"console": "\"label\":\"Work\""}}
+      ] }"##;
+    let out = |name: &str| {
+        format!(r#"{{ "allow": true, "steps": [ {{"command": "file"}}, {{"pick": "{name}"}} ] }}"#)
+    };
+    let dir = space(&[
+        ("space.toml", &toml),
+        ("src/main.ts", script),
+        ("data/a.txt", "old"),
+        ("tests/a.json", steps),
+        ("tests/b.json", &out("../x")),
+        ("tests/c.json", &out("/etc/passwd")),
+        ("tests/d.json", r#"{ "steps": [ {"pick": ["c1"]} ] }"#),
+    ]);
+    let report = report(dir.path());
+    assert!(report.cases[0].passed, "{report:?}");
+    for case in &report.cases[1..3] {
+        assert!(
+            case.failures.join(" ").contains("cannot be selected"),
+            "{case:?}"
+        );
+    }
+    assert!(
+        report.cases[3]
+            .failures
+            .join(" ")
+            .contains("no dialog for a selection is open")
+    );
+    let kept = std::fs::read_to_string(dir.path().join("data/a.txt")).unwrap();
+    assert_eq!(kept, "old");
+}
+
+/// An agent drives a space with these requests, and the dialog of Kubiq is not one of them.
+#[test]
+fn an_act_does_not_answer_the_picker() {
+    let mirror = kubiq_spaces::mirror::Mirror::default();
+    for step in ["pick", "picked", "unpick", "confirm", "start"] {
+        let step = serde_json::json!({ step: ["c1"] });
+        let why = kubiq_spaces::testing::act(&mirror, 1, &step).unwrap_err();
+        assert!(why.contains("there is no step"), "{why}");
+    }
+}
+
+/// A test of an author stands for the user in the dialog before a step, and shows no real one.
+#[test]
+fn a_step_answers_a_confirm() {
+    let toml =
+        manifest("[[permissions.tools]]\nserver = \"kubiq-kb\"\ntools = [\"write_kb_document\"]\n")
+            .replace("api = \"0.1\"", "api = \"0.5\"");
+    let script = r#"
+import { commands, tools } from "kubiq";
+commands.add({ id: "go", title: "Go", run: () => {
+  tools.call("kubiq-kb", "write_kb_document", { text: "one" }).then((v) => console.log("did", v), (e) => console.log("no", e.code));
+} });
+"#;
+    let steps = |steps: &str| {
+        format!(
+            r#"{{ "allow": true, "kubiq": {{ "current": "p1",
+              "projects": [ {{ "id": "p1", "name": "One", "healthy": true, "openPanes": 0 }} ],
+              "tools": {{
+                "list": [ {{ "server": "kubiq-kb", "name": "write_kb_document" }} ],
+                "answers": {{ "kubiq-kb/write_kb_document": "ok" }},
+                "confirms": [ "kubiq-kb/write_kb_document" ] }} }},
+              "steps": [ {{"command": "go"}}, {steps} ] }}"#
+        )
+    };
+    let dir = space(&[
+        ("space.toml", &toml),
+        ("src/main.ts", script),
+        (
+            "tests/a.json",
+            &steps(
+                r#"{"expect": {"at": "/pick/what/body", "equals": "{\n  \"text\": \"one\"\n}"}},
+                {"confirm": true}, {"expect": {"console": "did ok"}},
+                {"command": "go"}, {"confirm": false}, {"expect": {"console": "no denied"}}"#,
+            ),
+        ),
+        ("tests/b.json", &steps(r#"{"pick": ["yes"]}"#)),
+        ("tests/c.json", &steps(r#"{"confirm": "yes"}"#)),
+        ("tests/d.json", r#"{ "steps": [ {"confirm": true} ] }"#),
+    ]);
+    let report = report(dir.path());
+    assert!(report.cases[0].passed, "{report:?}");
+    for (case, why) in [
+        (1, "no dialog for a selection is open"),
+        (2, "takes `true` or `false`"),
+        (3, "no dialog for a confirmation is open"),
+    ] {
+        let failures = report.cases[case].failures.join(" ");
+        assert!(failures.contains(why), "{failures}");
+    }
 }

@@ -121,6 +121,9 @@ pub fn quoted(text: &str) -> String {
 
 /// The files of a new space by their path. `template` is one of [`TEMPLATES`].
 pub fn files(template: &str, id: &str, name: &str) -> Result<Vec<(&'static str, String)>, String> {
+    if crate::manifest::reserved(name) {
+        return Err(crate::manifest::RESERVED.into());
+    }
     let (entry, source) = match template {
         "a2ui" => ("src/main.tsx", TEMPLATE_A2UI),
         "canvas" => ("src/main.ts", TEMPLATE_CANVAS),
@@ -134,7 +137,7 @@ pub fn files(template: &str, id: &str, name: &str) -> Result<Vec<(&'static str, 
     let line = api::newest(api::lines());
     let types = |name: &str| line.types.iter().find(|(n, _)| *n == name).unwrap().1;
     let manifest = format!(
-        "manifest = 1\n\n[space]\nid = {}\nname = {}\nversion = \"0.1.0\"\napi = \"{}\"\nentry = \"{entry}\"\ndescription = \"\"\n\n# A space has no power until it asks here. The manifest editor and `space.schema.json` have the keys.\n# [permissions.http]\n# hosts = [\"api.example.com\"]\n\n[limits]\nmemory_mb = 64\nstep_ms = 2000\n",
+        "manifest = 1\n\n[space]\nid = {}\nname = {}\nversion = \"0.1.0\"\napi = \"{}\"\nentry = \"{entry}\"\ndescription = \"\"\n\n# A space has no power without an entry here. The manifest editor and `space.schema.json` have the keys.\n# [permissions.http]\n# hosts = [\"api.example.com\"]\n\n[limits]\nmemory_mb = 64\nstep_ms = 2000\n",
         quoted(id),
         quoted(name),
         line.short()

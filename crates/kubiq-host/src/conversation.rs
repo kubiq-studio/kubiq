@@ -31,7 +31,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -50,6 +50,7 @@ use kubiq_proto::stats::UsageRow;
 use kubiq_proto::work::AgentId;
 
 use crate::figures::placing::{Cards, Place};
+use crate::spaces::agent_runs::Ear;
 use crate::store::usage::Usage;
 
 /// Where this conversation's spend is filed, carried by the pump.
@@ -138,6 +139,8 @@ pub struct ConvFlags {
     /// The capture's own line counter, so a file has a sequence of its own rather than borrowing
     /// the transcript's — an inbound message has no `seq` to borrow.
     dump_seq: AtomicU64,
+    /// The space that started this agent and hears it.
+    ear: OnceLock<Arc<Ear>>,
 }
 
 /// An open capture: where it is going, and the thread taking it there.
@@ -160,6 +163,7 @@ impl ConvFlags {
             accept_all: AtomicBool::new(accept_all),
             dump: Mutex::new(None),
             dump_seq: AtomicU64::new(0),
+            ear: OnceLock::new(),
         });
         if debug_dump {
             flags.set_debug_dump(true);
@@ -174,6 +178,17 @@ impl ConvFlags {
     /// already writing instead of scattering a run across a file per launch.
     pub fn dump_path_for(id: AgentId) -> PathBuf {
         kubiq_proto::bus::tape_dir().join(format!("kubiq-conv-{id}.jsonl"))
+    }
+
+    /// Let the space that started the agent hear it.
+    pub(crate) fn listen(&self, ear: Arc<Ear>) {
+        let _ = self.ear.set(ear);
+    }
+
+    /// A space started the agent and it has no tab, so nobody is there to answer a permission
+    /// request. Each one gets a no, also with [`Self::accept_all`].
+    fn refuses_all(&self) -> bool {
+        self.ear.get().is_some_and(|ear| ear.headless)
     }
 
     pub fn accept_all(&self) -> bool {
@@ -493,6 +508,9 @@ impl Stream {
             _ => tracing::debug!(agent = %id, seq, update = ?update, "conversation update"),
         }
         self.digest.lock().see(&update);
+        if let Some(ear) = self.flags.ear.get() {
+            ear.hear(&update);
+        }
         let message = Message::ConversationUpdate {
             agent_id: id,
             seq,
@@ -939,6 +957,19 @@ fn allowing_option(options: &[agent_manager::io::PermissionOption]) -> Option<St
         .map(|option| option.option_id.clone())
 }
 
+/// The answer that a plain "no" reads as. A request that offers no such option is cancelled.
+fn refusing_outcome(options: &[agent_manager::io::PermissionOption]) -> PermissionOutcome {
+    use agent_manager::io::PermissionKind as Kind;
+    options
+        .iter()
+        .find(|option| matches!(option.kind, Kind::RejectOnce))
+        .map_or(PermissionOutcome::Cancelled, |option| {
+            PermissionOutcome::Selected {
+                option_id: option.option_id.clone(),
+            }
+        })
+}
+
 /// `bridge`, minus the history it replays, for a relaunch whose window still holds the transcript
 /// — an unload and a resume in the same run. A bridge that replays nothing is handed back as it is.
 ///
@@ -1121,6 +1152,30 @@ fn pump(
                     now_seconds(),
                 ),
             });
+        }
+
+        // The headless agent of a space: nobody answers for the user, so the answer is no. The
+        // tool call is in the transcript, with its failure under it.
+        if let AgentEvent::PermissionRequest {
+            request_id,
+            options,
+            ..
+        } = &event
+            && flags.refuses_all()
+        {
+            let outcome = refusing_outcome(options);
+            tracing::debug!(agent = %id, request = %request_id, "permission refused by the host");
+            let sent = input.as_ref().map(|sink| {
+                sink.send(AgentInput::AnswerPermission {
+                    request_id: request_id.clone(),
+                    outcome,
+                    updated_input: None,
+                })
+            });
+            if !matches!(sent, Some(Ok(()))) {
+                tracing::warn!(agent = %id, "a refused permission went unanswered");
+            }
+            continue;
         }
 
         // `accept_all`: the host answers the ask itself, here, and the window never hears of it.

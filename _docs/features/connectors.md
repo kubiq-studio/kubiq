@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: Named authenticated identities at GitHub, GitLab, Gitea, Azure DevOps, Atlassian, Google Workspace, Microsoft Entra ID and Trello — cloud or self-hosted, several per provider — created by completing a flow, with the token in the OS keychain and an untrusted certificate resolved by pinning one confirmed fingerprint to the instance.
 read_when: you are changing how Kubiq authenticates against an external service, where those tokens live, or how a browser-based login reaches the application
-updated: 2026-12-23
+updated: 2026-12-28
 verified: 2026-12-22
 code_anchors: [crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-host/src/connectors/mod.rs, crates/kubiq-host/src/connectors/flow.rs, crates/kubiq-host/src/connectors/tls.rs, crates/kubiq-host/src/connectors/providers.rs, crates/kubiq-host/src/connectors/store.rs, crates/kubiq-host/src/connectors/refresh.rs, crates/kubiq/src/state/connect.rs, crates/kubiq/src/app/connect.rs, crates/kubiq/src/ui/connect.rs, crates/kubiq/tests/providers.rs, crates/kubiq-host/src/connectors/app.rs, crates/kubiq-host/src/connectors/az.rs, crates/kubiq-host/src/connectors/own.rs, crates/kubiq/src/ext/connector.rs, crates/kubiq-host/src/repos/lend.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-host/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/app/settings.rs]
 depends_on: [tech-transport, tech-agent-manager, feat-workbench]
@@ -54,7 +54,7 @@ disconnects it, and a disconnect asks first.
 
 **Connect** is always enabled. A press marks each row that needs an answer, and a refusal stays beside
 its row. A way in that cannot work is disabled, with the reason under it. The name has a suggestion. A
-changed form asks before the user leaves it.
+form with typed text asks before the user leaves it. A picked provider alone does not ask.
 
 **The last step says what the account can reach**, one line for each kind of thing. It can also start a
 project provider on the new connection, in the project on screen. **Reconnect** opens the same form
@@ -152,6 +152,11 @@ Google Workspace, Microsoft Entra ID and Trello are what the connections screen 
 connects as `gitea` against its own instance, because it is a fork with the same API surface and the
 same base path.
 
+**A space can use a connection that the user selects for it.** The host adds the credential and sends the
+request only to the API of the connection ([spaces](./workbench-spaces.md)). A connection with the sign-in of
+a command line tool is refused. The API of GitLab in the cloud is `https://gitlab.com/api/v4`, as
+for a self-hosted instance, which gets `/api/v4` appended.
+
 **A Trello identity is a key and a token.** `ProviderId::all()` answers what the picker draws,
 `ProviderId::every()` answers what a table keyed by provider must cover, and the two lists hold the
 same rows. Two things about Trello are unlike every other row (`D183`): the flow is `Token` only, because Trello's token comes off an
@@ -184,6 +189,16 @@ stored client secret reference, so both survive a rename and a move to another i
 was told which address to return to, and that address is not something a user can guess. The
 registration surface prints it, exactly as the host binds it, with a control that copies it.
 
+**A stored client secret stays until the user clears it.** The page says that one is stored and never
+shows it. An empty secret field keeps it, so a rename changes the name only. **Clear secret** asks, and
+then deletes the secret. A typed secret replaces the stored one on **Save**.
+
+**Check asks the provider about the application**, with the values in the form, saved or not. It gives one
+line for each browser flow of the provider. For **Browser login** the host sends a code that does not
+exist: a provider that refuses the code accepts the client. For **Device code** it starts a flow and
+abandons it. Microsoft Entra ID gets the **Device code** line only. The stored secret is used only while the
+provider, the URL and the client id are the stored ones. A changed field hides the last answer.
+
 **The connect flow picks an application rather than asking twice where an install lives.** A
 registration already knows its own instance, so choosing one sets the instance and the client id
 together and neither can disagree with the other. A **Default** entry is offered only where the host
@@ -201,12 +216,16 @@ registered application, no client id, no callback and no round trip beyond one v
 for the self-hosted half of the table it is the only flow that works without an administrator.
 
 **Four flows, all of them in the host.** A pasted token, validated by one "who am I" call under the
-instance. The device flow, where the interface shows a code to type and the host polls. A PKCE
-authorization code returned to a loopback listener. And a probe — an existing connection checked
+instance. The device flow (**Device code**), where the interface shows a code to type and the host polls. A PKCE
+authorization code returned to a loopback listener (**Browser login**), where the interface opens the browser. And a probe — an existing connection checked
 against the network — which is a flow for the same reason the others are: a handshake must never
 happen on the thread that carries keystrokes. The interface starts one, watches it, answers the
 questions it asks and cancels it. It never sees a token or a client secret. It sees an
 authorization code only when the user pastes a redirect URL, and then only in a `Secret`.
+
+**GitHub offers both browser flows** (`D324`). **Browser login** needs a registration with a client
+secret, because GitHub exchanges a code only with one (`ProviderId::needs_secret`). The form refuses the
+press without one. **Device code** needs no secret. The GitHub application must have *Device Flow* enabled.
 
 **A browser flow can finish by a pasted redirect.** The browser returns to the loopback port of the
 machine it runs on. When the host runs on another machine, nothing listens there, and the browser
@@ -300,7 +319,8 @@ filed under `ai-provider`, keyed by the provider record's id — one store rathe
 beside it, because whether the platform has a usable keychain at all is one fact and
 `Store::usable` answers it once for both families. What that key is for belongs to the assist
 family; see `D86` and
-[`../tech/transport-contract.md`](../tech/transport-contract.md).
+[`../tech/transport-contract.md`](../tech/transport-contract.md). The secrets that a space keeps are under
+`space`, one item for each, keyed by the hashes of the source of the code and of the name.
 
 `connectors/refresh.rs` is the refresh on use. `access_token` is what a clone, a listing and a
 task source call. It holds the store's `Flights` gate for the connection while it reads the token
@@ -344,7 +364,8 @@ drops the cached tokens after a new sign-in. It reaches no other connection.
 how specific they are: the connection's own client id, the registration the connection or the flow
 names, a registration matching the provider and origin, and the id compiled into the build.
 `ClientIdSource` says which answered and carries the registration where one did, so the client
-secret and the client id are never resolved by two different rules.
+secret and the client id are never resolved by two different rules. A connection whose own id is the id of
+the registration it names answers as that registration, so the secret goes with it.
 
 `crates/kubiq/src/ext/connector.rs` is the section's container (`D308`), empty in the base. An
 edition's `ConnectorSpec` adds a flow to one provider's **Sign in with** on the connect page, which
@@ -359,6 +380,9 @@ and *App registrations*. `connection_row` draws one connection. `ui/connect.rs` 
 page, `state/connect.rs` holds the rules of its form, and `app/connect.rs` sends the flow. The
 certificate question replaces the page until the user answers it. It states what failed, shows the
 facts to check, and names the instance that the answer applies to.
+
+`flow::check_app` is **Check**, on a thread that `Connectors::check_app` starts. The interface matches the
+answer by its `check` id, and keeps a hash of the values that it was about (`AppCheck`).
 
 `flow.rs`'s `needs_organization` is the refusal of an Azure DevOps flow with no URL, and
 `flow::reach` is the sign-in line of `CheckReach`. The coordinator asks the project providers first
@@ -377,6 +401,10 @@ token to `git2` once, and checks the URL again in the callback.
 
 ## Failure
 
+- **The provider refuses a flow.** The form shows the sentence of the provider, such as "Device Flow must
+  be explicitly enabled for this App". `ConnectError::Denied` is only the user's own refusal. The host
+  logs each failed flow as a warning (`flow.rs`, `fail()`), and the start and the end of each flow. The
+  records are under **Connectors** in the log console, and none holds a secret.
 - **Browser will not open.** The stage carries the URL and the interface offers it as a link. The
   flow keeps waiting.
 - **The host runs on another machine.** The callback reaches no listener. The user pastes the

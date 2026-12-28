@@ -2,18 +2,24 @@
 //! dialogs, the command menu and the toasts.
 
 use crate::theme::{self, Family, Role};
+use crate::ui::kit::controls::{ButtonStyle, field, text_button};
+use crate::ui::kit::menu::MENU_LAYER;
 use crate::ui::kit::{self, ghost_button, icon_button, mono, primary_button, slab};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, deferred, div, px,
+    AnyElement, AnyTooltip, AppContext as _, Bounds, Context, EmptyView, Focusable as _,
+    InteractiveElement, IntoElement, ParentElement, Point, SharedString,
+    StatefulInteractiveElement, Styled, Window, canvas, deferred, div, px,
 };
+use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _};
 use kubiq_spaces::grants;
 use kubiq_spaces::permissions::{PermissionRow, Risk};
 use kubiq_spaces::proto::Dialog;
 use serde_json::Value;
+use std::rc::Rc;
 
+use crate::ui::spaces::pick;
 use crate::ui::spaces::tone;
 use crate::ui::spaces::view::{Phase, SpaceView, Wish};
 
@@ -43,7 +49,7 @@ pub fn banner(s: &SpaceView, cx: &mut Context<SpaceView>) -> Option<AnyElement> 
                     .flex_none()
                     .text_size(theme::font(Family::Chrome, Role::Body))
                     .text_color(theme::text())
-                    .child("The new version did not load. The last good one still runs."),
+                    .child("The new version did not load. The last good one is still running."),
             )
             .child(
                 kit::elided(
@@ -78,10 +84,24 @@ pub fn banner(s: &SpaceView, cx: &mut Context<SpaceView>) -> Option<AnyElement> 
     )
 }
 
+/// The layer of the dialogs of Kubiq, as `kit::modal` has it. Nothing of a script is on it or above.
+const TRUSTED: usize = 2;
+
 pub fn layers(s: &SpaceView, window: &mut Window, cx: &mut Context<SpaceView>) -> Vec<AnyElement> {
     let mut out = Vec::new();
+    if s.trusted() {
+        // Another space can have its dialog in front, and then this one waits.
+        if s.shown.is_some() {
+            let card = s.phase == Phase::Consent;
+            out.push(ground(s, !card));
+            match card {
+                true => out.push(consent(s, cx)),
+                false => out.extend(pick::dialog(s, window, cx)),
+            }
+        }
+        return out;
+    }
     match &s.phase {
-        Phase::Consent => out.push(consent(s, cx)),
         Phase::Crashed(why) => out.push(crash(why, s, cx)),
         _ => out.extend(dialog(s, window, cx)),
     }
@@ -113,15 +133,46 @@ pub fn layers(s: &SpaceView, window: &mut Window, cx: &mut Context<SpaceView>) -
                             .child(toast.text.clone())
                     })),
             )
-            .priority(3)
+            .priority(MENU_LAYER)
             .into_any_element(),
         );
     }
     out
 }
 
+/// What goes right under a dialog of Kubiq. It notes when the dialog comes on screen, and it takes the
+/// place of a tooltip from below, which would stay over the dialog. `whole` is for a dialog that
+/// covers the window and not only the space.
+fn ground(s: &SpaceView, whole: bool) -> AnyElement {
+    let shown = s.shown.clone();
+    let look = canvas(
+        move |bounds, window, cx| {
+            let bounds = match whole {
+                true => Bounds::new(Point::default(), window.viewport_size()),
+                false => bounds,
+            };
+            window.set_tooltip(AnyTooltip {
+                view: cx.new(|_| EmptyView).into(),
+                mouse_position: window.mouse_position(),
+                check_visible_and_update: Rc::new(move |_, window, _| {
+                    bounds.contains(&window.mouse_position())
+                }),
+            });
+        },
+        move |_, _, _, cx| {
+            let now = cx.background_executor().now();
+            if let Some(shown) = shown.as_ref().and_then(|it| it.upgrade()) {
+                shown.update(cx, |at, _| *at = at.or(Some(now)));
+            }
+        },
+    );
+    deferred(look.absolute().inset_0())
+        .priority(TRUSTED)
+        .into_any_element()
+}
+
 /// A card in the middle of the space, with the space under it out of reach.
-fn over(card: impl IntoElement) -> AnyElement {
+fn over(card: impl IntoElement, layer: usize) -> AnyElement {
     deferred(
         div()
             .absolute()
@@ -134,7 +185,7 @@ fn over(card: impl IntoElement) -> AnyElement {
             .p_6()
             .child(card),
     )
-    .priority(2)
+    .priority(layer)
     .into_any_element()
 }
 
@@ -191,7 +242,7 @@ fn consent(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                 Risk::Medium => (theme::warning(), "medium risk"),
                 Risk::Low => (theme::text_muted(), "low risk"),
             };
-            let (deny, allow) = (row.key.clone(), row.key.clone());
+            let key = row.key.clone();
             let denied = s.denied.contains(&row.key);
             let of = |r: &&PermissionRow| r.program == row.program;
             let many = s.consent.iter().filter(of).count();
@@ -231,6 +282,9 @@ fn consent(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                                 .text_color(theme::text())
                                 .child(row.text.clone()),
                         )
+                        .children(
+                            (row.description.iter()).map(|text| pick::field("Description", text)),
+                        )
                         .child(
                             div()
                                 .flex()
@@ -256,13 +310,7 @@ fn consent(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                     {
                         let space = cx.entity();
                         move |pick, _, cx| {
-                            space.update(cx, |s, cx| {
-                                match pick {
-                                    0 => s.denied.insert(deny.clone()),
-                                    _ => s.denied.remove(&allow),
-                                };
-                                cx.notify();
-                            })
+                            space.update(cx, |s, cx| s.set_grant(&key, pick == 1, cx))
                         }
                     },
                 ));
@@ -277,7 +325,11 @@ fn consent(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
         .collect();
     let total = s.consent.len();
     let older = s.consent.iter().any(|r| r.key == grants::OLDER);
-    let go = if older && s.denied.contains(grants::OLDER) {
+    // A person opened the card for a secret that no row asks for now.
+    let empty = s.consent.is_empty();
+    let go = if empty {
+        "Restart".to_string()
+    } else if older && s.denied.contains(grants::OLDER) {
         "Do not start".to_string()
     } else if s.review.is_some() {
         format!("Restart with {allowed} of {total}")
@@ -297,15 +349,16 @@ fn consent(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
             .child(heading(if s.review.is_some() {
                 format!("Permissions of {}", s.name())
             } else {
-                format!("{} asks for permission", s.name())
+                format!("{} requires permission:", s.name())
             }))
             .child(signer(s))
             .child(words(if older {
-                "This version is older than the one that ran here before. It starts only when you \
-                 allow that. The other permissions are optional."
+                "This version is older than the one that ran here before. A start needs that permission. The other ones are optional."
+            } else if empty {
+                "No permission required now."
             } else {
-                "The space runs without any of these. A call that you deny fails in the script, and \
-                 the console says so."
+                "All of these are optional. A denied call fails in the script, and the console \
+                 shows it."
             }))
             .children(s.proxy.then(|| {
                 words(
@@ -313,46 +366,62 @@ fn consent(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                      cannot check that a name does not lead to this machine or its network.",
                 )
             }))
-            .child(
-                crate::ui::kit::scroll_area(
-                    div()
-                        .id("grants")
-                        .flex_1()
-                        .min_h(px(0.))
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .children(rows),
-                ),
-            )
+            .child(crate::ui::kit::scroll_area(
+                div()
+                    .id("grants")
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(rows)
+                    .children(pick::held(s, cx)),
+            ))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(kit::check_box("remember", s.remember, cx.listener(|this, _, _, cx| {
-                        this.remember = !this.remember;
-                        cx.notify();
-                    })))
-                    .child(words("Remember for this space"))
+                    .when(!empty, |this| {
+                        this.child(kit::check_box(
+                            "remember",
+                            s.remember,
+                            cx.listener(|this, _, _, cx| {
+                                this.remember = !this.remember;
+                                cx.notify();
+                            }),
+                        ))
+                        .child(words("Remember"))
+                    })
                     .child(div().flex_1())
                     .children(s.review.is_some().then(|| {
-                        ghost_button("keep", None, "Cancel", cx.listener(|this, _, _, cx| {
-                            this.keep_permissions(cx)
-                        }))
+                        ghost_button(
+                            "keep",
+                            None,
+                            "Cancel",
+                            cx.listener(|this, _, _, cx| this.keep_permissions(cx)),
+                        )
                     }))
-                    .child(ghost_button("deny-all", None, "Deny all", cx.listener(|this, _, _, cx| {
-                        this.denied = this.consent.iter().map(|r| r.key.clone()).collect();
-                        this.answer_consent(cx);
-                    })))
+                    .when(!empty, |this| {
+                        this.child(ghost_button(
+                            "deny-all",
+                            None,
+                            "Deny all",
+                            cx.listener(|this, _, _, cx| {
+                                this.denied = this.consent.iter().map(|r| r.key.clone()).collect();
+                                this.answer_consent(cx);
+                            }),
+                        ))
+                    })
                     .child(primary_button(
                         "consent-go",
                         None,
                         go,
-                        cx.listener(|this, _, _, cx| this.answer_consent(cx)),
+                        cx.listener(|this, _, _, cx| this.press_consent(cx)),
                     )),
             ),
+        TRUSTED,
     )
 }
 
@@ -378,7 +447,7 @@ fn crash(why: &str, s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
             .gap_3()
             .p_5()
             .bg(theme::surface_raised())
-            .child(heading(format!("{} stopped", s.name())))
+            .child(heading(format!("Stopped: {}", s.name())))
             .child(
                 div()
                     .text_size(theme::font(Family::Chrome, Role::Body))
@@ -400,7 +469,7 @@ fn crash(why: &str, s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                 )
             }))
             .child(words(
-                "The interface is as it was when the space stopped. Nothing in it answers.",
+                "The interface below is the last one before the stop. Its controls do nothing.",
             ))
             .child(
                 div()
@@ -430,48 +499,91 @@ fn crash(why: &str, s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                         cx.listener(|this, _, _, cx| this.reload(cx)),
                     )),
             ),
+        TRUSTED,
     )
 }
 
-/// The question a script asked.
+/// The question that the script asked. Its words are fields under a title of Kubiq, and it covers only
+/// the space, so it does not look like a dialog of Kubiq and is never over one.
 fn dialog(s: &SpaceView, window: &mut Window, cx: &mut Context<SpaceView>) -> Option<AnyElement> {
     let (_, spec) = s.dialogs.front()?;
-    let (space, gone) = (cx.entity(), cx.entity());
-    let dismiss = move |window: &mut Window, cx: &mut gpui::App| {
-        gone.update(cx, |s, cx| s.answer(None, window, cx));
-    };
-    Some(match spec {
+    let (title, text, ok, style) = match spec {
         Dialog::Confirm {
             title,
             text,
             ok,
             danger,
-        } => kit::confirm_modal(
-            "space-confirm",
-            title,
-            text,
-            ok.as_deref().unwrap_or("OK"),
-            *danger,
-            move |window, cx| {
-                space.update(cx, |s, cx| s.answer(Some(Value::Bool(true)), window, cx))
-            },
-            dismiss,
-            window,
-        ),
-        Dialog::Prompt { title, text, .. } => kit::prompt_modal(
-            "space-prompt",
-            title,
-            (!text.is_empty()).then_some(text.as_str()),
-            "Value",
-            &s.prompt,
-            "OK",
-            true,
-            move |window, cx| space.update(cx, |s, cx| s.answer_prompt(window, cx)),
-            dismiss,
-            window,
-            cx,
-        ),
-    })
+        } => {
+            let style = match danger {
+                true => ButtonStyle::Danger,
+                false => ButtonStyle::Secondary,
+            };
+            (title, text, ok.as_deref(), style)
+        }
+        Dialog::Prompt { title, text, .. } => (title, text, None, ButtonStyle::Secondary),
+    };
+    let prompts = matches!(spec, Dialog::Prompt { .. });
+    let mut body = div()
+        .id("space-message-body")
+        .flex_1()
+        .min_h(px(0.))
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(pick::field("Title", title));
+    if !text.is_empty() {
+        body = body.child(pick::field("Text", text));
+    }
+    if prompts {
+        let focused = s.prompt.read(cx).focus_handle(cx).is_focused(window);
+        body = body.child(kit::label_block("Value", "")).child(
+            field(theme::border(), focused)
+                .h(px(30.))
+                .px_2()
+                .child(Input::new(&s.prompt).appearance(false)),
+        );
+    }
+    let card = slab(theme::border())
+        .w(px(theme::modal_width()))
+        .max_w_full()
+        .max_h_full()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .p_5()
+        .bg(theme::surface_raised())
+        .child(heading(message_title(&s.name())))
+        .child(kit::scroll_area(body))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap_2()
+                .child(ghost_button(
+                    "space-message-cancel",
+                    None,
+                    "Cancel",
+                    cx.listener(|this, _, window, cx| this.answer(None, window, cx)),
+                ))
+                .child(text_button(
+                    "space-message-ok",
+                    style,
+                    None,
+                    ok.unwrap_or("OK").to_string(),
+                    cx.listener(move |this, _, window, cx| match prompts {
+                        true => this.answer_prompt(window, cx),
+                        false => this.answer(Some(Value::Bool(true)), window, cx),
+                    }),
+                )),
+        );
+    Some(over(card, MENU_LAYER))
+}
+
+/// The title of each dialog that a script writes itself.
+pub fn message_title(name: &str) -> String {
+    format!("Message from {name}")
 }
 
 /// The commands of the space, under their button.
@@ -562,6 +674,6 @@ fn menu(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                 cx.notify();
             })),
     ))
-    .priority(2)
+    .priority(MENU_LAYER)
     .into_any_element()
 }

@@ -174,7 +174,9 @@ impl Coordinator {
                 let to_name = self.handle_of(*to);
                 let project = self.project_name_of(*to);
                 (
-                    format!("{from} wants to send a message to {to_name} (project {project})."),
+                    format!(
+                        "{from} requires permission: send a message to {to_name} (project {project})."
+                    ),
                     format!("messages from {from} to {to_name}"),
                     text.clone(),
                 )
@@ -182,7 +184,7 @@ impl Coordinator {
             Action::Start(start) => {
                 let project = self.name_of_project(start.project);
                 let mut what = format!(
-                    "{from} wants to start an agent from the definition \u{201c}{}\u{201d} in \
+                    "{from} requires permission: start an agent from the definition \u{201c}{}\u{201d} in \
                      project {project}.",
                     start.definition
                 );

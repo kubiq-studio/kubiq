@@ -12,6 +12,10 @@
 //!
 //! `browser_wait_load` is the one tool with no command of its own: it polls
 //! [`BrowserCmd::Info`] until the tab says it is no longer loading.
+//!
+//! A call of a space goes through [`space`], which adds what the user allowed.
+
+pub(crate) mod space;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -19,10 +23,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use kubiq_proto::browser::{
-    BROWSER_TIMEOUT_SECS, BrowserCmd, BrowserContentFormat, SCREENSHOT_MAX_DIMENSION,
+    BROWSER_TIMEOUT_SECS, BrowserCmd, BrowserContentFormat, SCREENSHOT_MAX_DIMENSION, SpaceReach,
     VIEWPORT_MAX, VIEWPORT_MIN,
 };
-use kubiq_proto::bus::Voice;
+use kubiq_proto::bus::{ClientId, Voice};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::messages::Message;
 
@@ -79,8 +83,31 @@ pub fn call(
         .id
         .parse()
         .map_err(|_| "this agent is not in a project with a browser".to_string())?;
+    if let Some(user) = &facts.space_user {
+        let project = project_id;
+        let call = space::Call {
+            facts,
+            project,
+            user,
+            voice,
+            reach,
+        };
+        return call.run(tool, arguments);
+    }
+    let ask = |cmd, bound| send(facts, project_id, cmd, None, voice, reach, bound);
+    match tool {
+        "browser_wait_load" => wait_load(arguments, ask),
+        _ => ask(
+            command(tool, arguments)?,
+            Duration::from_secs(BROWSER_TIMEOUT_SECS),
+        ),
+    }
+}
+
+/// The command of a tool that has one.
+fn command(tool: &str, arguments: &Value) -> Result<BrowserCmd, String> {
     let tab = || optional(arguments, "tab");
-    let cmd = match tool {
+    Ok(match tool {
         "browser_list_tabs" => BrowserCmd::ListTabs,
         "browser_open" => BrowserCmd::Open {
             url: required(arguments, "url")?,
@@ -141,35 +168,30 @@ pub fn call(
                 ),
             },
         },
-        "browser_wait_load" => return wait_load(arguments, facts, project_id, voice, reach),
         _ => return Err(format!("unknown tool: kubiq-browser/{tool}")),
-    };
-    send(
-        facts,
-        project_id,
-        cmd,
-        voice,
-        reach,
-        Duration::from_secs(BROWSER_TIMEOUT_SECS),
-    )
+    })
 }
 
-/// One round trip: file the row, say the command, wait for the window at most `bound`.
+/// One round trip: file the row, say the command, wait for the window at most `bound`. A space names
+/// its window and what it may use.
 fn send(
     facts: &AgentFacts,
     project_id: ProjectId,
     cmd: BrowserCmd,
+    space: Option<(ClientId, SpaceReach)>,
     voice: &Voice,
     reach: &BrowserReach,
     bound: Duration,
 ) -> Result<Value, String> {
     let name = cmd.name();
-    let (req_id, waiting) = reach.commands.raise(&facts.key);
+    let (window, space) = space.unzip();
+    let (req_id, waiting) = reach.commands.raise_in(&facts.key, window);
     tracing::debug!(agent = %facts.key, req = %req_id, cmd = name, "browser command");
     voice.say(Message::BrowserCommand {
         project_id,
         req_id,
         cmd,
+        space: space.map(Box::new),
     });
     let text = reach.commands.wait(req_id, &waiting, bound)?;
     Ok(serde_json::from_str(&text).unwrap_or(Value::String(text)))
@@ -178,10 +200,7 @@ fn send(
 /// Poll `Info` until the tab is no longer loading, or the caller's bound passes.
 fn wait_load(
     arguments: &Value,
-    facts: &AgentFacts,
-    project_id: ProjectId,
-    voice: &Voice,
-    reach: &BrowserReach,
+    ask: impl Fn(BrowserCmd, Duration) -> Result<Value, String>,
 ) -> Result<Value, String> {
     let bound = arguments
         .get("timeout_ms")
@@ -200,14 +219,7 @@ fn wait_load(
         if left.is_zero() {
             return Err(format!("the page was still loading after {bound}ms"));
         }
-        let mut info = send(
-            facts,
-            project_id,
-            BrowserCmd::Info { tab: tab.clone() },
-            voice,
-            reach,
-            left,
-        )?;
+        let mut info = ask(BrowserCmd::Info { tab: tab.clone() }, left)?;
         let loading = info
             .get("loading")
             .and_then(Value::as_bool)

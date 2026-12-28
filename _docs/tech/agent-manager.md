@@ -5,9 +5,9 @@ kind: tech
 status: draft
 summary: What the embedded harness-management library owns, what Kubiq owns, how the application consumes it, and the rule that keeps the two from growing into each other.
 read_when: you are about to write code that launches a harness, drives one as a conversation, names a harness config path, or touches accounts, skills or MCP servers
-updated: 2026-12-22
+updated: 2026-12-27
 verified: 2026-12-22
-code_anchors: [crates/agent-manager/src/harness_agents.rs, crates/kubiq-host/src/harness_agents.rs, crates/kubiq-host/src/catalog.rs, crates/agent-manager/src/harness/claude.rs, crates/agent-manager/src/harness/registry.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/agent.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/lib.rs, crates/agent-manager/src/main.rs, crates/agent-manager/src/session.rs, crates/agent-manager/src/harness/mod.rs, crates/agent-manager/src/quota.rs, crates/agent-manager/src/credentials/mod.rs, crates/agent-manager/src/provision.rs, crates/agent-manager/src/spec.rs, crates/agent-manager/src/resolve.rs, crates/agent-manager/src/profile.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/examples/confined_shell_probe.rs, crates/agent-manager/src/io/structured.rs, crates/kubiq-app/src/lib.rs, crates/agent-manager/src/io/mod.rs, crates/agent-manager/src/io/acp.rs, crates/agent-manager/src/io/acp_caps.rs, crates/agent-manager/src/io/acp_client.rs, crates/kubiq-host/src/mcp/mod.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/ask.rs, crates/agent-manager/src/policy.rs, crates/kubiq-host/src/policy.rs, crates/agent-manager/src/mcp/oauth/mod.rs, crates/agent-manager/src/mcp/oauth/bridge.rs, crates/agent-manager/src/mcp/oauth/relay.rs]
+code_anchors: [crates/agent-manager/src/harness_agents.rs, crates/kubiq-host/src/harness_agents.rs, crates/kubiq-host/src/catalog.rs, crates/agent-manager/src/harness/claude.rs, crates/agent-manager/src/harness/registry.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/agent.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/lib.rs, crates/agent-manager/src/main.rs, crates/agent-manager/src/session.rs, crates/agent-manager/src/harness/mod.rs, crates/agent-manager/src/quota.rs, crates/agent-manager/src/credentials/mod.rs, crates/agent-manager/src/provision.rs, crates/agent-manager/src/spec.rs, crates/agent-manager/src/resolve.rs, crates/agent-manager/src/profile.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/examples/confined_shell_probe.rs, crates/agent-manager/src/io/structured.rs, crates/kubiq-app/src/lib.rs, crates/agent-manager/src/io/mod.rs, crates/agent-manager/src/io/acp.rs, crates/agent-manager/src/io/acp_caps.rs, crates/agent-manager/src/io/acp_client.rs, crates/kubiq-host/src/mcp/mod.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/ask.rs, crates/agent-manager/src/policy.rs, crates/kubiq-host/src/policy.rs, crates/agent-manager/src/mcp/oauth/mod.rs, crates/agent-manager/src/mcp/oauth/bridge.rs, crates/agent-manager/src/mcp/oauth/relay.rs, crates/kubiq-host/src/mcp/server.rs]
 depends_on: [tech-structure]
 review_cycle: monthly
 ---
@@ -126,6 +126,13 @@ a development run never touches what the `am` CLI manages: `<root>/accounts`, `<
 that has configured nothing. The library's own settings file is deliberately **not** read — Kubiq's
 settings are the settings surface, and a second file answering the same question is a second
 answer — which leaves `resolve`'s precedence as flags, then the agent definition.
+
+**A run of a space always asks** (`D321`). `Harness::asking_mode` names the mode that brings each question to
+the user, and `Harness::skips_permissions` says whether a mode runs a tool with no question. A harness with
+an unattended mode has an asking mode. `Agents::run_for_space` in `agent.rs` always names a mode: the one of
+the definition, or else the asking one. It refuses a mode that skips permissions, and a harness with no
+asking mode. The asking mode of Codex is `read-only`, because `workspace-write` changes files with no
+question. A definition of the user can still name such a mode.
 
 **A definition pinned to another harness lends no account, mode or model.** Run on a different
 harness than its `harness` pin (a claude-code definition customised to codex), the definition still
@@ -648,6 +655,10 @@ The request guard is the library's, not Kubiq's. `agent_manager::mcp::security` 
 calls `McpSecurity::authorize` with the library's default policy and no feature. The token is
 Kubiq's: `crate::mcp::Registry::token` mints one per agent, and `agent.rs` writes it as
 `Authorization: Bearer <token>` into each injected server's `headers` (`D246`).
+
+**One dispatch answers the listener and the spaces.** `mcp::server::Desk` holds each handler and says which
+one answers a call, and on which thread. A space reaches it in process through its power `tools`, with no
+token and no HTTP (`D320`). Its caller key is `space:<id>/<hash>`, which is never an agent id.
 
 **A remote MCP server that needs OAuth is signed in to once, by the library** (`D247`).
 `agent_manager::mcp::oauth` (feature `mcp-auth`, which `cli` turns on) discovers the authorization

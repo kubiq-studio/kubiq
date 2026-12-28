@@ -13,6 +13,7 @@ use gpui_component::{Icon, IconName, Sizable as _};
 use kubiq_spaces::limits;
 
 use crate::ui::spaces::element::{Framed, framed};
+use crate::ui::spaces::places::Spot;
 use crate::ui::spaces::stats::Meter;
 use crate::ui::spaces::view::{SpaceView, host_of};
 use crate::ui::spaces::{canvas, html};
@@ -72,7 +73,7 @@ impl Chain {
     /// The chain with one more surface, or why that surface is not drawn.
     fn with(&self, id: &str) -> Result<Self, String> {
         if self.ids.iter().any(|held| held == id) {
-            return Err(format!("Surface \u{201c}{id}\u{201d} contains itself."));
+            return Err(format!("Surface `{id}` contains itself."));
         }
         if self.ids.len() >= DEPTH {
             return Err(format!("Surfaces stand at most {DEPTH} deep."));
@@ -95,9 +96,13 @@ pub fn placed(
     chain: &Chain,
     pad: bool,
 ) -> Framed {
-    let stats = meter.of(id);
+    let (stats, places) = (meter.of(id), meter.places.clone());
     let (space, id, chain) = (space.clone(), id.to_string(), chain.clone());
-    framed(move |_, window, cx| draw_surface(&space, &id, &chain, pad, window, cx)).metered(stats)
+    framed(move |bounds, window, cx| {
+        places.stands(Spot::Surface(id.clone()), bounds, window);
+        draw_surface(&space, &id, &chain, pad, window, cx)
+    })
+    .metered(stats)
 }
 
 /// The surface, filling its parent. `pad` puts the usual space round a form.
@@ -121,17 +126,14 @@ pub fn draw_surface(
     } else if view.forms.contains_key(id) {
         form(space, id, &chain, pad, window, cx)
     } else {
-        note(
-            &format!("Surface \u{201c}{id}\u{201d} is not open."),
-            IconName::Frame,
-        )
+        note(&format!("Surface `{id}` is not open."), IconName::Frame)
     }
 }
 
 /// The panels of the space show more than one frame can draw. The surfaces that came first are drawn.
 pub fn no_room(space: &Entity<SpaceView>, id: &str, cx: &mut App) -> AnyElement {
     let text = format!(
-        "Not drawn: the space shows more at one time than can be drawn. The limit is {} components.",
+        "Not drawn: too much to draw at one time. The limit is {} components.",
         limits::FRAME
     );
     let key = format!("{id} frame");

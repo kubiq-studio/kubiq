@@ -5963,6 +5963,7 @@ dependencies = [
  "trash",
  "tungstenite",
  "ureq 2.12.1",
+ "url",
  "webpki-roots 1.0.9",
  "winreg 0.56.0",
  "x509-parser",

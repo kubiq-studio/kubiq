@@ -280,6 +280,11 @@ fn seeded() -> Fixture {
 
 /// The same fixture with the four cards of the first session put where the geometry tests want
 /// them.
+/// Whether two rectangles have no point in common but an edge.
+fn apart(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
+    a.0 + a.2 <= b.0 || b.0 + b.2 <= a.0 || a.1 + a.3 <= b.1 || b.1 + b.3 <= a.1
+}
+
 fn placed() -> Fixture {
     let mut f = seeded();
     f.view.place(&f.work, f.writer, (0.0, 0.0));
@@ -372,7 +377,8 @@ fn clearing_the_filters_draws_everything_and_knows_when_it_is_needed() {
 
 #[test]
 fn the_graph_lays_itself_out_from_the_definitions_alone() {
-    let f = seeded();
+    let mut f = seeded();
+    f.view.set_algo(Algo::Radial, &f.work);
 
     // Two cards on one task, neither answering to the other: Radial folds them to the screen's
     // shape, so they sit either side by side or one over the other, a gap apart.
@@ -407,10 +413,11 @@ fn the_graph_lays_itself_out_from_the_definitions_alone() {
     assert_eq!(one.0, two.0, "same column");
     assert_eq!(two.1 - one.1, TEAMS_CARD_HEIGHT + CARD_GAP_Y);
 
-    // Two containers in the same session never overlap.
-    let (ax, _, aw, _) = f.view.bounds_of(&f.work, f.plumbing).unwrap();
-    let (bx, _, _, _) = f.view.bounds_of(&f.work, f.parser).unwrap();
-    assert!(bx >= ax + aw, "containers are laid out clear of each other");
+    // Two containers in the same session never overlap. Which side one is on is the frame's
+    // business: the arrangement packs them to the shape of the canvas.
+    let a = f.view.bounds_of(&f.work, f.plumbing).unwrap();
+    let b = f.view.bounds_of(&f.work, f.parser).unwrap();
+    assert!(apart(a, b), "containers are laid out clear of each other");
 }
 
 #[test]
@@ -428,9 +435,18 @@ fn tidying_puts_a_dragged_card_back() {
 /// An arriving card is given a place of its own, and nothing already on the canvas moves — the
 /// difference between `place_new` and `relayout`, which is the difference between a card arriving
 /// and the user asking for a tidy.
+///
+/// That holds for a canvas with room for the arrival. The hand-placed fixture puts a container on
+/// the cards a tidy left, and leaves no room for a second row between its two containers. So the
+/// lower container goes farther down and the canvas is given its room first: an arrival also
+/// parts what overlaps, and a container that grows into its neighbour moves the neighbour.
 #[test]
 fn a_new_card_is_placed_without_moving_what_is_already_drawn() {
     let mut f = placed();
+    f.view.place(&f.work, f.stopped, (0.0, 700.0));
+    f.view.place(&f.work, f.broken, (400.0, 700.0));
+    f.view.make_room(&f.work);
+    assert!(!f.view.make_room(&f.work), "room is made once");
     let drawn = [f.writer, f.waiter, f.stopped, f.broken];
     let before: Vec<(f32, f32)> = drawn
         .iter()
@@ -489,12 +505,12 @@ fn a_container_is_the_box_round_the_cards_that_are_drawn() {
     assert!(f.view.bounds_of(&f.work, f.parser).is_none());
 }
 
-/// Sessions stack, so a canvas drawing all of them is not a pile.
+/// Sessions take regions of their own, so a canvas drawing all of them is not a pile.
 ///
 /// Each session used to be laid out from the same origin, which nothing noticed while the graph
-/// drew one session at a time. It draws every session now, so the second one has to start below the
+/// drew one session at a time. It draws every session now, so the second one has to be clear of the
 /// first — and an agent with no task, which is where a project manager coordinating everything
-/// ends up, has to clear the containers of the session before it too.
+/// ends up, has to be clear of the containers too. Which side each is on is the frame's business.
 #[test]
 fn two_sessions_are_laid_out_clear_of_each_other() {
     let alpha = SessionId::generate();
@@ -522,21 +538,18 @@ fn two_sessions_are_laid_out_clear_of_each_other() {
     let mut view = TeamsView::default();
     view.relayout(&work);
 
-    let (_, ay, _, ah) = view.bounds_of(&work, first).unwrap();
-    let (_, by, _, _) = view.bounds_of(&work, second).unwrap();
+    let a = view.bounds_of(&work, first).unwrap();
+    let b = view.bounds_of(&work, second).unwrap();
     assert!(
-        by >= ay + ah,
-        "beta's container starts below alpha's, not on top of it: {by} vs {}",
-        ay + ah
+        apart(a, b),
+        "beta's container is not on alpha's: {a:?} {b:?}"
     );
 
-    // And the loose card sits above its own session's container rather than inside the one above.
+    // And the loose card is inside neither container.
     let at = view.at_id(&work, boss).unwrap();
-    assert!(at.1 >= ay + ah, "the unowned card clears alpha too");
-    assert!(
-        at.1 + TEAMS_CARD_HEIGHT <= by,
-        "and stays above beta's container"
-    );
+    let card = (at.0, at.1, CARD_WIDTH, TEAMS_CARD_HEIGHT);
+    assert!(apart(card, a), "the unowned card clears alpha");
+    assert!(apart(card, b), "and beta");
 }
 
 /// An agent coordinating the whole project parents each session's master, and the graph draws that.
@@ -1033,6 +1046,8 @@ fn an_overall_agent_that_arrives_first_ends_above_the_fences() {
     }
     is_above_and_centred(&view, &work, &[boss], "arrived first");
     let at = view.at_id(&work, boss).unwrap();
+    view.frame.set((0.0, 0.0, 900.0, 600.0));
+    view.fit(&work);
     assert!(at.1 * view.zoom + view.pan.1 >= 0.0, "the card is in view");
 
     view.place(&work, f.loose, (5_000.0, -5_000.0));
@@ -1143,4 +1158,93 @@ fn the_teams_of_one_project_treats_an_overall_agent_as_any_card() {
     assert_eq!(f.view.pan, (0.0, 0.0));
     f.view.toggle_session(f.refit);
     assert!(!f.view.visible(f.work.agent(boss).unwrap()));
+}
+
+/// Fit reads the frame: the whole graph is inside it and centred, wherever its cards are, and a
+/// small graph is not enlarged.
+#[test]
+fn fit_puts_the_whole_graph_in_the_frame() {
+    let mut f = seeded();
+    for frame in [(1440.0, 800.0), (500.0, 900.0), (300.0, 200.0)] {
+        f.view.frame.set((60.0, 90.0, frame.0, frame.1));
+        f.view.relayout(&f.work);
+        f.view.pan = (-9_000.0, 4_000.0);
+        f.view.fit(&f.work);
+        let (x, y, w, h) = f.view.drawn_bounds(&f.work).expect("cards are drawn");
+        let zoom = f.view.zoom;
+        let (left, top) = (x * zoom + f.view.pan.0, y * zoom + f.view.pan.1);
+        assert!(left >= 0.0 && top >= 0.0 && zoom <= 1.0, "{frame:?}");
+        assert!((left * 2.0 + w * zoom - frame.0).abs() < 0.1, "{frame:?}");
+        assert!((top * 2.0 + h * zoom - frame.1).abs() < 0.1, "{frame:?}");
+    }
+}
+
+/// The view follows the graph until the user moves it, and Fit turns that on again.
+#[test]
+fn the_view_follows_the_graph_until_the_user_moves_it() {
+    let mut f = seeded();
+    f.view.frame.set((0.0, 0.0, 1440.0, 800.0));
+    f.view.settle_view(&f.work);
+    let wide = f.view.zoom;
+    f.view.frame.set((0.0, 0.0, 500.0, 400.0));
+    f.view.settle_view(&f.work);
+    assert!(f.view.zoom < wide, "a smaller frame zooms out");
+
+    f.view.pan_by((10.0, 0.0));
+    let held = (f.view.zoom, f.view.pan);
+    f.view.frame.set((0.0, 0.0, 1440.0, 800.0));
+    f.view.settle_view(&f.work);
+    assert_eq!((f.view.zoom, f.view.pan), held, "a hand-moved view stays");
+}
+
+/// The host can file a card under another task with no drag. The card then takes a place in the
+/// new container, and the containers stay apart.
+#[test]
+fn a_card_the_host_files_under_a_task_joins_its_container() {
+    let session_id = SessionId::generate();
+    let (one, two) = (TaskId::generate(), TaskId::generate());
+    let ids: Vec<AgentId> = (0..4).map(|_| AgentId::generate()).collect();
+    let mut work = WorkProjection::empty();
+    work.replace_all(
+        vec![session(session_id, "s")],
+        vec![
+            agent(ids[0], session_id, Some(one), "a"),
+            agent(ids[1], session_id, Some(two), "b"),
+            agent(ids[2], session_id, None, "free"),
+            agent(ids[3], session_id, None, "other"),
+        ],
+        vec![
+            task(one, session_id, "one", &[]),
+            task(two, session_id, "two", &[]),
+        ],
+    );
+    let mut view = TeamsView::default();
+    for id in &ids {
+        view.rings
+            .insert(*id, (0..5).map(|n| n.to_string()).collect());
+    }
+    view.relayout(&work);
+    for home in [Some(one), Some(two), None] {
+        edit_agent(&mut work, ids[2], |agent| agent.task = home);
+        view.absorb_new(&work);
+        let mut groups: Vec<(f32, f32, f32, f32)> = [one, two]
+            .iter()
+            .filter_map(|task| view.bounds_of(&work, *task))
+            .collect();
+        groups.extend(
+            work.agents
+                .iter()
+                .filter(|agent| agent.task.is_none())
+                .map(|agent| view.solo_bounds(agent.id, view.at(agent))),
+        );
+        for (ix, a) in groups.iter().enumerate() {
+            for b in &groups[ix + 1..] {
+                assert!(!overlap(*a, *b), "{home:?}: {a:?} and {b:?}");
+            }
+        }
+        if let Some(task) = home {
+            let (_, _, w, h) = view.bounds_of(&work, task).unwrap();
+            assert!(w < 1700.0 && h < 1700.0, "a tight container: {w}x{h}");
+        }
+    }
 }

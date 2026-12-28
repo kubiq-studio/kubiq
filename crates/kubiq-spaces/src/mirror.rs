@@ -10,7 +10,9 @@ use serde_json::Value;
 use crate::canvas::{Doc, Op};
 use crate::canvas_layout;
 use crate::limits;
-use crate::proto::{Command, ConsoleLine, Dialog, Event, Layout, Request, StatusItem};
+use crate::proto::{
+    Command, ConsoleLine, Dialog, Event, Layout, PickAsk, PickWhat, Request, StatusItem,
+};
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -41,6 +43,9 @@ pub struct Mirror {
     pub console: Vec<ConsoleLine>,
     /// The open questions, the oldest first. The user sees that one.
     pub dialogs: Vec<Asked>,
+    /// The open dialog of Kubiq where the user selects something for the space.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pick: Option<Picking>,
     pub ready: bool,
     pub crashed: Option<String>,
     /// The bytes that came for the surfaces since they were last counted.
@@ -53,6 +58,13 @@ pub struct Asked {
     pub id: u64,
     #[serde(flatten)]
     pub spec: Dialog,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Picking {
+    pub id: u64,
+    #[serde(flatten)]
+    pub ask: PickAsk,
 }
 
 /// Write `value` at a JSON Pointer, the way `updateDataModel` does. `null` removes the key.
@@ -157,6 +169,13 @@ impl Mirror {
         if let Request::Answer { dialog, .. } = input {
             self.dialogs.retain(|d| d.id != *dialog);
         }
+        if let Request::Picked { pick, .. } = input {
+            self.picked(*pick);
+        }
+    }
+
+    fn picked(&mut self, id: u64) {
+        self.pick.take_if(|p| p.id == id);
     }
 
     /// A space that draws without an end empties its surfaces here, as it does in the interface.
@@ -255,7 +274,19 @@ impl Mirror {
             Event::Crashed { reason, .. } => {
                 self.crashed = Some(reason.clone());
                 self.dialogs.clear();
+                self.pick = None;
             }
+            Event::Pick { pick, ask, .. } => {
+                let mut ask = (**ask).clone();
+                // An agent can read the mirror, and the offer names the accounts of the user.
+                if let PickWhat::Setup { start } = &mut ask.what {
+                    start.definitions.clear();
+                    start.harnesses.clear();
+                    start.first.account = None;
+                }
+                self.pick = Some(Picking { id: *pick, ask });
+            }
+            Event::PickOver { pick, .. } => self.picked(*pick),
             Event::Dialog { dialog, spec, .. } => {
                 // The upper half is the runtime that asks. The questions of an older one are gone.
                 self.dialogs.retain(|d| d.id >> 32 == dialog >> 32);

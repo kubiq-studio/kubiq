@@ -112,7 +112,7 @@ pub fn resolve(
     }
     if spec.contains("://") || spec.starts_with("node:") || spec.starts_with("data:") {
         return Err(format!(
-            "Cannot import `{spec}`: a space imports only its own files and its `[libs]`."
+            "Cannot import `{spec}`: only the files of the space and its `[libs]` can be imported."
         ));
     }
     if spec.starts_with('/') {
@@ -485,7 +485,7 @@ mod tests {
         assert_eq!(r("src/main.ts", "./b.js").unwrap(), "src/b.ts");
         assert_eq!(r("src/main.ts", "./dir").unwrap(), "src/dir/index.ts");
         assert_eq!(r("src/main.ts", "lib").unwrap(), "vendor/lib.mjs");
-        assert_eq!(r("src/main.ts", "kubiq").unwrap(), "kubiq:internal/main.ts");
+        assert_eq!(r("src/main.ts", "kubiq").unwrap(), "kubiq:internal/all.ts");
         assert!(
             r("src/main.ts", "../../etc/passwd")
                 .unwrap_err()

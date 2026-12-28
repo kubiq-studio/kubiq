@@ -2,7 +2,8 @@
 // It also takes every message the host sends in.
 
 import { host, send, stringify, parse } from "./host";
-import { PermissionError, answer, call, pending, str, takers } from "./calls";
+import { PermissionError, answer, call, pending, response, str, takers } from "./calls";
+import { output, spawn } from "./programs";
 import { format, guard, reportError, describeError, fireTimer, timerCount } from "./globals";
 import { Base, registry, embedded, schedule, flush, surfaceId, isSurface } from "./surface";
 import { a2ui, A2ui } from "./a2ui";
@@ -23,41 +24,11 @@ export const fs = {
 
 export const http = {
   fetch: (url: string, init: any = {}): Promise<any> =>
-    call("http.fetch", { url: String(url), method: init.method, headers: init.headers, body: init.body, timeoutMs: init.timeoutMs }).then((r) => ({
-      status: r.status,
-      ok: r.status >= 200 && r.status < 300,
-      url: r.url,
-      headers: r.headers,
-      text: () => r.body,
-      json: () => parse(r.body),
-    })),
+    call("http.fetch", { url: String(url), method: init.method, headers: init.headers, body: init.body, timeoutMs: init.timeoutMs }).then(response),
 };
 
-/** The programs that run, by the id of their call. */
-const programs = new Map<number, Set<Function>>();
-
-function output(msg: { id: number; lines: any[]; dropped: number }): void {
-  const set = programs.get(msg.id);
-  if (set) for (const fn of [...set]) guard(fn, msg.lines, msg.dropped);
-}
-
 export const proc = {
-  spawn(name: string, args: string[] = []) {
-    const listeners = new Set<Function>();
-    let id = -1;
-    const done = call("proc.spawn", { name: str(name, "name"), args }, (n) => {
-      id = n;
-      programs.set(n, listeners);
-    }).finally(() => { programs.delete(id); });
-    return {
-      done,
-      onLines(fn: (lines: any[], dropped: number) => void) {
-        listeners.add(fn);
-        return () => { listeners.delete(fn); };
-      },
-      kill(): void { host.kill(id); },
-    };
-  },
+  spawn: (name: string, args: string[] = []) => spawn("proc.spawn", { name: str(name, "name"), args }),
   exec: (name: string, args: string[] = [], options: any = {}): Promise<any> =>
     call("proc.exec", { name: str(name, "name"), args, stdin: options.stdin, timeoutMs: options.timeoutMs }),
 };
@@ -114,7 +85,7 @@ class Html extends Base {
       host.htmlAnswer(this.id, id, ok, json);
     };
     const fn = this.#exposed.get(msg.name);
-    if (!fn) return done(false, `The space exposes no function "${msg.name}".`);
+    if (!fn) return done(false, `There is no exposed function "${msg.name}".`);
     try {
       Promise.resolve(fn(...(Array.isArray(msg.args) ? msg.args : []))).then(
         (v) => done(true, v),
@@ -462,15 +433,26 @@ function dispatch(kind: string, json: string): string | undefined {
   return undefined;
 }
 
-/** The console's prompt. `run` evaluates in the scope of the entry module when it loaded. */
-function evaluate(run: ((code: string) => any) | null, code: string): void {
-  const show = (v: any) => host.console("eval", format(v), "");
+/**
+ * The console's prompt. `run` evaluates in the scope of the entry module when it loaded. The host
+ * hears the answer to `ask` too, unless that is 0.
+ */
+function evaluate(run: ((code: string) => any) | null, code: string, ask: number): void {
+  const show = (v: any) => {
+    const text = format(v);
+    host.console("eval", text, "");
+    if (ask) host.evaluated(ask, true, text);
+  };
+  const fail = (e: any) => {
+    reportError(e);
+    if (ask) host.evaluated(ask, false, describeError(e));
+  };
   try {
     const value = run ? run(code) : (0, eval)(code);
-    if (value && typeof value.then === "function") value.then(show, (e: any) => reportError(e));
+    if (value && typeof value.then === "function") value.then(show, fail);
     else show(value);
   } catch (e) {
-    reportError(e);
+    fail(e);
   }
 }
 

@@ -556,7 +556,7 @@ impl Painter {
                 Err(why) => {
                     self.say(
                         Level::Error,
-                        format!("The page \"{}\" is not drawn: {why}", self.surface),
+                        format!("The page `{}` is not drawn: {why}", self.surface),
                     );
                     return self.blank();
                 }
@@ -676,7 +676,7 @@ impl Painter {
                             instance,
                             opened,
                             Level::Warn,
-                            format!("A page cannot leave its space. It tried to open {short}."),
+                            format!("A page cannot leave its space. Not opened: {short}."),
                         );
                     }
                 }

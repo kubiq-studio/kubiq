@@ -6,15 +6,15 @@
 
 use std::io::{self, Read, Write};
 
-use crate::runtime::CALL_ARGS_CAP;
+use crate::runtime::BYTES_ARGS_CAP;
 
 /// The largest frame: the arguments of one call, and its envelope.
-pub const FRAME_CAP: usize = CALL_ARGS_CAP + (64 << 10);
+pub const FRAME_CAP: usize = BYTES_ARGS_CAP + (64 << 10);
 /// The first frame of the host holds the compiled SDK.
 pub const INIT_CAP: usize = 64 << 20;
 /// The version of the frames. The host and the worker are one executable, so a difference means
 /// that the file changed between the two starts. Both ends say so and stop.
-pub const VERSION: u64 = 2;
+pub const VERSION: u64 = 3;
 /// What a person reads when the two ends do not speak the same frames.
 pub const OTHER_BUILD: &str = "The process of the space is of another build than the application. Start the application again.";
 /// The kind of `ToWorker::Reply` on the pipe.
@@ -200,6 +200,8 @@ pub enum ToWorker {
     },
     Eval {
         seq: u64,
+        /// Comes back in [`ToHost::Evaluated`]. 0 when nobody waits for the answer.
+        ask: u64,
         source: String,
     },
     Inspect {
@@ -294,6 +296,12 @@ pub enum ToHost {
     Report {
         text: String,
     },
+    /// The answer to a `ToWorker::Eval` with an `ask`: the value, or the error.
+    Evaluated {
+        ask: u64,
+        ok: bool,
+        text: String,
+    },
 }
 
 fn state_out(out: Out, op: &StateOp) -> Out {
@@ -346,7 +354,7 @@ impl ToWorker {
             ToWorker::Answer { seq, id, ok, text } => {
                 Out::new(3).u64(*seq).u64(*id).u8(*ok as u8).text(text)
             }
-            ToWorker::Eval { seq, source } => Out::new(4).u64(*seq).text(source),
+            ToWorker::Eval { seq, ask, source } => Out::new(4).u64(*seq).u64(*ask).text(source),
             ToWorker::Inspect { seq } => Out::new(5).u64(*seq),
             ToWorker::Close { seq } => Out::new(6).u64(*seq),
             ToWorker::Reply { ok, text } => Out::new(7).u8(*ok as u8).text(text),
@@ -391,6 +399,7 @@ impl ToWorker {
             },
             4 => ToWorker::Eval {
                 seq: r.u64()?,
+                ask: r.u64()?,
                 source: r.text()?,
             },
             5 => ToWorker::Inspect { seq: r.u64()? },
@@ -471,6 +480,7 @@ impl ToHost {
             ToHost::Fatal { reason } => Out::new(15).text(reason),
             ToHost::Inspected { seq, text } => Out::new(16).u64(*seq).text(text),
             ToHost::Report { text } => Out::new(17).text(text),
+            ToHost::Evaluated { ask, ok, text } => Out::new(18).u64(*ask).u8(*ok as u8).text(text),
         };
         bytes.extend_from_slice(&out.done());
     }
@@ -537,6 +547,11 @@ impl ToHost {
                 text: r.text()?,
             },
             17 => ToHost::Report { text: r.text()? },
+            18 => ToHost::Evaluated {
+                ask: r.u64()?,
+                ok: r.u8()? != 0,
+                text: r.text()?,
+            },
             _ => return Err(Bad),
         };
         r.end()?;
@@ -566,6 +581,11 @@ mod tests {
             },
             ToHost::State(StateOp::Set("k".into(), "1".into())),
             ToHost::Ask(Ask::Load { name: "x".into() }),
+            ToHost::Evaluated {
+                ask: 3,
+                ok: true,
+                text: "42".into(),
+            },
         ];
         let mut bytes = Vec::new();
         for f in &frames {

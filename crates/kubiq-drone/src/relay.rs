@@ -1216,7 +1216,8 @@ fn refusal(message: &Message) -> Option<Message> {
         | SaveOauthApp { .. }
         | DeleteOauthApp { .. }
         | SetAppSecret { .. }
-        | ClearAppSecret { .. } => ConnectorError {
+        | ClearAppSecret { .. }
+        | CheckOauthApp { .. } => ConnectorError {
             error: NOT_HERE.to_string(),
         },
 

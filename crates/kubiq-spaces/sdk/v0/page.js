@@ -37,7 +37,7 @@
     }
     if (queue.length >= QUEUE) {
       if (optional) return void lostLines++;
-      throw new Error("The page sends faster than the space reads.");
+      throw new Error("Too many messages of the page wait. Send fewer.");
     }
     const text = JSON.stringify(message);
     if (text.length * 3 > MESSAGE && new Blob([text]).size > MESSAGE) {
@@ -73,7 +73,7 @@
         } else if (!answer.ok) {
           // The host cannot read this batch. To send it again would block the queue for ever.
           queue.splice(0, n);
-          native.error(`space: the host refused ${n} messages (${answer.status}).`);
+          native.error(`space: ${n} messages were not accepted (${answer.status}).`);
         } else {
           const { accepted, wait } = await answer.json();
           acked = Math.max(acked, ack);

@@ -93,6 +93,8 @@
 //!   the `/proxy/<agent>/<server>` route, the stdio relay for an ACP agent, the grants and the
 //!   composition rewrite, and the sign-in flow
 //!
+//! - `space_user`: how a handler asks the user of a space, when a space is the caller
+//!
 //! The boundary this sits inside is the ordinary one: nothing here draws. A notification a tool
 //! raised goes through [`kubiq_proto::bus::Voice`] as
 //! [`kubiq_proto::messages::Message::RaiseNotification`]; a task a tool created, changed or deleted
@@ -126,6 +128,7 @@ pub mod remote;
 mod runbook;
 pub mod server;
 pub mod sign_in;
+pub mod space_user;
 #[cfg(feature = "spaces")]
 mod spaces;
 #[cfg(feature = "db")]

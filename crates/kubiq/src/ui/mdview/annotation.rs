@@ -371,6 +371,7 @@ pub(super) fn menu_panel(
         .border_color(theme::accent())
         .shadow_lg()
         .children(entries);
+    crate::ui::kit::overlay::raise();
     deferred(
         anchored()
             .anchor(Anchor::TopRight)

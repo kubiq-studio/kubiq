@@ -1391,7 +1391,8 @@ message crosses to the host for any of it.
 **Application settings is a page overlay, not a one-question modal.** It is `SETTINGS_WIDTH` by
 `SETTINGS_HEIGHT`, clamped to the viewport, with a left nav and a body that both scroll —
 `kit::settings_split`, the one component the project dialog draws too; switching
-sections does not resize the panel. Toggles persist as they are flipped — there is no Save. Opening
+sections does not resize the panel. The corner grip does, for both settings dialogs at once, and the
+size is remembered. A double click on the grip puts the design size back. Toggles persist as they are flipped — there is no Save. Opening
 it dismisses project settings, and the reverse.
 
 **The nav is a container, and a section is a registration in it** (`D180`). Its label, its icon, its

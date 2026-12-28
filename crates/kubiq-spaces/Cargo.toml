@@ -12,6 +12,10 @@ path = "src/bin/spaces-cli.rs"
 required-features = ["engine"]
 
 [[test]]
+name = "agents"
+required-features = ["engine"]
+
+[[test]]
 name = "api"
 required-features = ["engine"]
 
@@ -61,6 +65,10 @@ required-features = ["engine"]
 
 [[test]]
 name = "safe"
+required-features = ["engine"]
+
+[[test]]
+name = "secrets"
 required-features = ["engine"]
 
 [[test]]

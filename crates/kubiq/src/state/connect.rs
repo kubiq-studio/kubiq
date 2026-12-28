@@ -162,7 +162,16 @@ impl ConnectForm {
                 "No way to sign in works at this address.".into(),
             );
         }
-        if self.asks_client_id() && self.client_id.trim().is_empty() {
+        if way.is_some_and(|way| self.provider.needs_secret(way))
+            && !self.registration.as_ref().is_some_and(|app| app.has_secret)
+        {
+            faults.insert(
+                ConnectField::Way,
+                "Browser login needs an app registration with a client secret. Add one under App \
+                 registrations, or use Device code."
+                    .into(),
+            );
+        } else if self.asks_client_id() && self.client_id.trim().is_empty() {
             faults.insert(
                 ConnectField::ClientId,
                 "Type the id of the application that you registered there.".into(),

@@ -148,7 +148,7 @@ pub fn read_instructions(record: &Profile) -> Option<String> {
 }
 
 /// [`definition_fingerprint`] with the instructions read now.
-fn definition_print(record: &Profile) -> String {
+pub(crate) fn definition_print(record: &Profile) -> String {
     definition_fingerprint(record, read_instructions(record).as_deref())
 }
 

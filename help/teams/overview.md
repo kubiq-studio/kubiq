@@ -27,7 +27,7 @@ appear; a project with none says **No agent is running in this project.**
 | **Hide done** | Hides delegates that have finished cleanly; failed ones stay |
 | **New agent** | Opens the new agent dialog, asking which project first when more than one is drawn |
 | Zoom and layout | A **-** and **+** with the zoom percentage, and a picker of five arrangements: Radial, Multiradial, Spider, Hex and Islands |
-| Reset zoom button | Puts the zoom back to 100% |
+| **Fit to window** | Zooms and centres the canvas so that the whole graph is in view, and keeps it in view until you pan, zoom or drag |
 | **Rearrange** | Lays the graph out again in the chosen arrangement, throwing away positions you set by hand |
 | **Open the agent panel** | Opens the right panel's chat with nothing attached, to start or attach an agent |
 

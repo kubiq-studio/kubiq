@@ -197,6 +197,15 @@ pub fn overlay(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> A
                 .justify_center()
                 .bg(theme::scrim())
                 .occlude()
+                .on_mouse_move(
+                    cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
+                        this.drag_settings_resize(event, window, cx)
+                    }),
+                )
+                .on_mouse_up(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.end_settings_resize(cx)),
+                )
                 .child(panel),
         ),
     )
@@ -224,6 +233,17 @@ fn dialog(
                 this.leave_project_settings(ProjectLeave::Close, window, cx)
             })),
         },
+        size: (form == Form::Live)
+            .then_some(app.workbench.settings.ui.settings_size)
+            .flatten(),
+        grip: (form == Form::Live).then(|| {
+            crate::ui::kit::resize_grip(
+                prefix,
+                cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                    this.start_settings_resize(event, window, cx)
+                }),
+            )
+        }),
     };
     crate::ui::kit::dialog(spec, window, || {
         settings_split(

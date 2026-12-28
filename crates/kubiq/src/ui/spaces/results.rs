@@ -124,7 +124,7 @@ pub fn panel(this: &Checks, cx: &mut Context<Checks>) -> Option<AnyElement> {
                     }),
             )
             .when(this.test_report().is_some_and(only_starts), |panel| {
-                let words = "The space has no `tests` folder. The run only started the space.";
+                let words = "The space has no `tests` folder. Only a start was tested.";
                 panel.child(div().px_3().pb_1().child(kit::section_note(words)))
             })
             .when(!rows.is_empty(), |panel| {

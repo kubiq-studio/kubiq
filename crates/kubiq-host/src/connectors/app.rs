@@ -58,12 +58,18 @@ pub fn resolve(
     own: Option<&str>,
     app: Option<OauthAppId>,
 ) -> (Option<String>, ClientIdSource) {
-    if let Some(own) = own.filter(|id| !id.is_empty()) {
-        return (Some(own.to_string()), ClientIdSource::Connection);
-    }
     // A named registration wins over one merely matching the instance: the user picked it, and a
     // probe months later must authenticate as whatever the connection was made under.
     let named = app.and_then(|app| settings.oauth_apps.iter().find(|held| held.id == app));
+    if let Some(own) = own.filter(|id| !id.is_empty()) {
+        // The connection repeats the id of the registration it names. The registration is still
+        // the source: its client secret goes with the id.
+        let source = match named.filter(|held| held.client_id == own) {
+            Some(held) => ClientIdSource::Registration(held.id),
+            None => ClientIdSource::Connection,
+        };
+        return (Some(own.to_string()), source);
+    }
     let matched = || {
         settings
             .oauth_apps

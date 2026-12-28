@@ -27,13 +27,14 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use kubiq_proto::ids::{SessionId, TaskId};
+use kubiq_proto::ids::{ProjectId, SessionId, TaskId};
 use kubiq_proto::work::{Activity, AgentId, Priority, Shape, Status, TaskRecord, WorkAgent};
 
 use super::layout::{
-    Algo, CARD_WIDTH, GROUP_LABEL, GROUP_PAD, Layout, Rings, SUB_BOX, TEAMS_CARD_HEIGHT, fence,
-    sub_slot,
+    Algo, CARD_WIDTH, GROUP_LABEL, Layout, RING_PAD, Rings, SUB_BOX, TEAMS_CARD_HEIGHT, View,
+    fence, sub_slot,
 };
+use super::route;
 
 /// The one format string this reader knows. A file that says anything else is refused rather than
 /// read hopefully: a scenario is geometry, and a field that moved would be read as a graph nobody
@@ -42,8 +43,12 @@ pub const FORMAT: &str = "kubiq.teamsim/1";
 
 /// What a session's outline leaves round the containers in it, and the room its label takes above
 /// them. The outer of the two fences, so it clears the inner one on both counts.
-pub const SESSION_PAD: f32 = 20.0;
-pub const SESSION_LABEL: f32 = 26.0;
+pub const SESSION_PAD: f32 = 16.0;
+pub const SESSION_LABEL: f32 = 22.0;
+
+/// What a project's outline leaves round the sessions in it, and the room of its label.
+pub const PROJECT_PAD: f32 = 12.0;
+pub const PROJECT_LABEL: f32 = 22.0;
 
 /// A rectangle at 100% zoom: `(x, y, w, h)`. The same tuple `ui::kit::blocks` takes, spelled here
 /// so this module names nothing in `ui/`.
@@ -75,6 +80,10 @@ pub struct SimSession {
     pub branch: String,
     #[serde(default)]
     pub worktree: bool,
+    /// The project the session is in. Sessions of one project are kept together. `None` is the
+    /// one project a scenario without the field has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
 
 /// One task: the inner fence, and the shape its cards are arranged in.
@@ -87,6 +96,10 @@ pub struct SimTask {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shape: Option<SimShape>,
+    /// The parent task. Tasks with the same parent are one mission, and the parent does not have
+    /// to be a task of the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
 }
 
 /// The three task shapes, spelled as the file spells them.
@@ -344,9 +357,17 @@ struct Ids {
     sessions: HashMap<String, SessionId>,
     tasks: HashMap<String, TaskId>,
     agents: HashMap<String, AgentId>,
+    projects: HashMap<String, ProjectId>,
 }
 
 impl Ids {
+    fn project(&mut self, key: &str) -> ProjectId {
+        *self
+            .projects
+            .entry(key.to_string())
+            .or_insert_with(ProjectId::generate)
+    }
+
     fn session(&mut self, key: &str) -> SessionId {
         *self
             .sessions
@@ -376,6 +397,8 @@ pub struct Projection {
     pub agents: Vec<WorkAgent>,
     pub tasks: Vec<TaskRecord>,
     pub rings: Rings,
+    /// Which project each session is in, for the sessions that name one.
+    pub projects: HashMap<SessionId, ProjectId>,
 }
 
 /// What a block is, for the page that draws it: where it goes, and which scenario row it came from.
@@ -414,11 +437,21 @@ pub struct Edge {
     pub from: (f32, f32),
     pub to: (f32, f32),
     pub kind: EdgeKind,
+    /// The points the connector is drawn through: [`route::routed`]'s answer for the two blocks.
+    pub via: Vec<(f32, f32)>,
+}
+
+/// A project's outline: its name and the box round its sessions.
+pub struct Region {
+    pub name: String,
+    pub rect: Rect,
 }
 
 /// Every rectangle and every connector the page draws, measured once.
 #[derive(Default)]
 pub struct Drawing {
+    /// One per project, where the scenario names more than one.
+    pub projects: Vec<Region>,
     pub sessions: Vec<Group>,
     pub tasks: Vec<Group>,
     /// A card's delegate ring, by the index of the card wearing it.
@@ -495,14 +528,34 @@ impl Sim {
     pub fn tidy(&mut self) {
         self.scenario.positions = Positions::default();
         self.project();
-        self.layout = Layout::auto(
+        self.layout = Layout::auto_in(
             &self.projection.agents,
             &self.projection.tasks,
             self.algo,
             &self.projection.rings,
             (CARD_WIDTH, TEAMS_CARD_HEIGHT),
+            &View {
+                aspect: self.scenario.viewport.w / self.scenario.viewport.h.max(1.0),
+                projects: Some(&self.projection.projects),
+            },
         );
         self.drift = Drift::default();
+    }
+
+    /// Give the blocks that grew into each other their room back, the way the Teams canvas does
+    /// when a ring changed. Answers whether anything moved.
+    pub fn make_room(&mut self) -> bool {
+        self.layout.make_room(
+            &self.projection.agents,
+            &self.projection.tasks,
+            self.algo,
+            &self.projection.rings,
+            (CARD_WIDTH, TEAMS_CARD_HEIGHT),
+            &View {
+                aspect: self.scenario.viewport.w / self.scenario.viewport.h.max(1.0),
+                projects: Some(&self.projection.projects),
+            },
+        )
     }
 
     /// Arrange with a different algorithm. A tidy, because that is what choosing one means.
@@ -523,6 +576,9 @@ impl Sim {
             .collect();
         self.project();
         self.fill();
+        // A delegate is no arrival to the arrangement: it only makes a ring larger. The Teams
+        // canvas asks for the room when its rings change, and so does the bench.
+        self.make_room();
 
         let mut drift = Drift::default();
         for (id, was) in before {
@@ -599,7 +655,8 @@ impl Sim {
                 shape: row.shape.map(SimShape::record),
                 kind: None,
                 level: None,
-                parent: None,
+                // The parent does not have to be a task of the file: the id is all a mission is.
+                parent: row.parent.as_deref().map(|key| self.ids.task(key)),
                 references: Vec::new(),
                 prerequisites: Vec::new(),
                 attachments: Vec::new(),
@@ -623,10 +680,19 @@ impl Sim {
             });
         }
 
+        let mut projects = HashMap::new();
+        for row in &self.scenario.sessions {
+            if let Some(project) = row.project.as_deref() {
+                let project = self.ids.project(project);
+                projects.insert(self.ids.session(&row.id), project);
+            }
+        }
+
         self.projection = Projection {
             agents,
             tasks,
             rings,
+            projects,
         };
     }
 
@@ -654,12 +720,16 @@ impl Sim {
 
     /// Place what the layout has never seen, without moving what it has.
     fn fill(&mut self) {
-        self.layout.place_new(
+        self.layout.place_new_in(
             &self.projection.agents,
             &self.projection.tasks,
             self.algo,
             &self.projection.rings,
             (CARD_WIDTH, TEAMS_CARD_HEIGHT),
+            &View {
+                aspect: self.scenario.viewport.w / self.scenario.viewport.h.max(1.0),
+                projects: Some(&self.projection.projects),
+            },
         );
     }
 
@@ -770,11 +840,12 @@ impl Sim {
             .map(|(ix, _)| ix)
             .collect();
         let hull = hull(members.iter().filter_map(|ix| self.card_bounds(*ix)))?;
+        // The same fence the Teams canvas draws, so the bench measures what the product shows.
         Some((
-            hull.0 - GROUP_PAD,
-            hull.1 - GROUP_PAD - GROUP_LABEL,
-            (hull.2 - hull.0) + GROUP_PAD * 2.0,
-            (hull.3 - hull.1) + GROUP_PAD * 2.0 + GROUP_LABEL,
+            hull.0 - RING_PAD,
+            hull.1 - RING_PAD - GROUP_LABEL,
+            (hull.2 - hull.0) + RING_PAD * 2.0,
+            (hull.3 - hull.1) + RING_PAD * 2.0 + GROUP_LABEL,
         ))
     }
 
@@ -787,13 +858,15 @@ impl Sim {
             .filter(|task| task.session == session)
             .filter_map(|task| self.task_fence(&task.id))
             .map(|(x, y, w, h)| (x, y, x + w, y + h));
+        // A card outside every container has a fence of its own, a pad off its ring.
         let loose = self
             .scenario
             .agents
             .iter()
             .enumerate()
             .filter(|(_, row)| row.session == session && row.task.is_none())
-            .filter_map(|(ix, _)| self.card_bounds(ix));
+            .filter_map(|(ix, _)| self.card_bounds(ix))
+            .map(|(x0, y0, x1, y1)| (x0 - RING_PAD, y0 - RING_PAD, x1 + RING_PAD, y1 + RING_PAD));
         let hull = hull(tasks.chain(loose))?;
         Some((
             hull.0 - SESSION_PAD,
@@ -803,9 +876,49 @@ impl Sim {
         ))
     }
 
-    /// Every rectangle and every connector the page draws.
-    pub fn drawing(&self) -> Drawing {
-        let mut drawing = Drawing::default();
+    /// The outline of every project, where the scenario names more than one.
+    fn project_fences(&self) -> Vec<Region> {
+        let mut names: Vec<&str> = Vec::new();
+        for row in &self.scenario.sessions {
+            let name = row.project.as_deref().unwrap_or("");
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        if names.len() < 2 {
+            return Vec::new();
+        }
+        names
+            .into_iter()
+            .filter_map(|name| {
+                let sessions = self
+                    .scenario
+                    .sessions
+                    .iter()
+                    .filter(|row| row.project.as_deref().unwrap_or("") == name)
+                    .filter_map(|row| self.session_fence(&row.id))
+                    .map(|(x, y, w, h)| (x, y, x + w, y + h));
+                let hull = hull(sessions)?;
+                Some(Region {
+                    name: name.to_string(),
+                    rect: (
+                        hull.0 - PROJECT_PAD,
+                        hull.1 - PROJECT_PAD - PROJECT_LABEL,
+                        (hull.2 - hull.0) + PROJECT_PAD * 2.0,
+                        (hull.3 - hull.1) + PROJECT_PAD * 2.0 + PROJECT_LABEL,
+                    ),
+                })
+            })
+            .collect()
+    }
+
+    /// Every rectangle the page draws, with no connector. What a check of the arrangement reads,
+    /// because a connector moves no block.
+    pub fn outlines(&self) -> Drawing {
+        let mut drawing = Drawing {
+            projects: self.project_fences(),
+            ..Drawing::default()
+        };
 
         for (ix, session) in self.scenario.sessions.iter().enumerate() {
             if let Some(rect) = self.session_fence(&session.id) {
@@ -818,13 +931,12 @@ impl Sim {
             }
         }
 
-        for (ix, row) in self.scenario.agents.iter().enumerate() {
+        for ix in 0..self.scenario.agents.len() {
             let Some(at) = self.card_at(ix) else { continue };
             drawing.cards.push(Card {
                 agent: ix,
                 rect: (at.0, at.1, CARD_WIDTH, TEAMS_CARD_HEIGHT),
             });
-
             let spots = self.subs_at(ix);
             if let Some(rect) = fence(at, &spots) {
                 drawing.rings.push(Group { ix, rect });
@@ -835,22 +947,59 @@ impl Sim {
                     sub,
                     rect: (spot.0, spot.1, self.sub_box().0, self.sub_box().1),
                 });
-                drawing.edges.push(Edge {
-                    from: (at.0 + CARD_WIDTH / 2.0, at.1 + TEAMS_CARD_HEIGHT),
-                    to: (spot.0 + self.sub_box().0 / 2.0, spot.1),
-                    kind: EdgeKind::Delegate,
-                });
             }
+        }
 
-            // The spawn edge, from the parent's bottom to this card's top.
+        let mut bbox = (0.0f32, 0.0f32);
+        let rects = drawing
+            .sessions
+            .iter()
+            .chain(&drawing.tasks)
+            .chain(&drawing.rings)
+            .map(|group| group.rect)
+            .chain(drawing.cards.iter().map(|card| card.rect))
+            .chain(drawing.subs.iter().map(|sub| sub.rect));
+        for (x, y, w, h) in rects {
+            bbox = (bbox.0.max(x + w), bbox.1.max(y + h));
+        }
+        drawing.bbox = bbox;
+        drawing
+    }
+
+    /// Every rectangle and every connector the page draws.
+    pub fn drawing(&self) -> Drawing {
+        let mut drawing = self.outlines();
+
+        // Every block is in the way of every connector but its own two ends, so the blocks are
+        // gathered before the first connector is routed.
+        let blocks: Vec<Rect> = drawing
+            .cards
+            .iter()
+            .map(|card| card.rect)
+            .chain(drawing.subs.iter().map(|sub| sub.rect))
+            .collect();
+        let edge = |from: Rect, to: Rect, kind: EdgeKind| Edge {
+            from: (from.0 + from.2 / 2.0, from.1 + from.3),
+            to: (to.0 + to.2 / 2.0, to.1),
+            kind,
+            via: route::routed(from, to, &blocks),
+        };
+        let card_rect = |ix: usize| {
+            self.card_at(ix)
+                .map(|at| (at.0, at.1, CARD_WIDTH, TEAMS_CARD_HEIGHT))
+        };
+        for sub in &drawing.subs {
+            if let Some(from) = card_rect(sub.agent) {
+                drawing.edges.push(edge(from, sub.rect, EdgeKind::Delegate));
+            }
+        }
+        for (ix, row) in self.scenario.agents.iter().enumerate() {
+            // The spawn edge, from the parent to this card.
             if let Some(parent) = row.parent.as_deref()
-                && let Some(from) = self.index_of(parent).and_then(|up| self.card_at(up))
+                && let Some(from) = self.index_of(parent).and_then(card_rect)
+                && let Some(to) = card_rect(ix)
             {
-                drawing.edges.push(Edge {
-                    from: (from.0 + CARD_WIDTH / 2.0, from.1 + TEAMS_CARD_HEIGHT),
-                    to: (at.0 + CARD_WIDTH / 2.0, at.1),
-                    kind: EdgeKind::Parent,
-                });
+                drawing.edges.push(edge(from, to, EdgeKind::Parent));
             }
         }
 
@@ -867,31 +1016,16 @@ impl Sim {
                 continue;
             }
             let (Some(from), Some(to)) = (
-                self.index_of(&link.from).and_then(|ix| self.card_at(ix)),
-                self.index_of(&link.to).and_then(|ix| self.card_at(ix)),
+                self.index_of(&link.from).and_then(card_rect),
+                self.index_of(&link.to).and_then(card_rect),
             ) else {
                 continue;
             };
-            drawing.edges.push(Edge {
-                from: (from.0 + CARD_WIDTH / 2.0, from.1 + TEAMS_CARD_HEIGHT),
-                to: (to.0 + CARD_WIDTH / 2.0, to.1),
-                kind: EdgeKind::Extra(link.kind),
-            });
+            drawing
+                .edges
+                .push(edge(from, to, EdgeKind::Extra(link.kind)));
         }
 
-        let mut bbox = (0.0f32, 0.0f32);
-        let rects = drawing
-            .sessions
-            .iter()
-            .chain(&drawing.tasks)
-            .chain(&drawing.rings)
-            .map(|group| group.rect)
-            .chain(drawing.cards.iter().map(|card| card.rect))
-            .chain(drawing.subs.iter().map(|sub| sub.rect));
-        for (x, y, w, h) in rects {
-            bbox = (bbox.0.max(x + w), bbox.1.max(y + h));
-        }
-        drawing.bbox = bbox;
         drawing
     }
 
@@ -1036,6 +1170,7 @@ impl Sim {
             session: session.to_string(),
             title,
             shape: Some(SimShape::Direct),
+            parent: None,
         });
         self.add_agent(&id);
     }
@@ -1118,7 +1253,7 @@ pub struct Preset {
 
 /// Every scenario in `_tools/teamsim/scenarios/`, embedded. The Python tool beside them reads the
 /// same files, so a scenario added there is a preset in both halves of the spike.
-pub const PRESETS: [Preset; 8] = [
+pub const PRESETS: [Preset; 12] = [
     Preset {
         name: "solo",
         source: include_str!("../../../../_tools/teamsim/scenarios/solo.json"),
@@ -1150,6 +1285,22 @@ pub const PRESETS: [Preset; 8] = [
     Preset {
         name: "kitchen",
         source: include_str!("../../../../_tools/teamsim/scenarios/kitchen.json"),
+    },
+    Preset {
+        name: "multi-project",
+        source: include_str!("../../../../_tools/teamsim/scenarios/multi-project.json"),
+    },
+    Preset {
+        name: "many-singles",
+        source: include_str!("../../../../_tools/teamsim/scenarios/many-singles.json"),
+    },
+    Preset {
+        name: "huge-and-tiny",
+        source: include_str!("../../../../_tools/teamsim/scenarios/huge-and-tiny.json"),
+    },
+    Preset {
+        name: "spawn-forest",
+        source: include_str!("../../../../_tools/teamsim/scenarios/spawn-forest.json"),
     },
 ];
 
@@ -1254,6 +1405,10 @@ impl TeamsimDemo {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "teamsim/bench.rs"]
+mod bench;
 
 #[cfg(test)]
 mod tests {

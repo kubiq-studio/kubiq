@@ -18,7 +18,7 @@ use kubiq_proto::ids::{
     SshProfileId, SuggestId, ToolId,
 };
 use kubiq_proto::mcp::{McpAuthStatus, McpSignInStage};
-use kubiq_proto::messages::{AccountInfo, AgentDefinition, CliDir, LoginStatus};
+use kubiq_proto::messages::{AccountInfo, AgentDefinition, CliDir, LoginStatus, Secret};
 use kubiq_proto::quota::{QuotaGauge, QuotaReading, QuotaSnapshot};
 use kubiq_proto::settings::{HostSettings, SshAuth, SshProfile};
 use kubiq_proto::spaces::{Listed, WorkReply};
@@ -411,6 +411,9 @@ pub struct UiSettings {
     /// `default` like every field added after the first release: no schema bump.
     #[serde(default)]
     pub search_engine: crate::state::browser::SearchEngine,
+    /// The size the user gave the settings dialogs, before the UI scale. `None` is the design size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_size: Option<(f32, f32)>,
     /// Whether the common browser profile is kept on disk. Off, tabs on it are ephemeral.
     #[serde(default = "default_true")]
     pub browser_persist: bool,
@@ -474,7 +477,7 @@ pub struct UiSettings {
     #[serde(default)]
     pub last_connection: Option<String>,
     /// The arrangement a fresh Teams graph opens in — every project this window takes on, from
-    /// here on. `Algo::Radial` by default, the same arrangement the toolbar itself opens on. A
+    /// here on. `Algo::Islands` by default, the same arrangement the toolbar itself opens on. A
     /// session already on screen keeps whatever it was set to: this seeds the field once, when a
     /// project is entered ([`crate::app::AppState::sync_projects`]), not on every relayout — so
     /// changing the default in settings does not silently pull the rug from under a canvas the
@@ -578,6 +581,7 @@ impl Default for UiSettings {
         Self {
             schema: SCHEMA,
             search_engine: crate::state::browser::SearchEngine::default(),
+            settings_size: None,
             browser_persist: true,
             explorer_preview: true,
             explorer_hidden: false,
@@ -856,7 +860,26 @@ pub struct AppForm {
 pub struct PendingSecret {
     pub name: String,
     pub client_id: String,
-    pub secret: String,
+    pub secret: Secret,
+}
+
+/// The last **Check** of the app-registration page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppCheck {
+    /// What the answer is matched against.
+    pub check: kubiq_proto::ids::ConnectId,
+    /// A hash of the values that were checked. The answer is drawn only while the form holds the
+    /// same ones. A hash, because one of the values is a secret.
+    pub of: u64,
+    /// `None` is a check that runs now.
+    pub rows: Option<Vec<kubiq_proto::providers::Reach>>,
+}
+
+/// A drag of a settings dialog's corner: where the pointer went down, and the size it was then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DialogDrag {
+    pub from: (f32, f32),
+    pub size: (f32, f32),
 }
 
 impl PendingSecret {
@@ -1121,6 +1144,9 @@ pub struct SettingsState {
     pub bundled: Vec<ProviderId>,
     /// The application-registration form, while one is up.
     pub app_form: Option<AppForm>,
+    pub app_check: Option<AppCheck>,
+    /// The corner drag that resizes a settings dialog, while one runs.
+    pub dialog_drag: Option<DialogDrag>,
     /// A secret waiting for the registration it belongs to to come back with an id.
     pub pending_secret: Option<PendingSecret>,
     /// The connect modal, while a flow is running. There is no list of connections beside it:
@@ -1848,9 +1874,7 @@ pub fn quota_ring_tip(snapshot: &QuotaSnapshot, now_ms: i64) -> String {
 /// about it where there is anything.
 pub fn connect_error_note(error: &ConnectError) -> String {
     match error {
-        ConnectError::Denied => {
-            "The provider refused, or the sign-in was declined in the browser.".to_string()
-        }
+        ConnectError::Denied => "The sign-in was declined in the browser.".to_string(),
         ConnectError::Expired => {
             "The code ran out before it was used. Starting again issues a new one.".to_string()
         }

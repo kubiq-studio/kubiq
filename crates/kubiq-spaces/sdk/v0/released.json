@@ -1,5 +1,5 @@
 {
- "version": "0.4.0",
+ "version": "0.5.0",
  "surface": {
   "globals": {
    "TextDecoder": {
@@ -338,6 +338,32 @@
     "kind": "type",
     "type": "\"thinking\" | \"writing\" | \"tools\" | \"needs-you\" | \"ended\" | \"failed\"",
     "since": "0.2"
+   },
+   "AgentRun": {
+    "kind": "interface",
+    "members": {
+     "agent": {
+      "type": "string",
+      "readonly": true
+     },
+     "cancel": {
+      "type": "() => Promise<void>"
+     },
+     "done": {
+      "type": "Promise<{ text: string; ok: boolean; reason?: string }>",
+      "readonly": true
+     },
+     "on": {
+      "type": "(((name: \"text\", fn: (text: string) => void) => Off) & ((name: \"activity\", fn: (activity: AgentActivity) => void) => Off)) & ((name: \"end\", fn: (end: { text: string; ok: boolean; reason?: string }) => void) => Off)"
+     },
+     "send": {
+      "type": "(text: string) => Promise<void>"
+     },
+     "stop": {
+      "type": "() => Promise<void>"
+     }
+    },
+    "since": "0.5"
    },
    "Badge": {
     "kind": "interface",
@@ -728,6 +754,32 @@
     "kind": "type",
     "type": "Element | string | number | boolean | null | undefined | Child[]"
    },
+   "Connection": {
+    "kind": "interface",
+    "members": {
+     "account": {
+      "type": "string",
+      "readonly": true
+     },
+     "id": {
+      "type": "string",
+      "readonly": true
+     },
+     "instance": {
+      "type": "string | null",
+      "readonly": true
+     },
+     "label": {
+      "type": "string",
+      "readonly": true
+     },
+     "provider": {
+      "type": "string",
+      "readonly": true
+     }
+    },
+    "since": "0.5"
+   },
    "Element": {
     "kind": "interface",
     "members": {
@@ -795,6 +847,24 @@
       "type": "() => string"
      }
     }
+   },
+   "Instance": {
+    "kind": "interface",
+    "members": {
+     "driver": {
+      "type": "string",
+      "readonly": true
+     },
+     "id": {
+      "type": "string",
+      "readonly": true
+     },
+     "name": {
+      "type": "string",
+      "readonly": true
+     }
+    },
+    "since": "0.5"
    },
    "Json": {
     "kind": "type",
@@ -878,6 +948,28 @@
       "readonly": true
      }
     }
+   },
+   "Picked": {
+    "kind": "interface",
+    "members": {
+     "dir": {
+      "type": "boolean",
+      "readonly": true
+     },
+     "name": {
+      "type": "string",
+      "readonly": true
+     },
+     "path": {
+      "type": "string",
+      "readonly": true
+     },
+     "size": {
+      "type": "number",
+      "readonly": true
+     }
+    },
+    "since": "0.5"
    },
    "PowerError": {
     "kind": "type",
@@ -1052,11 +1144,31 @@
    "agents": {
     "kind": "const",
     "members": {
+     "cancel": {
+      "type": "(agent: string) => Promise<void>",
+      "since": "0.5"
+     },
      "list": {
       "type": "(project?: string) => Promise<Agent[]>"
      },
      "on": {
       "type": "(name: \"change\", fn: (now: { project: string | null; agents: Agent[] }) => void, project?: string) => Off"
+     },
+     "pick": {
+      "type": "(options?: { reason?: string }) => Promise<Agent | null>",
+      "since": "0.5"
+     },
+     "send": {
+      "type": "(agent: string, text: string) => Promise<void>",
+      "since": "0.5"
+     },
+     "start": {
+      "type": "(options: { prompt: string; kind?: \"chat\" | \"headless\"; project?: string; definition?: string; harness?: string; model?: string; mcps?: string[]; name?: string }) => Promise<AgentRun>",
+      "since": "0.5"
+     },
+     "stop": {
+      "type": "(agent: string) => Promise<void>",
+      "since": "0.5"
      }
     },
     "since": "0.2"
@@ -1077,6 +1189,25 @@
      }
     }
    },
+   "connections": {
+    "kind": "const",
+    "members": {
+     "fetch": {
+      "type": "(connection: string, path: string, init?: { method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number }) => Promise<HttpResponse>"
+     },
+     "list": {
+      "type": "() => Promise<Connection[]>"
+     },
+     "pick": {
+      "type": "(options: { provider: string; reason?: string }) => Promise<Connection | null>"
+     },
+     "use": {
+      "type": "(options: { provider: string; reason?: string }) => Promise<Connection>",
+      "since": "0.5"
+     }
+    },
+    "since": "0.5"
+   },
    "fs": {
     "kind": "const",
     "members": {
@@ -1086,11 +1217,23 @@
      "list": {
       "type": "(path: string) => Promise<Array<{ name: string; dir: boolean; size: number }>>"
      },
+     "pick": {
+      "type": "(options?: { kind?: \"file\" | \"files\" | \"folder\" | \"save\"; title?: string; extensions?: string[]; name?: string }) => Promise<Picked[]>",
+      "since": "0.5"
+     },
      "read": {
       "type": "(path: string) => Promise<string>"
      },
+     "readBytes": {
+      "type": "(path: string) => Promise<Uint8Array>",
+      "since": "0.5"
+     },
      "write": {
       "type": "(path: string, text: string) => Promise<void>"
+     },
+     "writeBytes": {
+      "type": "(path: string, bytes: Uint8Array) => Promise<void>",
+      "since": "0.5"
      }
     }
    },
@@ -1147,6 +1290,10 @@
      },
      "on": {
       "type": "(name: \"change\", fn: (now: { current: string | null; projects: Project[] }) => void) => Off"
+     },
+     "pick": {
+      "type": "(options?: { reason?: string }) => Promise<Project | null>",
+      "since": "0.5"
      }
     },
     "since": "0.2"
@@ -1165,6 +1312,39 @@
      }
     },
     "since": "0.4"
+   },
+   "secrets": {
+    "kind": "const",
+    "members": {
+     "ask": {
+      "type": "(name: string, options?: { reason?: string }) => Promise<boolean>"
+     },
+     "delete": {
+      "type": "(name: string) => Promise<void>"
+     },
+     "has": {
+      "type": "(name: string) => Promise<boolean>"
+     },
+     "set": {
+      "type": "(name: string, value: string) => Promise<void>"
+     },
+     "use": {
+      "type": "(name: string) => string"
+     }
+    },
+    "since": "0.5"
+   },
+   "shell": {
+    "kind": "const",
+    "members": {
+     "run": {
+      "type": "(name: string, params?: Record<string, string | number>, options?: { stdin?: string; timeoutMs?: number }) => Promise<{ code: number; stdout: string; stderr: string }>"
+     },
+     "spawn": {
+      "type": "(name: string, params?: Record<string, string | number>) => Program"
+     }
+    },
+    "since": "0.5"
    },
    "space": {
     "kind": "const",
@@ -1241,6 +1421,22 @@
      }
     },
     "since": "0.2"
+   },
+   "tools": {
+    "kind": "const",
+    "members": {
+     "call": {
+      "type": "(server: string, tool: string, args?: object, options?: { project?: string }) => Promise<any>"
+     },
+     "list": {
+      "type": "() => Promise<Array<{ server: string; name: string; description: string; schema: any; reads: boolean }>>"
+     },
+     "pick": {
+      "type": "(options: { kind: \"database\" | \"store\" | \"tab\"; reason?: string }) => Promise<Instance | null>",
+      "since": "0.5"
+     }
+    },
+    "since": "0.5"
    },
    "ui": {
     "kind": "const",

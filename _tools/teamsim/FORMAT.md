@@ -37,16 +37,17 @@ kitchen sink in `crates/kubiq/src/ui/sink/teamsim.rs`, which carries the same fi
 | `name` | Short slug. The preset's label and the rendered file's stem. |
 | `note` | One line saying what the scenario stresses. Drawn as the caption. |
 | `viewport` | The rectangle readability is judged against. Optional; defaults to 1600×1000. |
-| `sessions[]` | `id`, `name`, `branch`, `worktree`. A session is the outermost fence. |
-| `tasks[]` | `id`, `session`, `title`, `shape` (`direct` \| `chain` \| `coordinated`). A task is the inner fence. |
+| `sessions[]` | `id`, `name`, `branch`, `worktree`, `project` (optional name). A session is a fence. The sessions that name the same `project` are kept together, and a project is the outermost fence. A file with no `project` is one project and draws no project fence. |
+| `tasks[]` | `id`, `session`, `title`, `shape` (`direct` \| `chain` \| `coordinated`), `parent` (optional task id). A task is the inner fence. The tasks that name the same `parent` are one mission, and the arrangement keeps a mission together. The `parent` does not have to be a task of the file. |
 | `agents[]` | `id`, `session`, `task` (nullable — an agent nobody gave work to sits above the containers), `parent` (nullable agent id), `name`, `role`, `harness`, `activity`, `subagents[]`. |
 | `agents[].subagents[]` | `id`, `name`. A delegate is not an agent record: it is a small card inside its parent's fence, and its count is what the arrangement leaves room for. |
 | `links[]` | `from`, `to`, `kind` (`spawn` \| `handoff` \| `watch`). |
 
 ## What the layout reads
 
-`agents[].parent` is the only edge the arrangement obeys — it is what gives a card its depth inside
-its container, and what `tree` hangs containers off. `links` are drawn and counted (a crossing is a
+`agents[].parent` gives a card its depth inside its container. Between containers of one session it
+hangs the container of the spawned agent under the container of its spawner. `tasks[].parent` joins
+containers into a mission, and `sessions[].project` joins sessions into a project. `links` are drawn and counted (a crossing is a
 readability cost) but never move a card; `spawn` links that duplicate a `parent` are ignored.
 
 `subagents[]` contributes a count per card: how much room the packers leave under it for the fence.

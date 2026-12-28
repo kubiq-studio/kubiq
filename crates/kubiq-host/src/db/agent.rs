@@ -123,11 +123,91 @@ impl Panel {
 pub struct AgentDb {
     inner: Arc<Inner>,
     everyone: Mailbox,
+    /// The calls of a space: only these connections, and each only as it was when the user selected
+    /// it. `None` is an agent.
+    only: Option<Arc<Vec<StoredConnection>>>,
+    /// The name of a session that serves one write alone ([`AgentDb::once`]).
+    once: Option<Arc<str>>,
+}
+
+/// A handle whose sessions close when it goes ([`AgentDb::once`]).
+pub struct Once(AgentDb);
+
+impl std::ops::Deref for Once {
+    type Target = AgentDb;
+    fn deref(&self) -> &AgentDb {
+        &self.0
+    }
+}
+
+impl Drop for Once {
+    fn drop(&mut self) {
+        let end = format!("!{}", self.0.once.as_deref().unwrap_or_default());
+        self.0
+            .inner
+            .drop_where(|key, _| matches!(key, Key::Agent(agent, _) if agent.ends_with(&end)));
+    }
+}
+
+/// A name for one definition of a connection. The project can hold the list of the connections, so a
+/// script can point the id of a selected connection to another server. The name then changes.
+pub(crate) fn definition(project: ProjectId, conn: &StoredConnection) -> String {
+    use sha2::{Digest, Sha256};
+    let all = serde_json::to_vec(&(project, conn.id, &conn.config, conn.ssh)).unwrap_or_default();
+    let hash = Sha256::digest(&all);
+    hash.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Is this the same connection to the same place, as the same user?
+fn same(a: &StoredConnection, b: &StoredConnection) -> bool {
+    a.id == b.id && a.config == b.config && a.ssh == b.ssh
 }
 
 impl AgentDb {
     pub(super) fn new(inner: Arc<Inner>, everyone: Mailbox) -> Self {
-        Self { inner, everyone }
+        Self {
+            inner,
+            everyone,
+            only: None,
+            once: None,
+        }
+    }
+
+    /// The definitions of the connections that agents may use, for the user to select from.
+    pub(crate) fn definitions(
+        &self,
+        project: ProjectId,
+        project_path: &Path,
+    ) -> Vec<StoredConnection> {
+        let mut all = self.inner.load(project, project_path);
+        all.retain(|c| c.agent.access != DbAgentAccess::None);
+        all
+    }
+
+    /// The same handle for a space: it reaches only `these`, and only while each one still has the
+    /// definition that it has here. A session is dialled with exactly this definition.
+    pub(crate) fn only(&self, these: Vec<StoredConnection>) -> Self {
+        Self {
+            only: Some(Arc::new(these)),
+            ..self.clone()
+        }
+    }
+
+    /// The same handle with sessions of its own, which close with it. So nothing that ran before
+    /// changes what a statement means, and nothing stays of it.
+    pub(crate) fn once(&self) -> Once {
+        Once(Self {
+            once: Some(DbQueryId::generate().to_string().into()),
+            ..self.clone()
+        })
+    }
+
+    /// Does a space hold this handle, and may it use this connection? An agent may use each one.
+    fn admits(&self, conn: &StoredConnection) -> bool {
+        match &self.only {
+            Some(only) => only.iter().any(|one| same(one, conn)),
+            None => true,
+        }
     }
 
     /// The project's connections an agent may see: access `ro` or `rw`, in saved order.
@@ -135,7 +215,7 @@ impl AgentDb {
         self.inner
             .load(project, project_path)
             .into_iter()
-            .filter(|c| c.agent.access != DbAgentAccess::None)
+            .filter(|c| c.agent.access != DbAgentAccess::None && self.admits(c))
             .map(|c| AgentConn {
                 id: c.id,
                 name: c.config.name,
@@ -1153,7 +1233,7 @@ impl AgentDb {
         self.inner
             .load(project, project_path)
             .into_iter()
-            .find(|c| c.id == conn && c.agent.access != DbAgentAccess::None)
+            .find(|c| c.id == conn && c.agent.access != DbAgentAccess::None && self.admits(c))
             .ok_or_else(|| {
                 DbFailure::new(
                     DbFailureKind::NotFound,
@@ -1189,13 +1269,24 @@ impl AgentDb {
         job: Job,
     ) {
         self.reap();
-        self.inner.submit_to(
+        let only = self.only.as_ref();
+        let pin = only.and_then(|all| all.iter().find(|one| one.id == conn).cloned());
+        let mut key = agent_key.to_string();
+        if let Some(pin) = &pin {
+            key = format!("{key}#{}", definition(project, pin));
+        }
+        if let Some(once) = &self.once {
+            key = format!("{key}!{once}");
+        }
+        self.inner.submit_in(
             &Mailbox::nowhere(),
             project_path,
-            Key::Agent(agent_key.to_string(), conn),
+            None,
+            Key::Agent(key, conn),
             project,
             conn,
             panel,
+            pin.map(Box::new),
             job,
         );
     }

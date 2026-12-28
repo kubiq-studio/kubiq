@@ -7,6 +7,8 @@
 //! through `ui::web_view::take_events` and are drained on a timer. The **API** at the bottom is the
 //! UI-side surface the MCP handler calls; every tab id in it is the panel key.
 
+mod space;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -478,6 +480,11 @@ impl AppState {
                 {
                     tab.loading = false;
                     tab.loading_since = None;
+                    changed = true;
+                }
+                let driven = tab.driven_by.as_ref();
+                if driven.is_some_and(|(_, at)| now.duration_since(*at) >= space::DRIVEN) {
+                    tab.driven_by = None;
                     changed = true;
                 }
             }
@@ -1094,6 +1101,8 @@ enum Pending {
     Info,
     /// A snapshot, answered by `finish_browser_screenshot` rather than by a script.
     Screenshot,
+    /// A script of a space. Its answer holds all there is to say.
+    Space(space::Act),
 }
 
 /// One command waiting on a script: whose it is, and what to make of the answer.
@@ -1165,8 +1174,12 @@ impl AppState {
                 project_id,
                 req_id,
                 cmd,
+                space,
             } => {
-                self.run_browser_command(project_id, req_id, cmd, cx);
+                match space {
+                    Some(reach) => self.run_space_command(project_id, req_id, cmd, &reach, cx),
+                    None => self.run_browser_command(project_id, req_id, cmd, cx),
+                }
                 None
             }
             other => Some(other),
@@ -1303,21 +1316,7 @@ impl AppState {
             return;
         }
 
-        let wanted = match &cmd {
-            BrowserCmd::Navigate { tab, .. }
-            | BrowserCmd::Back { tab }
-            | BrowserCmd::Forward { tab }
-            | BrowserCmd::Reload { tab }
-            | BrowserCmd::Stop { tab }
-            | BrowserCmd::Close { tab }
-            | BrowserCmd::GetContent { tab, .. }
-            | BrowserCmd::Eval { tab, .. }
-            | BrowserCmd::Info { tab }
-            | BrowserCmd::Screenshot { tab, .. }
-            | BrowserCmd::SetViewport { tab, .. } => tab.as_deref(),
-            BrowserCmd::ListTabs | BrowserCmd::Open { .. } => None,
-        };
-        let id = match self.resolve_browser_tab(project, wanted) {
+        let id = match self.resolve_browser_tab(project, cmd.tab()) {
             Ok(id) => id,
             Err(err) => {
                 self.browser_reply(project, req, Err(err));
@@ -1452,6 +1451,7 @@ impl AppState {
         let result = match what {
             // A script's answer never finishes a snapshot; the token is not one a script holds.
             Pending::Screenshot => return,
+            Pending::Space(act) => space::answer(act, &tab, &raw),
             Pending::Eval => match serde_json::from_str::<Value>(&unquote(&raw)) {
                 Ok(answer) if answer["ok"] == true => {
                     Ok(json!({"tab": tab, "value": answer["v"].clone()}))

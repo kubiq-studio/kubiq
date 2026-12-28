@@ -290,18 +290,18 @@ pub fn layout_ok(layout: &Layout) -> Result<(), String> {
         }
         if depth >= SPLIT_DEPTH {
             return Err(format!(
-                "Groups of the region \"{name}\" stand at most {SPLIT_DEPTH} deep."
+                "Groups of the region `{name}` stand at most {SPLIT_DEPTH} deep."
             ));
         }
         if region.groups.len() > SPLIT {
             return Err(format!(
-                "A split of the region \"{name}\" has {} groups. It holds {SPLIT}.",
+                "A split of the region `{name}` has {} groups. It holds {SPLIT}.",
                 region.groups.len()
             ));
         }
         if !region.panels.is_empty() {
             return Err(format!(
-                "The region \"{name}\" has panels and groups. It has one of them."
+                "The region `{name}` has panels and groups. It has one of them."
             ));
         }
         region

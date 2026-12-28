@@ -189,7 +189,7 @@ pub fn lines() -> &'static [Line] {
                 ],
             ),
             v0(
-                file!("v0", "api.json").1,
+                "{\"version\":\"0.4.0\"}",
                 ["main.ts", "kit.ts"],
                 &[
                     file!("v0", "work.ts"),
@@ -197,6 +197,25 @@ pub fn lines() -> &'static [Line] {
                     file!("v0", "kit.ts"),
                     file!("v0", "scopes.ts"),
                     file!("v0", "main.ts"),
+                ],
+            ),
+            v0(
+                file!("v0", "api.json").1,
+                ["all.ts", "kit.ts"],
+                &[
+                    file!("v0", "work.ts"),
+                    file!("v0", "kubiq.ts"),
+                    file!("v0", "kit.ts"),
+                    file!("v0", "scopes.ts"),
+                    file!("v0", "main.ts"),
+                    file!("v0", "files.ts"),
+                    file!("v0", "projects.ts"),
+                    file!("v0", "runs.ts"),
+                    file!("v0", "connections.ts"),
+                    file!("v0", "secrets.ts"),
+                    file!("v0", "shell.ts"),
+                    file!("v0", "tools.ts"),
+                    file!("v0", "all.ts"),
                 ],
             ),
         ]
@@ -213,6 +232,7 @@ fn v0(api_json: &str, [main, a2ui]: [&'static str; 2], more: &[File]) -> Line {
         file!("v0", "canvas.ts"),
         file!("v0", "jsx-runtime.ts"),
         file!("v0", "calls.ts"),
+        file!("v0", "programs.ts"),
         file!("v0", "index.ts"),
     ];
     scripts.extend(more);
@@ -257,10 +277,10 @@ pub fn pick(lines: &'static [Line], api: Option<&str>) -> Result<&'static Line, 
     let todo = if want > (newest.version.major, newest.version.minor) {
         "Update Kubiq."
     } else {
-        "The space must be updated."
+        "Update the space."
     };
     Err(format!(
-        "This space needs API {api}. This Kubiq has {}. {todo}",
+        "API {api} required. This Kubiq has {}. {todo}",
         has.join(" and ")
     ))
 }
@@ -310,17 +330,17 @@ mod tests {
         assert_eq!(got(&["0.3.1", "1.5.0"], "1.0"), "1.5.0");
         assert_eq!(
             got(&["1.2.0"], "1.5"),
-            "This space needs API 1.5. This Kubiq has 1.2. Update Kubiq."
+            "API 1.5 required. This Kubiq has 1.2. Update Kubiq."
         );
         assert_eq!(
             got(&["0.2.0"], "0.1"),
-            "This space needs API 0.1. This Kubiq has 0.2. The space must be updated."
+            "API 0.1 required. This Kubiq has 0.2. Update the space."
         );
         assert_eq!(
             got(&["1.2.0", "2.0.1"], "3.0"),
-            "This space needs API 3.0. This Kubiq has 1.2 and 2.0. Update Kubiq."
+            "API 3.0 required. This Kubiq has 1.2 and 2.0. Update Kubiq."
         );
-        assert!(got(&["2.0.0"], "1.9").ends_with("The space must be updated."));
+        assert!(got(&["2.0.0"], "1.9").ends_with("Update the space."));
         let newest = pick(table(&["1.10.0", "1.9.0"]), None).unwrap();
         assert_eq!(newest.version.to_string(), "1.10.0");
     }

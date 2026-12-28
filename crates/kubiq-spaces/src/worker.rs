@@ -251,9 +251,9 @@ fn run(
                     vm.answers(seq, "answer".into());
                     vm.answer(id, ok, &text);
                 }
-                ToWorker::Eval { seq, source } => {
+                ToWorker::Eval { seq, ask, source } => {
                     vm.answers(seq, "console".into());
-                    vm.eval(&source);
+                    vm.eval(&source, ask);
                 }
                 ToWorker::Inspect { seq } => {
                     vm.answers(seq, String::new());
@@ -297,7 +297,7 @@ pub mod lock {
         ),
         (
             "system call filter",
-            "A kernel with seccomp filters has it, on x86-64 and aarch64. A container that forbids seccomp takes it away.",
+            "A kernel with seccomp filters has it, on x86-64 and aarch64. A container without seccomp does not have it.",
         ),
     ];
     #[cfg(not(target_os = "linux"))]
@@ -308,7 +308,7 @@ pub mod lock {
         let held: Vec<&str> = held.split(", ").collect();
         let (part, gives) = NEEDED.iter().find(|(part, _)| !held.contains(part))?;
         Some(format!(
-            "The process of the space cannot lock itself: `{part}` is missing. {gives} The space does not run without it."
+            "The process of the space is not locked: `{part}` is missing. {gives} No space runs without it."
         ))
     }
 

@@ -87,10 +87,32 @@ pub enum Request {
         dialog: u64,
         value: Option<Value>,
     },
+    /// The answer to `Event::Pick`. An empty list is a cancel. Only the window of the user sends it.
+    Picked {
+        instance: InstanceId,
+        pick: u64,
+        chosen: Chosen,
+        /// Keep it for this space. It counts where [`PickWhat::keeps`] says so. Without it, the
+        /// selection holds until the space closes.
+        #[serde(default)]
+        remember: bool,
+        /// The answer to [`PickWhat::Setup`], in place of `chosen`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        setup: Option<Box<Setup>>,
+    },
+    /// Take back one of the instances that the user selected for the space, or a secret. `key` is
+    /// [`Held::key`]. The next call that uses it is refused.
+    Unpick {
+        instance: InstanceId,
+        key: String,
+    },
     /// The console's prompt: evaluate inside the running instance.
     Eval {
         instance: InstanceId,
         source: String,
+        /// Whoever waits for the answer. `Event::Evaluated` gives it back, beside the console line.
+        #[serde(default)]
+        ask: Option<u64>,
     },
     /// The palette, for pages and for `ui.theme`. Token name to `#rrggbb`.
     Theme {
@@ -153,6 +175,10 @@ pub enum Event {
         /// with no signature. It says that two versions have one author, not who that is.
         #[serde(default)]
         signer: Option<String>,
+        /// Kubiq keeps a secret for this code, so there is something to remove also when the
+        /// manifest asks for nothing.
+        #[serde(default)]
+        keeps: bool,
     },
     /// The space asks for permissions that nobody has answered yet.
     Consent {
@@ -162,6 +188,9 @@ pub enum Event {
         /// that a name does not lead to this machine cannot run then, and the card says so.
         #[serde(default)]
         proxy: bool,
+        /// The instances that the user selected for this space before, and the secrets that it has.
+        #[serde(default)]
+        held: Vec<Held>,
     },
     /// The runtime has evaluated the entry module. `ms` is the load time.
     Ready {
@@ -234,6 +263,17 @@ pub enum Event {
         dialog: u64,
         spec: Dialog,
     },
+    /// The space asks the user to select something in a dialog of Kubiq. `Request::Picked` answers.
+    Pick {
+        instance: InstanceId,
+        pick: u64,
+        ask: Box<PickAsk>,
+    },
+    /// The runtime that asked is gone, so nobody waits for the answer. The dialog closes.
+    PickOver {
+        instance: InstanceId,
+        pick: u64,
+    },
     Console {
         instance: InstanceId,
         line: ConsoleLine,
@@ -245,6 +285,14 @@ pub enum Event {
     Inspect {
         instance: InstanceId,
         value: Value,
+    },
+    /// The answer to a `Request::Eval` with an `ask`: the value as the console writes it, or the
+    /// error. A promise answers when it settles.
+    Evaluated {
+        instance: InstanceId,
+        ask: u64,
+        ok: bool,
+        text: String,
     },
     /// The instance stopped. The interface keeps the surfaces and offers Reload.
     Crashed {
@@ -281,6 +329,8 @@ impl Request {
             | Request::Layout { instance, .. }
             | Request::Command { instance, .. }
             | Request::Answer { instance, .. }
+            | Request::Picked { instance, .. }
+            | Request::Unpick { instance, .. }
             | Request::Eval { instance, .. }
             | Request::HtmlSize { instance, .. }
             | Request::HtmlInput { instance, .. }
@@ -298,7 +348,8 @@ impl Request {
         match self {
             Request::Permissions { instance, .. }
             | Request::Input { instance, .. }
-            | Request::Answer { instance, .. } => Some(*instance),
+            | Request::Answer { instance, .. }
+            | Request::Picked { instance, .. } => Some(*instance),
             _ => None,
         }
     }
@@ -318,6 +369,8 @@ impl Request {
             Request::Layout { .. } => "Layout",
             Request::Command { .. } => "Command",
             Request::Answer { .. } => "Answer",
+            Request::Picked { .. } => "Picked",
+            Request::Unpick { .. } => "Unpick",
             Request::Eval { .. } => "Eval",
             Request::Theme { .. } => "Theme",
             Request::HtmlSize { .. } => "HtmlSize",
@@ -348,9 +401,12 @@ impl Event {
             | Event::Toast { instance, .. }
             | Event::Clipboard { instance, .. }
             | Event::Dialog { instance, .. }
+            | Event::Pick { instance, .. }
+            | Event::PickOver { instance, .. }
             | Event::Console { instance, .. }
             | Event::Stats { instance, .. }
             | Event::Inspect { instance, .. }
+            | Event::Evaluated { instance, .. }
             | Event::Crashed { instance, .. }
             | Event::Closed { instance, .. } => Some(*instance),
             Event::Work { .. } | Event::WorkProgress { .. } => None,
@@ -374,9 +430,12 @@ impl Event {
             Event::Toast { .. } => "Toast",
             Event::Clipboard { .. } => "Clipboard",
             Event::Dialog { .. } => "Dialog",
+            Event::Pick { .. } => "Pick",
+            Event::PickOver { .. } => "PickOver",
             Event::Console { .. } => "Console",
             Event::Stats { .. } => "Stats",
             Event::Inspect { .. } => "Inspect",
+            Event::Evaluated { .. } => "Evaluated",
             Event::Crashed { .. } => "Crashed",
             Event::Closed { .. } => "Closed",
             Event::Work { .. } => "Work",
@@ -547,6 +606,232 @@ pub enum Dialog {
         #[serde(default)]
         placeholder: String,
     },
+}
+
+/// What the user has to select. Kubiq writes the words of the dialog, and only `reason` is the
+/// script's.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PickAsk {
+    pub what: PickWhat,
+    /// What a yes gives, in a sentence of the host.
+    pub gives: String,
+    /// Words of the script. The dialog shows them as such.
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// What there is to select. An answer names one of these. A file and a secret have none.
+    #[serde(default)]
+    pub candidates: Vec<Candidate>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PickWhat {
+    Connection {
+        provider: String,
+    },
+    Project,
+    Agent,
+    /// The answer is one path, or more for [`FileSelect::Files`].
+    File {
+        select: FileSelect,
+        #[serde(default)]
+        extensions: Vec<String>,
+        /// The name that the save dialog starts with.
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// The user types a value that the space never sees. The answer is that value.
+    Secret {
+        name: String,
+        #[serde(default)]
+        label: Option<String>,
+        hosts: Vec<String>,
+    },
+    Database,
+    Store,
+    /// A tab of the browser of Kubiq.
+    Tab,
+    /// Yes or no for one origin in the browser of Kubiq. Any text in the answer is the yes.
+    Site {
+        origin: String,
+    },
+    /// How to start an agent. The answer is a [`Setup`].
+    Setup {
+        start: Box<SetupAsk>,
+    },
+    /// Yes or no for one step that a tool does next. Any text in the answer is the yes.
+    Confirm {
+        /// Words of Kubiq about the step.
+        title: String,
+        /// What runs or changes, whole. It is not from Kubiq.
+        body: Quoted,
+        verb: Verb,
+    },
+}
+
+impl PickWhat {
+    /// Can the user tick "Remember for this space"?
+    pub fn keeps(&self) -> bool {
+        match self {
+            PickWhat::Connection { .. }
+            | PickWhat::Project
+            | PickWhat::Database
+            | PickWhat::Store
+            | PickWhat::Site { .. }
+            | PickWhat::Setup { .. } => true,
+            PickWhat::Agent
+            | PickWhat::File { .. }
+            | PickWhat::Secret { .. }
+            | PickWhat::Tab
+            | PickWhat::Confirm { .. } => false,
+        }
+    }
+}
+
+/// The word of the button of a confirm.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Verb {
+    Run,
+    Apply,
+}
+
+/// A text of a script for the user. It can hold data of the user, so its `Debug` says only its size.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
+#[serde(transparent)]
+pub struct Quoted(pub String);
+
+impl std::fmt::Debug for Quoted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Quoted({})", self.0.len())
+    }
+}
+
+/// An agent that a script wants to start.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SetupAsk {
+    pub prompt: Quoted,
+    pub headless: bool,
+    /// The name of the project that it works in.
+    pub project: String,
+    /// The name that the script gives the agent.
+    pub name: Option<String>,
+    /// Where the dialog starts: what the script wants, with the defaults of the user. `mcps` holds all
+    /// that the script asked for, and the user can only take some away.
+    pub first: Setup,
+    pub definitions: Vec<SetupDefinition>,
+    pub harnesses: Vec<SetupHarness>,
+    /// The MCP servers that each agent in Kubiq has. Nobody can take them away.
+    pub always: Vec<String>,
+}
+
+/// A saved agent of the user.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SetupDefinition {
+    pub id: String,
+    /// It is one of the project.
+    pub of_project: bool,
+    /// What it runs with. Its `mcps` are always there.
+    pub own: Setup,
+    /// No account is an answer too: the sign-in of the harness itself.
+    pub bare: bool,
+    /// What it allows with no question beyond its mode, each in a few words. They can hold a path.
+    pub allows: Vec<Quoted>,
+    /// Why it cannot start for a space.
+    pub refused: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SetupHarness {
+    pub id: String,
+    pub label: String,
+    /// The accounts that are signed in.
+    pub accounts: Vec<String>,
+    /// No account is an answer too: the sign-in of the harness itself.
+    pub bare: bool,
+    /// The permission modes that ask, and never one that skips the questions.
+    pub modes: Vec<Candidate>,
+    /// As [`SetupDefinition::own`], for a start with no saved agent.
+    pub own: Setup,
+    pub refused: Option<String>,
+}
+
+/// It names the accounts of the user, so its `Debug` says only which harness it is.
+impl std::fmt::Debug for SetupHarness {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SetupHarness({})", self.id)
+    }
+}
+
+/// How an agent starts. It names an account of the user, so its `Debug` says nothing.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Setup {
+    pub definition: Option<String>,
+    pub harness: Option<String>,
+    pub account: Option<String>,
+    pub model: Option<String>,
+    pub thinking: Option<String>,
+    /// The permission mode.
+    pub mode: Option<String>,
+    pub mcps: Vec<String>,
+}
+
+impl std::fmt::Debug for Setup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Setup")
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum FileSelect {
+    #[default]
+    File,
+    Files,
+    Folder,
+    Save,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Candidate {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+/// An instance that the user selected before, or a secret that has a value, for the dialog of the
+/// permissions.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Held {
+    pub key: String,
+    /// `Project`, `Connection`, `Secret` and so on.
+    pub kind: String,
+    pub label: String,
+    #[serde(default)]
+    pub detail: String,
+    /// The user did not say to remember it, so it goes when the space closes.
+    #[serde(default)]
+    pub until_close: bool,
+}
+
+/// What the user selected: the id of a candidate, real paths, or a secret. A log must not have it,
+/// so its `Debug` says only how many there are.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
+#[serde(transparent)]
+pub struct Chosen(pub Vec<String>);
+
+impl std::fmt::Debug for Chosen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Chosen({})", self.0.len())
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]

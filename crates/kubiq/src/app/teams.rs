@@ -209,9 +209,11 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn reset_teams_zoom(&mut self, cx: &mut Context<Self>) {
-        if let Some(graph) = self.teams_mut(cx) {
-            graph.zoom = 1.0;
+    /// Put the whole graph in the frame, and keep it there until the user pans, zooms or drags.
+    pub fn fit_teams(&mut self, cx: &mut Context<Self>) {
+        if let Some((graph, work)) = self.teams_over_work(cx) {
+            graph.follow = true;
+            graph.fit(&work);
         }
         cx.notify();
     }
@@ -224,6 +226,8 @@ impl AppState {
     pub fn tidy_teams(&mut self, cx: &mut Context<Self>) {
         if let Some((graph, work)) = self.teams_over_work(cx) {
             graph.relayout(&work);
+            graph.follow = true;
+            graph.fit(&work);
         }
         cx.notify();
     }
@@ -243,6 +247,8 @@ impl AppState {
         };
         if let Some((graph, work)) = self.teams_over_work(cx) {
             graph.set_algo(algo, &work);
+            graph.follow = true;
+            graph.fit(&work);
         }
         self.workbench.settings.ui.teams_algo = algo;
         self.remember_settings();
@@ -408,9 +414,15 @@ impl AppState {
     /// project — [`Self::teams_merged`] answers `None` and there is no canvas.
     pub(super) fn settle_window_layout(&mut self, relayout: bool, cx: &App) {
         let projects = self.held_projects(cx);
-        let Some((work, _)) = self.teams_merged(&projects) else {
+        let Some((work, owner)) = self.teams_merged(&projects) else {
             return;
         };
+        // Which project each session is in, so that the arrangement keeps a project together.
+        self.teams_window.projects = work
+            .agents
+            .iter()
+            .filter_map(|agent| Some((agent.session, *owner.get(&agent.id)?)))
+            .collect();
         if relayout {
             self.teams_window.relayout(&work);
         } else {
@@ -482,6 +494,7 @@ impl AppState {
                 .collect();
             if graph.rings != counts {
                 graph.rings = counts;
+                graph.crowded = true;
             }
         }
 
@@ -493,6 +506,15 @@ impl AppState {
         }
         if let Some(graph) = self.teams_mut(cx) {
             graph.settle_sand(std::time::Instant::now());
+        }
+        // Only for a canvas on screen: every other mode comes through here too, and would clone
+        // the projection each frame for a view that nobody sees.
+        if matches!(
+            self.workbench.rail_mode,
+            RailMode::TEAMS | RailMode::TEAMS_ALL
+        ) && let Some((graph, work)) = self.teams_over_work(cx)
+        {
+            graph.settle_view(&work);
         }
     }
 

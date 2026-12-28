@@ -2,7 +2,9 @@
 
 This note says what a space cannot do, who may attack it, and where the proof is.
 The attacks are tests in `tests/hostile.rs`. More tests are in `tests/safe.rs`, `tests/powers.rs`,
-`tests/package.rs`, `tests/html.rs` and `tests/frames.rs`.
+`tests/package.rs`, `tests/html.rs` and `tests/frames.rs`. The powers of API 0.5 are in `tests/picks.rs`,
+`tests/secrets.rs`, `tests/shell_tools.rs` and `tests/agents.rs`. The confirms, the stores and the browser
+also have tests in `kubiq-host`.
 A test of an open gap has `#[ignore]` and the number of the gap. It fails when you run it.
 
 ## Who attacks
@@ -43,21 +45,34 @@ the engine gives an attacker the worker, not the host.
 ### Manifest, scopes and consent
 
 - No script runs before the answer to the card. A row with no answer is denied.
+- A row with a high risk starts at Deny. When the user answered a card of this code before, each new or changed
+  row starts at Deny too. So a changed row cannot pass as an old one.
+- A row that gives data names the places where the data can go: 5 at most, and the number of the others.
+- A manifest cannot have the name `Kubiq`, in any case of the letters. So no title can say that a dialog of the
+  space is one of the application.
 - A changed ask is asked again. An answer to an old card opens nothing.
 - An answer counts for one source of code. An ask that names `$project` counts for one project.
 - A card has 64 rows at most. Its texts hold no hidden or direction-changing characters.
-- A read outside `$project`, each write and each program is a high-risk row. The card starts it at Deny.
+- No text of the author in an ask holds a backtick. A text of the author or of a script stands in a labelled
+  field of its own, so nobody takes it for text of Kubiq.
+- A read outside `$project`, each write and each program is a high-risk row.
 - A scope that the user turned off takes its rows off the card. Each call under it is refused.
 
 ### Files, network and programs
 
-- `..`, a link or an absolute path does not leave `$data`, `$bundle` or a granted root. A write never follows a link.
+- No write of a space reaches a `.kubiq` folder, by its name or through a link, also not in a selected
+  folder. A rename or a delete of a folder that holds one is refused.
+- `..`, a link or an absolute path does not leave `$data`, `$bundle`, `$picked` or a granted root. A write never
+  follows a link.
 - On Linux, a folder that changes into a link during a call does not move the call out of the root.
 - A read stops at 16 MiB.
 - The host checks each hop of a request against the granted hosts. Credentials do not go to another host.
 - A wildcard host never grants this machine or a private network. A number that is not a plain address is refused.
 - A request that starts with `https` does not continue without it.
-- The script names a manifest row, not a program, a folder or an environment. There is no shell.
+- The script names a manifest row, not a program, a folder or an environment.
+- A line of `[[permissions.shell]]` comes from the manifest, and the card shows it whole. A parameter is a
+  variable of the shell, never a part of the text. Each value matches its whole expression. Each parameter
+  must be in the line.
 - A program gets `PATH`, `HOME`, `LANG`, `LC_ALL`, `TZ`, `TMPDIR` and the variables that its row names.
 - A reload, close, crash or end of the host ends each program and its process group.
 - A space runs 8 programs at once.
@@ -73,10 +88,81 @@ is refused. `SSH_AUTH_SOCK` lets the program use the keys of the agent of the us
 
 - With no row, or a no of the user, there is no call and no event of projects, tasks or agents.
 - `"current"` opens only the project of the window. Another project gives the same refusal if it exists or not.
-- `"read"` cannot write. No call deletes, sends a prompt or reads a conversation.
+- `"read"` cannot write. No call of `tasks` deletes.
+- A prompt goes only to an agent that the user selected or that the space started. The host writes a first
+  line that names the space.
+- The text of an agent that the space did not start never reaches it. No thought and no tool result does.
 - A change carries the name of the space. A space makes 20 changes at once and 2 each second.
 - A space gets 10 events a second at most for one list.
-- Paths, accounts and threads do not reach a space.
+- Paths and threads do not reach a space. The only account that does is the one of a connection that the
+  user selected.
+
+### The dialogs of Kubiq
+
+- The script, or a call that needs an answer, opens a dialog of Kubiq. The script does not see the list and
+  cannot answer it. An agent that drives the space cannot answer it either.
+- The host takes only an entry of the list that it sent. One dialog is open at a time. A dialog that a call
+  needs waits in a line of 8.
+- All that a script shows is under the dialogs of Kubiq: its dialogs, toasts and menu. They wait while a
+  permission dialog or the card is open. A window has one of these in front. The one of another space waits.
+- The yes button takes no click for half a second from the first frame that shows the dialog. The same holds
+  for the button and each **Allow** of the card.
+- A dialog of the script (`ui.confirm`, `ui.prompt`) has the header `Message from <Name>`, and only its buttons
+  close it. After 3 cancels in a row in one minute, the next ones fail for one minute with `denied` (`dialog`).
+  This count is not the one of the dialogs of Kubiq.
+- After a cancel, the same dialog does not open by itself for 30 seconds. 3 cancels in a row in one minute
+  stop all dialogs of the space for one minute.
+- A selection holds until the space closes. With **Remember** it is kept, for one source of code, one project
+  and one ask. The host reads it at each check, so a removal holds at the next call. An agent, a tab and a
+  file are never kept.
+- A selected file is under `$picked`. The path on the disk does not reach the space. A selected file opens
+  that file alone.
+
+### Connections and secrets
+
+- The credential of a connection never reaches the script. The host adds it, and only for the origin and
+  the base path of the API. This holds at each redirect, 5 at most.
+- With `paths`, one pattern must match the path as it is written and in each decoded form.
+- `sudo` of GitLab is refused, in a query, in a body and at a redirect.
+- `access = "read"` sends `GET` and `HEAD` only. A header that carries a credential is refused.
+- A connection with the sign-in of a command line tool is refused.
+- No call reads a secret. A secret goes into a header value of `http.fetch`, to a host of the secret, over
+  `https` or to a local address of the manifest, at each hop.
+- A secret goes into the body only with `body = true`, which is a High row on the card.
+- The host takes a credential out of an answer that echoes it.
+- Each secret value that went out is taken out of every later answer of `http.fetch` and `connections.fetch`,
+  until the space closes. An open space sends 32 different values at most.
+
+### Agents and tools
+
+- An agent of a space runs in a named permission mode. A harness with no mode that asks is refused. A
+  definition that skips permissions, or that the user does not trust, is refused.
+- A start with a harness and no definition takes nothing from the definition `default` of the user. The dialog
+  names the MCP servers that each agent has, and what a definition allows without a question.
+- `agents.start` gives one fixed error when the requested agent cannot start. The log of Kubiq has the reason,
+  so a script learns nothing of the machine.
+- The script cannot choose a mode, an account or a system prompt. A definition of the user can name a mode
+  that edits with no question, such as `acceptEdits` or `workspace-write`.
+- A headless agent gets a no to each permission request, and its questions are closed.
+- Each start of an agent has a dialog with the whole prompt. It offers no mode that skips permissions. The
+  script cannot add an MCP server that it did not ask for in the call.
+- A space never gives an agent `kubiq-spaces`, `kubiq-mission`, `kubiq-discovery` or `kubiq-canvas-page`.
+- A tool runs the handler that an agent reaches, with the access rules of agents. The manifest names each
+  tool. Some servers and tools are refused to each space.
+- The paths, test ids, attachments and links that a tool gets are checked. `repo_root` of Archify is refused.
+- A step that runs code or changes a database or a store runs only after a yes to its whole text. No yes is
+  remembered. A changed cell, kernel, runbook step or definition of a connection does not run.
+- A database and a store are the selected ones only, also for a read. A connection with a database binds a
+  space to it. The script gets no address and no account.
+- SQLite refuses `ATTACH`, `VACUUM INTO` and `database_list` for a space.
+- An upload sends a private copy that is made before the dialog.
+- The browser works only in tabs that the space opened or the user selected, on sites that the user allowed
+  one by one. The page checks its origin in the same script that acts. Loopback addresses, user names in an
+  address and screenshots are refused.
+- A space keeps 8 plans (8 MiB) in a project and removes only its own ones.
+- The git of Archify fetches nothing, uses no transport and starts no command of a repository.
+- A space runs 4 own agents at once, starts 20 in an hour and sends 20 texts in a minute. A failed or
+  cancelled start counts too. These counts start again when Kubiq does.
 
 ### Package
 
@@ -131,6 +217,15 @@ On each system it can do all that the grants of its space allow.
 | 12 | Medium | A lost or stolen key has no way back |
 | 19 | Medium | A live page has less protection than a picture page. See below |
 | 18 | Low | A space with `tasks = "write"` writes text that an agent reads and may follow |
+| 20 | Medium | The scrub finds an honest echo only. A cut value or an unusual encoding passes. A short value can be guessed with a server that echoes. The memory of sent values is empty when the space opens again. A page with `[web].connect` or a program can read a value that a service kept |
+| 21 | Medium | A key that a service puts into a normal answer reaches the script |
+| 23 | Medium | An agent that drives a space over MCP can use what the user allowed the space. With `agents.start` it starts agents with it |
+| 24 | Low | In a chat that the space started, the answers to the user's own texts also reach the space |
+| 26 | Medium | The browser of a space has not run in WKWebView or WebView2 |
+| 27 | Medium | A statement can start triggers and functions of the server, or name another database that the account can read. Only the rights of the account limit it |
+| 28 | Medium | A confirm does not show the files that a cell or a step loads, or the program file of the kernel |
+| 29 | Low | A public name that resolves to `127.0.0.1` passes the loopback check of the browser. The user must still allow the site |
+| 25 | Low | A renewal of a token can make a call of a connection last longer than its time limit |
 | 6 | Low | A child in a new session outlives the timeout of its program |
 | 16 | Low | A controlled worker can still attack the kernel through an allowed call |
 | 17 | Low | `check` and `pack` run the compiler in the process that calls them |
@@ -163,3 +258,4 @@ The interface thread draws what a space sends. `src/limits.rs` holds the caps.
 - The worker on macOS and Windows.
 - A system call filter on other machine types than x86-64, or with another C library than glibc.
 - DNS rebinding against `http.fetch` with a real name server.
+- Confirmed writes on a real PostgreSQL, SQL Server, MySQL, MongoDB, Cosmos, S3, Azure Blob or SFTP server.

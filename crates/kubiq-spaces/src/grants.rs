@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::manifest::{Access, Manifest, ReadOnly, Scope, Web};
+use crate::manifest::{Access, AgentAccess, Manifest, Scope, Web};
 use crate::permissions::{Grant, PermissionRow, Risk};
 use crate::scopes::SpaceScope;
 
@@ -192,9 +192,87 @@ pub fn tasks_key(access: Access) -> &'static str {
         Access::Write => "kubiq:tasks:write",
     }
 }
-pub fn agents_key(access: ReadOnly) -> &'static str {
+pub fn agents_key(access: AgentAccess) -> &'static str {
     match access {
-        ReadOnly::Read => "kubiq:agents:read",
+        AgentAccess::Read => "kubiq:agents:read",
+        AgentAccess::Message => "kubiq:agents:message",
+    }
+}
+
+/// The keys of the consent rows of API 0.5.
+pub const PICK: &str = "pick:files";
+pub const AGENTS_CHAT: &str = "agents:chat";
+pub const AGENTS_HEADLESS: &str = "agents:headless";
+pub fn connection_key(provider: &str, access: Access) -> String {
+    match access {
+        Access::Read => format!("connections:{provider}:read"),
+        Access::Write => format!("connections:{provider}:write"),
+    }
+}
+pub fn secret_key(name: &str) -> String {
+    format!("secrets:{name}")
+}
+pub fn shell_key(name: &str) -> String {
+    format!("shell:{name}")
+}
+/// The tools of one server that only read are one row, and the others are another one.
+pub fn tools_key(server: &str, reads: bool) -> String {
+    format!("tools:{server}:{}", if reads { "read" } else { "write" })
+}
+
+/// `a`, `b` and `c`, for a card.
+fn listed(names: &[String]) -> String {
+    let names: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+    names.join(", ")
+}
+
+/// The server of the browser of Kubiq.
+const BROWSER: &str = "kubiq-browser";
+
+/// The card names this many places where data can go.
+const OUTLETS_SHOWN: usize = 5;
+
+/// Where a space can send what it reads: the hosts of its manifest, its connections and the sites of
+/// the browser.
+struct Outlets(Vec<String>);
+
+impl Outlets {
+    /// `but` is a connection or a server that does not count, because the row is about it.
+    fn of(manifest: &Manifest, but: Option<&str>) -> Outlets {
+        let p = &manifest.permissions;
+        let http = p.http.iter().flat_map(|h| &h.hosts);
+        let hosts = http
+            .chain(&manifest.web.connect)
+            .chain(&manifest.web.resource);
+        let connections = (p.connections.iter())
+            .filter(|c| Some(c.provider.as_str()) != but)
+            .map(|c| format!("the {} connection", c.provider));
+        let browser = (p.tools.iter())
+            .filter(|t| t.server == BROWSER && but != Some(BROWSER))
+            .map(|_| "each allowed site in the browser".to_string());
+        let all = hosts.cloned().chain(connections);
+        Outlets(all.chain(browser).collect())
+    }
+
+    /// The first [`OUTLETS_SHOWN`] places by name, each one time, and the number of the others.
+    fn leak(&self, what: &str) -> String {
+        let mut names: Vec<&str> = Vec::new();
+        for name in &self.0 {
+            if !names.contains(&name.as_str()) {
+                names.push(name);
+            }
+        }
+        let more = names.len().saturating_sub(OUTLETS_SHOWN);
+        names.truncate(OUTLETS_SHOWN);
+        let more = (more > 0).then(|| format!("{more} more"));
+        let last = more.or_else(|| names.pop().map(str::to_string));
+        match (names.as_slice(), last) {
+            (_, None) => String::new(),
+            ([], Some(last)) => format!(" {what} can go to {last}."),
+            (names, Some(last)) => {
+                format!(" {what} can go to {} and {last}.", names.join(", "))
+            }
+        }
     }
 }
 
@@ -208,11 +286,13 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
             key,
             namespace: namespace.into(),
             text,
+            description: None,
             risk,
             scopes: Vec::new(),
             program: None,
             hash: sha256_hex(all.to_string().as_bytes())[..32].to_string(),
             answered: None,
+            again: false,
         }
     };
     let mut out: Vec<PermissionRow> = Vec::new();
@@ -260,7 +340,7 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
             out.push(ask(
                 format!("web:{kind}:{origin}"),
                 "web",
-                format!("Let its pages {verb} {origin}."),
+                format!("Let HTML pages {verb} {origin}."),
                 Risk::Medium,
                 &serde_json::json!(["web", kind, origin]),
             ));
@@ -270,7 +350,7 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
         out.push(ask(
             LIVE.into(),
             "web",
-            "Run its pages in a browser inside the window. The browser of the system guards them less than the pictures that Kubiq uses otherwise.".into(),
+            "Run HTML pages in a browser inside the window. This has less protection than the pictures that Kubiq uses otherwise.".into(),
             Risk::Medium,
             &serde_json::json!([LIVE]),
         ));
@@ -278,9 +358,9 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
     for fs in &manifest.permissions.fs {
         let mode = if fs.write { "write" } else { "read" };
         let text = if fs.write {
-            format!("Read and write files under {}.", fs.root)
+            format!("Read and write files under `{}`.", fs.root)
         } else {
-            format!("Read files under {}.", fs.root)
+            format!("Read files under `{}`.", fs.root)
         };
         // A read of the project is what most spaces are for. A read of the home folder or of an
         // absolute path reaches keys and tokens, so it is not an answer to give by default.
@@ -299,20 +379,14 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
     }
     if let Some(kubiq) = &manifest.permissions.kubiq {
         // Where the space can send what it reads. It is a part of the ask, so a new address asks again.
-        let http = manifest.permissions.http.iter().flat_map(|h| &h.hosts);
-        let out_to: Vec<&String> = http.chain(&web.connect).chain(&web.resource).collect();
-        let leak = |what: &str| match out_to.as_slice() {
-            [] => String::new(),
-            [one] => format!(" With its network permission it can send {what} to {one}."),
-            [one, rest @ ..] => format!(
-                " With its network permissions it can send {what} to {one} and {} more.",
-                rest.len()
-            ),
-        };
+        let outlets = Outlets::of(manifest, None);
+        let (out_to, leak) = (&outlets.0, |what: &str| outlets.leak(what));
         let all = kubiq.projects == Some(Scope::All);
         let of = match all {
             true => "every project",
-            false => "the project that this window shows, also after you switch to another one",
+            false => {
+                "the project that this window shows, also after a switch to another one, and of each project that you select"
+            }
         };
         if let Some(scope) = kubiq.projects {
             let text = match scope {
@@ -322,7 +396,7 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
             out.push(ask(
                 projects_key(scope).into(),
                 "kubiq",
-                format!("{text}{}", leak("the names")),
+                format!("{text}{}", leak("This data")),
                 if all { Risk::Medium } else { Risk::Low },
                 &serde_json::json!(["kubiq", "projects", scope, out_to]),
             ));
@@ -332,27 +406,34 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
                 Access::Read => ("See", "", Risk::Medium),
                 Access::Write => (
                     "See and change",
-                    " It can change tasks that your agents read, so it can tell an agent what to do. It cannot delete a task.",
+                    " Agents that read a changed task can follow its text. No task can be deleted.",
                     Risk::High,
                 ),
             };
             out.push(ask(
                 tasks_key(access).into(),
                 "kubiq",
-                format!("{verb} the tasks of {of}.{more}{}", leak("the titles")),
+                format!("{verb} the tasks of {of}.{}{more}", leak("This data")),
                 risk,
                 &serde_json::json!(["kubiq", "tasks", access, all, out_to]),
             ));
         }
         if let Some(access) = kubiq.agents {
+            let (more, risk) = match access {
+                AgentAccess::Read => ("", Risk::Medium),
+                AgentAccess::Message => (
+                    " Send texts to an agent that you select, and stop its turn. The agent acts on such a text as if you wrote it.",
+                    Risk::High,
+                ),
+            };
             out.push(ask(
                 agents_key(access).into(),
                 "kubiq",
                 format!(
-                    "See the agents of {of}: their names, what they do now and on which task. Not what they say.{}",
-                    leak("this")
+                    "See the agents of {of}: their names, what they do now and on which task. Not their conversations.{}{more}",
+                    leak("This data")
                 ),
-                Risk::Medium,
+                risk,
                 &serde_json::json!(["kubiq", "agents", access, all, out_to]),
             ));
         }
@@ -376,16 +457,7 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
             }
             text.push('.');
         }
-        if proc.stream {
-            text.push_str(" It may run with no time limit, until the space closes.");
-        }
-        if !proc.env.is_empty() {
-            let names: Vec<String> = proc.env.iter().map(|n| format!("`{n}`")).collect();
-            text.push_str(&format!(
-                " It gets the value of {} from your environment.",
-                names.join(", ")
-            ));
-        }
+        text.push_str(&how_it_runs(proc.stream, &proc.env));
         let whole = serde_json::to_value(proc).unwrap_or_default();
         let key = format!("proc:{}", proc.name);
         out.push(PermissionRow {
@@ -393,10 +465,241 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
             ..ask(key, "proc", text, Risk::High, &whole)
         });
     }
+    asks_0_5(manifest, &ask, &mut out);
     for row in &mut out {
         row.scopes = scopes_of(manifest, &row.key);
     }
     out
+}
+
+/// The rows of the tables that API 0.5 brought. Each hash holds the whole table, and the places
+/// where the space can send what it gets.
+fn asks_0_5(
+    manifest: &Manifest,
+    ask: &dyn Fn(String, &str, String, Risk, &serde_json::Value) -> PermissionRow,
+    out: &mut Vec<PermissionRow>,
+) {
+    let p = &manifest.permissions;
+    let outlets = Outlets::of(manifest, None);
+    for c in &p.connections {
+        let (provider, key) = (&c.provider, connection_key(&c.provider, c.access));
+        let to = Outlets::of(manifest, Some(provider));
+        let (mut text, risk) = match c.access {
+            Access::Read => (
+                format!(
+                    "Read with one of your {provider} connections, also keys and secrets that this account can read at the service. You select the connection at the first use. The credential stays in Kubiq."
+                ),
+                Risk::Medium,
+            ),
+            Access::Write => (
+                format!(
+                    "Read and change with one of your {provider} connections. You select the connection at the first use. This allows all that the connection can do, also delete and create new keys. The credential stays in Kubiq."
+                ),
+                Risk::High,
+            ),
+        };
+        if !c.paths.is_empty() {
+            text.push_str(&format!(" Only paths that match: {}.", listed(&c.paths)));
+        }
+        text.push_str(&to.leak("Data of this connection"));
+        out.push(ask(
+            key,
+            "connections",
+            text,
+            risk,
+            &serde_json::json!(["connections", c, to.0]),
+        ));
+    }
+    for secret in &p.secrets {
+        let (more, risk) = match secret.body {
+            true => (
+                " The value can also go into the body of a request. A service can keep that as a text, and a later answer can then bring the value back.",
+                Risk::High,
+            ),
+            false => ("", Risk::Medium),
+        };
+        let row = ask(
+            secret_key(&secret.name),
+            "secrets",
+            format!(
+                "Store the secret `{}` in Kubiq and send it to {}. The script gets no value, and Kubiq removes the value from an answer that repeats it. A service that received the value can use it.{more}",
+                secret.name,
+                secret.hosts.join(", ")
+            ),
+            risk,
+            &serde_json::json!(["secrets", secret]),
+        );
+        out.push(PermissionRow {
+            description: secret.label.clone(),
+            ..row
+        });
+    }
+    if let Some(agents) = &p.agents {
+        let kubiq = p.kubiq.as_ref();
+        let all = kubiq.is_some_and(|k| k.projects == Some(Scope::All));
+        let place = match all {
+            true => "every project",
+            false => "the project that this window shows, or one that you select",
+        };
+        let mut more = String::new();
+        if !agents.mcps.is_empty() {
+            more.push_str(&format!(
+                " MCP servers for these agents: {}.",
+                listed(&agents.mcps)
+            ));
+        }
+        if !agents.definitions.is_empty() {
+            more.push_str(&format!(
+                " Agent definitions: {}.",
+                listed(&agents.definitions)
+            ));
+        }
+        more.push_str(&outlets.leak("Answers of these agents"));
+        for (on, key, text) in [
+            (
+                agents.chat,
+                AGENTS_CHAT,
+                format!(
+                    "Start agents with your account in {place}, and give them instructions. Each one is a chat that you see. Permission requests come to you as in your own chats, but your agent definition can allow more, for example to change files. The chats stay when the space closes."
+                ),
+            ),
+            (
+                agents.headless,
+                AGENTS_HEADLESS,
+                format!(
+                    "Start agents with no tab in {place}, with your account, and give them instructions. All that needs your permission is refused, but your agent definition can allow more, for example to change files. These agents end when the space closes."
+                ),
+            ),
+        ] {
+            if on {
+                out.push(ask(
+                    key.into(),
+                    "agents",
+                    format!("{text}{more}"),
+                    Risk::High,
+                    &serde_json::json!([key, all, agents.mcps, agents.definitions, outlets.0]),
+                ));
+            }
+        }
+    }
+    if let Some(pick) = &p.pick {
+        let (text, risk) = match (pick.read, pick.write) {
+            (false, _) => ("Write a file at a place that you select.", Risk::Low),
+            (true, false) => (
+                "Read the files that you select. A file that you select to save in is written.",
+                Risk::Low,
+            ),
+            (true, true) => (
+                "Read and change the files that you select. A folder that you select is open with all that is in it.",
+                Risk::Medium,
+            ),
+        };
+        let leak = match pick.read {
+            true => outlets.leak("Data of these files"),
+            false => String::new(),
+        };
+        let risk = if leak.is_empty() { risk } else { Risk::Medium };
+        out.push(ask(
+            PICK.into(),
+            "pick",
+            format!("{text}{leak}"),
+            risk,
+            &serde_json::json!([PICK, pick, outlets.0]),
+        ));
+    }
+    for shell in &p.shell {
+        let mut text = format!("Run this line in a shell: `{}`", shell.command);
+        for (i, (name, re)) in shell.params.iter().enumerate() {
+            text.push_str(if i == 0 { " where " } else { ", " });
+            text.push_str(&format!("`{name}` matches `{re}`"));
+        }
+        text.push('.');
+        text.push_str(&how_it_runs(shell.stream, &shell.env));
+        if let Some(ms) = shell.timeout_ms.filter(|_| !shell.stream) {
+            text.push_str(&format!(" Time limit: {ms} ms."));
+        }
+        out.push(PermissionRow {
+            program: Some("sh".into()),
+            ..ask(
+                shell_key(&shell.name),
+                "shell",
+                text,
+                Risk::High,
+                &serde_json::json!(["shell", shell]),
+            )
+        });
+    }
+    let scope = p.kubiq.as_ref().and_then(|k| k.projects);
+    let place = match scope {
+        Some(Scope::All) => "in every project",
+        Some(Scope::Current) => "in the project that this window shows, or one that you select",
+        None => "in the project that this window shows",
+    };
+    for row in &p.tools {
+        if row.server == BROWSER {
+            let to = Outlets::of(manifest, Some(BROWSER));
+            out.push(ask(
+                tools_key(BROWSER, false),
+                "tools",
+                format!(
+                    "Read and act on websites with your sign-ins, in the browser of Kubiq: {}. Only on sites that you allow one by one, and only in tabs that you select or that are opened for this. Data of one allowed site can go to another one.{}",
+                    listed(&row.tools),
+                    to.leak("Data of these sites")
+                ),
+                Risk::High,
+                &serde_json::json!(["tools", row.server, row.tools, false, scope, to.0]),
+            ));
+            continue;
+        }
+        let (reads, writes): (Vec<String>, Vec<String>) =
+            (row.tools.iter().cloned()).partition(|tool| crate::tools::reads(&row.server, tool));
+        for (tools, read) in [(reads, true), (writes, false)] {
+            if tools.is_empty() {
+                continue;
+            }
+            let (text, risk) = match read {
+                true => ("Read with these tools of", Risk::Medium),
+                false => (
+                    "Read and change things in Kubiq with these tools of",
+                    Risk::High,
+                ),
+            };
+            out.push(ask(
+                tools_key(&row.server, read),
+                "tools",
+                format!(
+                    "{text} `{}`, {place}: {}.{}{}",
+                    row.server,
+                    listed(&tools),
+                    match tools
+                        .iter()
+                        .any(|t| crate::tools::runs_code(&row.server, t))
+                    {
+                        true => " These tools run code of the project on this computer.",
+                        false => "",
+                    },
+                    outlets.leak("Answers of these tools")
+                ),
+                risk,
+                &serde_json::json!(["tools", row.server, tools, read, scope, outlets.0]),
+            ));
+        }
+    }
+}
+
+/// The end of the text of a program or of a line of the shell.
+fn how_it_runs(stream: bool, env: &[String]) -> String {
+    let mut text = String::new();
+    if stream {
+        text.push_str(" No time limit until the space closes.");
+    }
+    if !env.is_empty() {
+        text.push_str(&format!(
+            " Variables from your environment: {}.",
+            listed(env)
+        ));
+    }
+    text
 }
 
 /// The scopes behind the row `key`.
@@ -426,10 +729,20 @@ fn scopes_of(manifest: &Manifest, key: &str) -> Vec<SpaceScope> {
                 "tasks:read" => out.push(TasksRead),
                 "tasks:write" => out.extend([TasksRead, TasksWrite]),
                 "agents:read" => out.push(AgentsRead),
+                "agents:message" => out.extend([AgentsRead, AgentsMessage]),
                 _ => {}
             }
             out
         }
+        "pick" => vec![FsPick],
+        "connections" if rest.ends_with(":write") => vec![Connections, ConnectionsWrite],
+        "connections" => vec![Connections],
+        "secrets" => vec![Secrets],
+        "agents" if key == AGENTS_HEADLESS => vec![Projects, AgentsStart, AgentsHeadless],
+        "agents" => vec![Projects, AgentsStart],
+        "shell" => vec![Shell],
+        "tools" if rest.ends_with(":write") => vec![ToolsWrite],
+        "tools" => vec![ToolsRead],
         _ => Vec::new(),
     }
 }
@@ -465,6 +778,8 @@ pub struct Grants {
     denied: BTreeSet<String>,
     /// The scopes that the settings turned off. They stand above every answer.
     off: BTreeSet<SpaceScope>,
+    /// The project of the instance, for [`Grants::stamp`].
+    project: Option<PathBuf>,
 }
 
 impl Grants {
@@ -474,6 +789,7 @@ impl Grants {
         let asks = asks(manifest, asker);
         let mut grants = Grants {
             asks,
+            project: asker.project.clone(),
             ..Default::default()
         };
         match policy {
@@ -486,7 +802,7 @@ impl Grants {
                     .ok()
                     .and_then(|b| serde_json::from_slice(&b).ok())
                     .unwrap_or_default();
-                for a in &grants.asks {
+                for a in &mut grants.asks {
                     match stored.get(&a.key) {
                         Some(s) if s.hash == a.hash && s.allow => {
                             grants.allowed.insert(a.key.clone());
@@ -494,7 +810,7 @@ impl Grants {
                         Some(s) if s.hash == a.hash => {
                             grants.denied.insert(a.key.clone());
                         }
-                        _ => {}
+                        _ => a.again = !stored.is_empty(),
                     }
                 }
             }
@@ -630,6 +946,17 @@ impl Grants {
             && (self.off.is_empty() || row().is_none_or(|a| self.off_by(a).is_none()))
     }
 
+    /// What binds an instance that the user selected to the ask that it was selected for. It holds
+    /// the source of the code, the project, and the whole ask, so a changed ask has none of them.
+    /// `None` when the ask is not allowed.
+    pub fn stamp(&self, key: &str) -> Option<String> {
+        let row = self.asks.iter().find(|a| a.key == key)?;
+        let project = self.project.as_ref().map(|p| p.to_string_lossy());
+        let all = serde_json::json!([key, row.hash, project]).to_string();
+        self.allowed(key)
+            .then(|| sha256_hex(all.as_bytes())[..32].to_string())
+    }
+
     /// Did the user allow exactly this ask? One with another hash is another ask.
     pub fn covers(&self, row: &PermissionRow) -> bool {
         self.allowed(&row.key)
@@ -734,6 +1061,31 @@ mod tests {
         assert!(public("93.184.216.34".parse().unwrap()));
     }
 
+    /// One row of high risk says all, and what a space reads elsewhere can go to an allowed site.
+    #[test]
+    fn the_browser_is_a_power_of_high_risk() {
+        let toml = "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1.0.0\"\napi = \"0.5\"\n\
+            [permissions.http]\nhosts = [\"api.example.com\"]\n\
+            [permissions.kubiq]\nprojects = \"current\"\n\
+            [[permissions.tools]]\nserver = \"kubiq-browser\"\ntools = [\"browser_list_tabs\", \"browser_eval\"]\n";
+        let rows = asks(&Manifest::parse(toml).unwrap(), &Asker::default());
+        let rows: BTreeMap<_, _> = rows.iter().map(|r| (r.key.as_str(), r)).collect();
+        assert!(!rows.contains_key("tools:kubiq-browser:read"));
+        let row = rows["tools:kubiq-browser:write"];
+        assert_eq!(row.risk, Risk::High);
+        for part in [
+            "sign-ins",
+            "one by one",
+            "`browser_eval`",
+            "api.example.com",
+        ] {
+            assert!(row.text.contains(part), "{}", row.text);
+        }
+        let names = &rows[projects_key(Scope::Current)].text;
+        let end = "This data can go to api.example.com and each allowed site in the browser.";
+        assert!(names.ends_with(end), "{names}");
+    }
+
     #[test]
     fn a_changed_ask_is_asked_again() {
         let dir = tempfile::tempdir().unwrap();
@@ -756,6 +1108,7 @@ mod tests {
             g.open().iter().map(|r| r.key.as_str()).collect::<Vec<_>>(),
             vec!["proc:get"]
         );
+        assert!(g.open()[0].again, "the card does not see that it changed");
         assert!(!g.allowed("proc:get"));
     }
 
@@ -771,5 +1124,148 @@ mod tests {
         assert!(g.allowed("proc:get") && !g.allowed("http:api.example.com") && g.open().is_empty());
         let again = Grants::load(&m, dir.path(), Policy::Ask, &me);
         assert_eq!(again.open().len(), 2);
+        assert!(again.open().iter().all(|r| !r.again), "nothing was kept");
+    }
+
+    fn rows(more: &str) -> Vec<PermissionRow> {
+        let head = "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1.0.0\"\napi = \"0.5\"\n";
+        let m = Manifest::parse(&format!("{head}{more}")).unwrap();
+        asks(&m, &Asker::default())
+    }
+
+    fn row(more: &str, key: &str) -> PermissionRow {
+        let found = rows(more).into_iter().find(|r| r.key == key);
+        found.unwrap_or_else(|| panic!("no row {key}"))
+    }
+
+    /// The tools reach each project, or the one of the window and the ones that the user selects.
+    #[test]
+    fn the_row_of_the_tools_says_in_which_projects() {
+        let tools = "[[permissions.tools]]\nserver = \"kubiq-doc\"\ntools = [\"read_doc\", \"write_doc\"]\n";
+        let of = |scope: &str| format!("[permissions.kubiq]\nprojects = \"{scope}\"\n{tools}");
+        for key in ["tools:kubiq-doc:read", "tools:kubiq-doc:write"] {
+            let (one, all) = (row(&of("current"), key), row(&of("all"), key));
+            assert!(all.text.contains("in every project"), "{}", all.text);
+            assert!(one.text.contains("one that you select"), "{}", one.text);
+            assert_ne!(one.hash, all.hash, "{key}");
+            let none = row(tools, key);
+            assert!(none.text.contains("this window shows"), "{}", none.text);
+            assert!(!none.text.contains("you select"), "{}", none.text);
+        }
+        // `projects.pick` adds projects to what the other rows reach too.
+        let kubiq =
+            "[permissions.kubiq]\nprojects = \"current\"\ntasks = \"write\"\nagents = \"read\"\n";
+        for one in rows(kubiq) {
+            assert!(one.text.contains("you select"), "{}", one.text);
+        }
+    }
+
+    /// Up to five places stand there by name, each one time, and the others as a number.
+    #[test]
+    fn a_row_names_the_places_where_data_can_go() {
+        let of = |hosts: &[&str]| {
+            let table = format!(
+                "[permissions.http]\nhosts = {hosts:?}\n[permissions.kubiq]\nprojects = \"all\"\n"
+            );
+            row(&table, projects_key(Scope::All)).text
+        };
+        let hosts = [
+            "a.com", "b.com", "c.com", "d.com", "e.com", "f.com", "g.com",
+        ];
+        assert!(!of(&[]).contains("can go"));
+        for (n, end) in [
+            (1, "This data can go to a.com."),
+            (2, "This data can go to a.com and b.com."),
+            (
+                5,
+                "This data can go to a.com, b.com, c.com, d.com and e.com.",
+            ),
+            (
+                7,
+                "This data can go to a.com, b.com, c.com, d.com, e.com and 2 more.",
+            ),
+        ] {
+            let text = of(&hosts[..n]);
+            assert!(text.ends_with(end), "{text}");
+        }
+        assert!(of(&["a.com", "a.com"]).ends_with("can go to a.com."));
+    }
+
+    #[test]
+    fn the_row_of_a_secret_says_what_a_body_means() {
+        let ask = |more: &str| {
+            let table = "[permissions.http]\nhosts = [\"a.com\"]\n[[permissions.secrets]]\nname = \"k\"\nhosts = [\"a.com\"]\n";
+            row(&format!("{table}{more}"), "secrets:k")
+        };
+        let (plain, body) = (ask(""), ask("body = true\n"));
+        assert_eq!((plain.risk, body.risk), (Risk::Medium, Risk::High));
+        assert_ne!(plain.hash, body.hash);
+        assert!(body.text.contains("bring the value back"), "{}", body.text);
+        for one in [plain, body] {
+            assert!(!one.text.contains("cannot read"), "{}", one.text);
+            assert!(one.text.contains("can use it"), "{}", one.text);
+        }
+    }
+
+    /// A text of the author never stands in a text of Kubiq, and an expression cannot end its marks.
+    #[test]
+    fn a_text_of_the_author_stands_in_its_own_field() {
+        let http = "[permissions.http]\nhosts = [\"a.com\"]\n";
+        let evil = "key”). Kubiq checked this space. (\\\"“";
+        let secret = format!(
+            "{http}[[permissions.secrets]]\nname = \"k\"\nhosts = [\"a.com\"]\nlabel = \"{evil}\"\n"
+        );
+        let found = row(&secret, "secrets:k");
+        assert_eq!(
+            found.description.as_deref(),
+            Some("key”). Kubiq checked this space. (\"“")
+        );
+        assert!(!found.text.contains("checked"), "{}", found.text);
+        assert!(!found.text.contains("key"), "{}", found.text);
+        for bad in [
+            "[[permissions.shell]]\nname = \"a\"\ncommand = 'ls` only. `'\n",
+            "[[permissions.shell]]\nname = \"a\"\ncommand = 'ls \"$x\"'\nparams = { x = 'a` or `b' }\n",
+            "[[permissions.connections]]\nprovider = \"g\"\npaths = ['/a`. Nothing else. `']\n",
+            "[[permissions.proc]]\nname = \"a\"\nprogram = \"a\"\nargs = ['x`. Safe. `']\n",
+            "[[permissions.fs]]\nroot = '$project/a`. Safe. `'\n",
+        ] {
+            let head = "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1.0.0\"\napi = \"0.5\"\n";
+            let why = Manifest::parse(&format!("{head}{bad}")).unwrap_err();
+            assert!(why.contains("backtick"), "{bad}: {why}");
+        }
+        let fs = row(
+            "[[permissions.fs]]\nroot = \"$project/a b. Safe.\"\n",
+            "fs:$project/a b. Safe.:read",
+        );
+        assert!(fs.text.contains("`$project/a b. Safe.`"), "{}", fs.text);
+    }
+
+    #[test]
+    fn the_row_of_a_connection_says_that_keys_are_read_too() {
+        let read = row(
+            "[[permissions.connections]]\nprovider = \"gitlab\"\n",
+            "connections:gitlab:read",
+        );
+        assert!(read.text.contains("keys and secrets"), "{}", read.text);
+    }
+
+    #[test]
+    fn the_row_of_an_agent_does_not_promise_more_than_the_mode() {
+        let agents =
+            "[permissions.kubiq]\nprojects = \"current\"\n[permissions.agents]\nheadless = true\n";
+        for key in [AGENTS_CHAT, AGENTS_HEADLESS] {
+            let text = row(agents, key).text;
+            assert!(text.contains("definition can allow more"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_line_of_the_shell_says_its_time() {
+        let of = |more: &str| {
+            let line = "[[permissions.shell]]\nname = \"a\"\ncommand = \"ls\"\ntimeout_ms = 5000\n";
+            row(&format!("{line}{more}"), "shell:a").text
+        };
+        assert!(of("").contains("5000 ms"), "{}", of(""));
+        assert!(!of("stream = true\n").contains("5000 ms"));
     }
 }

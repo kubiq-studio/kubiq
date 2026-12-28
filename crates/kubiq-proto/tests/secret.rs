@@ -40,6 +40,15 @@ fn a_message_carrying_material_does_not_print_it() {
         !printed.contains(MATERIAL),
         "material reached a Debug: {printed}"
     );
+    let check = Message::CheckOauthApp {
+        check: ConnectId::generate(),
+        app: None,
+        provider: kubiq_proto::connectors::ProviderId::Github,
+        origin: None,
+        client_id: "client".into(),
+        secret: Some(Secret::new(MATERIAL)),
+    };
+    assert!(!format!("{check:?}").contains(MATERIAL));
     // The non-secret half of the payload still reads, so a log line stays useful.
     assert!(printed.contains(&registration.to_string()));
 }

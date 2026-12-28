@@ -752,6 +752,7 @@ mod tests {
                 may_create_workspace: false,
                 reach: Default::default(),
                 visits: false,
+                space_user: None,
                 project: ProjectFacts {
                     id: PROJECT.to_string(),
                     name: "P".to_string(),

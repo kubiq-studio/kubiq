@@ -648,6 +648,7 @@ fn menu_panel(
             true => this.right_0(),
             false => this.left_0(),
         });
+    super::overlay::raise();
     corner.child(
         deferred(
             anchored()
@@ -1155,6 +1156,7 @@ pub fn context_menu_on(
     on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let id = id.into();
+    super::overlay::raise();
     deferred(
         anchored()
             .position(at)

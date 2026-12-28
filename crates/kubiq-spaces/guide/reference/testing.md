@@ -24,13 +24,15 @@ permission allowed.
 |---|---|
 | `name` | The name in the report. The default is the file name |
 | `allow` | `false` (default) denies each permission. `true` allows each. A list allows those rows |
-| `kubiq` | Fake projects, tasks and agents: [kubiq.md](kubiq.md) |
+| `kubiq` | Fake projects, tasks and agents: [kubiq.md](kubiq.md). Also the fakes [below](#fakes-of-api-05) |
 | `errors` | `true` when an error line in the console is not a failure |
 | `steps` | The steps, in order |
 
 An unknown field is an error. A row name in `allow` has one of these forms: `proc:<name>`,
 `http:<host>`, `fs:<root>:read`, `fs:<root>:write`, `web:connect:<origin>`, `web:resource:<origin>`,
-`web:live`, `kubiq:projects:current`, `kubiq:tasks:read`, `kubiq:agents:read`.
+`web:live`, `kubiq:projects:current`, `kubiq:tasks:read`, `kubiq:agents:read`, `kubiq:agents:message`,
+`connections:<provider>:read`, `connections:<provider>:write`, `secrets:<name>`, `agents:chat`,
+`agents:headless`, `pick:files`, `shell:<name>`, `tools:<server>:read`, `tools:<server>:write`.
 
 ## Permissions in a test
 
@@ -40,8 +42,8 @@ In Kubiq, a test gets a permission only when two conditions are true:
 2. The user already allowed the same ask for this space.
 
 Run the space with `space_run`, let the user answer the card, then run the test again. The report
-names each permission that the test allowed and the user did not. The rows of `kubiq` are different.
-A fake answers them, so `allow` alone decides. A scope that is off in the settings stays off:
+names each permission that the test allowed and the user did not. The rows of `kubiq`, `connections`,
+`secrets`, `agents`, `tools` and `pick` are different. A fake answers them, so `allow` alone decides. A scope that is off in the settings stays off:
 [scopes.md](scopes.md). Outside Kubiq, the file alone decides.
 
 A test has its own data folder, which goes away after it. So `state` starts empty. Pages do not run in
@@ -65,11 +67,62 @@ Each step is an object with one key. A step that fails ends the test.
 | `{"action": {"surface", "component", "name", "context"}}` | Sends the event of a component |
 | `{"input": {"surface", "pointer", "value"}}` | Writes to the data model of a surface |
 | `{"canvas": {"surface", "event"}}` | Sends a canvas event: [canvas.md](canvas.md) |
+| `{"pick": ["id"]}` | Answers the dialog of a selection. See below |
+| `{"confirm": true}` | Says yes, or with `false` no, to a confirm or to a site |
+| `{"start": true}` | Accepts, or with `false` cancels, the dialog that starts an agent. It keeps the values that the dialog opened with |
 | `{"answer": true}` | Answers the open dialog: `true` for a confirm, a text for a prompt, `null` for a cancel |
 | `{"layout": {"change"}}` | The user closes, chooses or resizes a panel |
 
 `click`, `fill` and `answer` try again for 3 s, as `expect` does. `click` and `fill` need one match. With more, the error lists the ids: use `component`. `click` and
 `fill` work on A2UI surfaces only. Give an `id` to each component that a test uses.
+
+## Fakes of API 0.5
+
+A test never reaches a real service, keychain, agent or tool. Put what they give in `kubiq`:
+
+```json
+{
+  "current": "p1",
+  "projects": [{ "id": "p1", "name": "relay", "healthy": true, "openPanes": 0 }],
+  "connections": {
+    "list": [{ "id": "c1", "provider": "github", "label": "Work", "account": "ada", "instance": null }],
+    "answers": { "GET /user/repos?per_page=20": { "status": 200, "body": [{ "full_name": "ada/relay" }] } }
+  },
+  "secrets": { "names": ["openai"] },
+  "runs": { "says": [
+    { "type": "text", "text": "Looks good." },
+    { "type": "end", "ok": true, "text": "Looks good." }
+  ] },
+  "tools": {
+    "list": [{ "server": "kubiq-kb", "name": "list_kb_documents", "description": "", "schema": {} }],
+    "answers": { "kubiq-kb/list_kb_documents": [] }
+  }
+}
+```
+
+* The key of a connection answer is the method, a space, and the path with its query. A call with no answer
+  fails and names the key.
+* The value of a fake secret `name` is `fake-<name>`.
+* `runs.says` is what each agent that the space starts says. Each `agents.start` needs the step `start`.
+* `instances` has the lists `database`, `store` and `tab` for `tools.pick`. Each entry has `id`, `name` and
+  `driver`.
+* `tools.confirms` lists tools, as `server/tool`, that ask for a yes. The tools that run or write ask also
+  without it.
+* A tool answer `{"error": "..."}` is a failure.
+
+The dialog of a script (`ui.confirm`, `ui.prompt`) takes the step `answer`. In a test too, it fails with `denied`
+and `dialog` for one minute after 3 cancels in a row. The step `confirm` is for a confirm of Kubiq only.
+
+The step `pick` answers the dialog. It takes a list of ids for a connection, a project or an agent. It takes
+the value for a secret. It takes paths of files in the space for `fs.pick`: the test copies them. For `save`
+it takes the name of the new file. An empty list cancels. A dialog of a `use` or of a provider name in
+`fetch` takes `pick` too. A test remembers no choice. `space_act` refuses `confirm`, `start` and `pick`.
+
+```json
+{ "pick": ["c1"] }
+```
+
+`shell`, `proc` and `http` are real in a test, so they need the answer of the user.
 
 ## `expect`
 

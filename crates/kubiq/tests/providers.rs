@@ -350,6 +350,182 @@ fn the_typed_token_answers_the_flow_and_survives_a_refusal(cx: &mut TestAppConte
     assert_ne!(next, connect_id);
 }
 
+/// The close button leaves a form where only a provider is picked. Typed text still asks.
+#[gpui::test]
+fn close_leaves_a_form_with_nothing_typed(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let open = |cx: &mut TestAppContext| {
+        fixture.with(cx, |state, window, cx| {
+            state.open_connect(window, cx);
+            state.pick_connect_provider(ProviderId::Github, cx);
+        });
+        fixture.with(cx, |_, window, _| window.refresh());
+    };
+    open(cx);
+    fixture.with(cx, |state, window, cx| state.connect_back(window, cx));
+    fixture.state.read_with(cx, |state, _| {
+        assert!(state.workbench.settings.connect.is_none());
+    });
+
+    open(cx);
+    fixture.type_in(cx, |state| state.connect_secret_input.clone(), "not-real");
+    fixture.with(cx, |state, window, cx| state.connect_back(window, cx));
+    fixture.state.read_with(cx, |state, _| {
+        assert!(state.workbench.settings.connect.is_some());
+        assert!(state.workbench.settings.detail.confirm_back);
+    });
+}
+
+/// GitHub exchanges a code only with a client secret, so the press stops without one. With one the
+/// flow begins, and the window opens the browser at the address the host sends.
+#[gpui::test]
+fn github_browser_login_needs_a_secret_and_opens_the_browser(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let mut app = kubiq_proto::connectors::OauthApp {
+        id: kubiq_proto::ids::OauthAppId::generate(),
+        provider: ProviderId::Github,
+        name: "kubiq-gh".into(),
+        origin: None,
+        client_id: "client".into(),
+        has_secret: false,
+    };
+    let start = |cx: &mut TestAppContext, app: &kubiq_proto::connectors::OauthApp| {
+        fixture.with(cx, |state, window, cx| {
+            state.workbench.settings.host.oauth_apps = vec![app.clone()];
+            state.open_connect(window, cx);
+            state.pick_connect_provider(ProviderId::Github, cx);
+            state.pick_connect_auth(AuthKind::Oauth, cx);
+        });
+        fixture.with(cx, |state, _, cx| state.start_connect(cx));
+        begun(fixture.said())
+    };
+    assert!(start(cx, &app).is_none());
+    assert!(fixture.connect(cx).faults.contains_key(&ConnectField::Way));
+
+    app.has_secret = true;
+    let (connect_id, _, auth, _) = start(cx, &app).expect("the flow begins");
+    assert_eq!(auth, AuthKind::Oauth);
+    let url = "https://github.com/login/oauth/authorize?client_id=client";
+    fixture.hear(
+        cx,
+        Message::ConnectPending {
+            connect_id,
+            stage: ConnectStage::AwaitingCallback {
+                port: 47821,
+                url: url.into(),
+            },
+        },
+    );
+    assert_eq!(cx.opened_url().as_deref(), Some(url));
+}
+
+/// An empty secret field keeps the stored secret. Only **Clear secret** deletes it. A check is
+/// about the values it was asked with.
+#[gpui::test]
+fn a_registration_edit_keeps_its_secret(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let id = kubiq_proto::ids::OauthAppId::generate();
+    let open = |cx: &mut TestAppContext| {
+        fixture.with(cx, |state, window, cx| {
+            state.workbench.settings.host.oauth_apps = vec![kubiq_proto::connectors::OauthApp {
+                id,
+                provider: ProviderId::Github,
+                name: "kubiq-gh".into(),
+                origin: None,
+                client_id: "client".into(),
+                has_secret: true,
+            }];
+            state.open_app_registration(Some(id), window, cx);
+        });
+    };
+    open(cx);
+    fixture.type_in(cx, |state| state.login_account_input.clone(), "renamed");
+    let _ = fixture.said();
+    fixture.with(cx, |state, window, cx| state.save_app_form(window, cx));
+    let said = fixture.said();
+    let touches = |m: &Message| {
+        matches!(
+            m,
+            Message::ClearAppSecret { .. } | Message::SetAppSecret { .. }
+        )
+    };
+    assert!(
+        said.iter()
+            .any(|m| matches!(m, Message::SaveOauthApp { .. }))
+    );
+    assert!(!said.iter().any(touches), "the stored secret is left alone");
+
+    open(cx);
+    fixture.with(cx, |state, _, cx| state.check_app_form(cx));
+    let check = fixture
+        .said()
+        .into_iter()
+        .find_map(|message| match message {
+            Message::CheckOauthApp { check, secret, .. } => Some((check, secret)),
+            _ => None,
+        });
+    let (check, secret) = check.expect("the check is asked");
+    assert!(secret.is_none(), "the host uses the stored one");
+    let rows = vec![Reach {
+        label: "Browser login".into(),
+        ok: true,
+        note: String::new(),
+    }];
+    fixture.hear(cx, Message::OauthAppChecked { check, rows });
+    let shown = |cx: &TestAppContext| {
+        fixture.state.read_with(cx, |state, cx| {
+            state
+                .app_check(cx)
+                .is_some_and(|found| found.rows.is_some())
+        })
+    };
+    assert!(shown(cx));
+    fixture.type_in(cx, |state| state.connect_client_id_input.clone(), "other");
+    assert!(!shown(cx), "the answer was about another client id");
+
+    fixture.with(cx, |state, _, cx| state.clear_app_registration_secret(cx));
+    let said = fixture.said();
+    assert!(
+        said.iter()
+            .any(|m| matches!(m, Message::ClearAppSecret { app } if *app == id))
+    );
+}
+
+/// The corner grip resizes the settings dialog. It is centred, so it grows by twice the drag. The
+/// size is kept, and a double click puts the design size back.
+#[gpui::test]
+fn the_settings_dialog_is_resized_by_its_corner(cx: &mut TestAppContext) {
+    use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, point, px};
+    let fixture = Fixture::open(cx);
+    let down = |clicks: usize| MouseDownEvent {
+        position: point(px(500.), px(500.)),
+        click_count: clicks,
+        ..Default::default()
+    };
+    let size = |cx: &TestAppContext| {
+        fixture
+            .state
+            .read_with(cx, |state, _| state.workbench.settings.ui.settings_size)
+    };
+    fixture.with(cx, |state, window, cx| {
+        state.start_settings_resize(&down(1), window, cx);
+        let to = MouseMoveEvent {
+            position: point(px(480.), px(490.)),
+            pressed_button: Some(MouseButton::Left),
+            ..Default::default()
+        };
+        state.drag_settings_resize(&to, window, cx);
+        state.end_settings_resize(cx);
+    });
+    assert_eq!(size(cx), Some((780., 540.)));
+    let kept = |m: &Message| matches!(m, Message::SetSettings { value, .. } if value.contains("settings_size"));
+    assert!(fixture.said().iter().any(kept), "the size is remembered");
+    fixture.with(cx, |state, window, cx| {
+        state.start_settings_resize(&down(2), window, cx)
+    });
+    assert_eq!(size(cx), None);
+}
+
 fn held(id: ConnectionId, provider: ProviderId) -> ConnectionInfo {
     ConnectionInfo {
         connection: Connection {

@@ -213,6 +213,7 @@ fn modal_frame(
     dismissal: Dismissal,
     window: &Window,
 ) -> AnyElement {
+    raise();
     let dismiss = Rc::new(on_dismiss);
     let close = dismiss.clone();
     let viewport = window.viewport_size();
@@ -495,12 +496,28 @@ pub fn toast(kind: Status, text: &str) -> impl IntoElement {
         .child(text.to_string())
 }
 
+thread_local! {
+    static RAISED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Each modal, menu, popover and toast says this while it is built. So a frame in which the count
+/// changed has one of them over the window (`app::space_picture`).
+pub(crate) fn raise() {
+    RAISED.set(RAISED.get() + 1);
+}
+
+/// How often [`raise`] was said.
+pub(crate) fn raised() -> u64 {
+    RAISED.get()
+}
+
 /// The queued toasts, stacked at the bottom of the window. Painted above the modals and takes no
 /// mouse, so it never blocks the dialog it sits over. Empty queue, no element.
 pub fn toast_layer(toasts: &[Toast], window: &Window) -> Option<AnyElement> {
     if toasts.is_empty() {
         return None;
     }
+    raise();
     let viewport = window.viewport_size();
     Some(
         deferred(

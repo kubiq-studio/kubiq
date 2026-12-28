@@ -10,8 +10,9 @@ use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Context, Entity, Window};
 use kubiq_proto::ids::ProjectId;
-use kubiq_proto::messages::Message;
+use kubiq_proto::messages::{CatalogueModel, Message};
 use kubiq_proto::spaces::{Event, InstanceId, Look, LookAgent, SpacesEvent, SpacesRequest};
+use kubiq_proto::work::AgentId;
 use kubiq_spaces::work::{WorkOp, WorkReply, of_project};
 
 use super::explorer::relative_to_root;
@@ -24,6 +25,7 @@ use crate::ui::spaces::agent;
 use crate::ui::spaces::checks::{Checks, Go};
 use crate::ui::spaces::docks::Docked;
 use crate::ui::spaces::hub::Hub;
+use crate::ui::spaces::setup::Probe;
 use crate::ui::spaces::shell::Shell;
 
 /// What one window holds of spaces. Empty until the window first needs them.
@@ -45,6 +47,8 @@ pub struct SpacesState {
     pub(super) arriving: Option<ProjectId>,
     /// What the host heard last.
     look: Option<Look>,
+    /// The agents that a space starts and that have not come yet. `true` for a headless one.
+    pub(super) agents: HashMap<AgentId, bool>,
 }
 
 /// A space that is to be written in the project of its own folder.
@@ -78,7 +82,15 @@ impl AppState {
             }))
         });
         let (tx, rx) = flume::unbounded();
+        let out = self.bus.local_sender();
+        let probe: Probe = Rc::new(move |agent_type, account| {
+            out.send(Message::ListHarnessCatalogue {
+                agent_type,
+                account,
+            })
+        });
         let hub = cx.new(|cx| Hub::connected(send, rx, window, cx));
+        hub.update(cx, |hub, _| hub.probe = Some(probe));
         self.spaces.events = Some(tx);
         self.spaces.hub = Some(hub.clone());
         self.tell_spaces(cx);
@@ -292,7 +304,7 @@ impl AppState {
             .unwrap_or_else(|| "another project".into());
         self.toast(
             Status::Ok,
-            &format!("An agent opened the space {name} in {of}."),
+            &format!("Space opened by an agent in {of}: {name}."),
             cx,
         );
     }
@@ -340,6 +352,40 @@ impl AppState {
                     app.show_space(path, project, window, cx)
                 });
             }
+            SpacesEvent::Agent { agent, headless } => {
+                self.spaces.agents.insert(agent, headless);
+            }
+            // As the × of its tab. The docks follow the hub.
+            SpacesEvent::Stop { instance } => {
+                if let Some(hub) = &self.spaces.hub {
+                    hub.update(cx, |hub, cx| hub.close(instance, cx));
+                }
+            }
+            SpacesEvent::Picture {
+                ticket,
+                instance,
+                view,
+                max,
+            } => self.with_window(cx, move |app, window, cx| {
+                app.picture_space(ticket, instance, view, max, window, cx)
+            }),
+        }
+    }
+
+    /// The models of a harness, for a space whose dialog waits for them.
+    pub(super) fn tell_spaces_models(
+        &mut self,
+        harness: &str,
+        account: Option<&str>,
+        models: &[CatalogueModel],
+        cx: &mut Context<Self>,
+    ) {
+        let hub = self.spaces.hub.as_ref();
+        let views = hub.map(|hub| hub.read(cx).open.clone()).unwrap_or_default();
+        for (_, view) in views {
+            view.update(cx, |view, cx| {
+                view.take_models(harness, account, models, cx)
+            });
         }
     }
 
@@ -411,6 +457,14 @@ impl AppState {
         (folders, unsaved)
     }
 
+    /// The roots of this machine that the window holds, `front` first.
+    fn roots_for_spaces(&self, front: Option<ProjectId>) -> Vec<ProjectId> {
+        let mut open: Vec<ProjectId> = self.projects.keys().copied().collect();
+        open.retain(|id| self.is_local(*id));
+        open.sort_by_key(|id| (Some(*id) != front, *id));
+        open
+    }
+
     /// Tell the hub and the host what the window shows, when it is not what they know.
     fn tell_spaces(&mut self, cx: &mut Context<Self>) {
         let Some(hub) = self.spaces.hub.clone() else {
@@ -434,6 +488,8 @@ impl AppState {
                         .collect()
                 })
                 .unwrap_or_default(),
+            session: Some(self.session),
+            open: self.roots_for_spaces(root),
         };
         let rules = &self.workbench.settings.host.spaces;
         let examples = self.offers(Tier::Dev);

@@ -1749,6 +1749,7 @@ mod settings;
 pub mod share;
 mod shell;
 mod sink;
+mod space_picture;
 pub mod spaces;
 pub use sink::{a2ui_host, script_panel_host};
 mod size;

@@ -41,6 +41,7 @@ use kubiq_proto::connectors::{
 };
 use kubiq_proto::ids::{ConnectId, ConnectionId, OauthAppId};
 use kubiq_proto::messages::{ConnectionInfo, LoginStatus, Message, Secret};
+use kubiq_proto::providers::Reach;
 use kubiq_proto::settings::{HostSettings, SettingsLayer};
 
 use crate::reply::Reply;
@@ -269,7 +270,7 @@ impl Connectors {
                 None => return vec![error("that instance is not an absolute http or https URL")],
             },
         };
-        let has_secret = id.is_some_and(|id| self.store.app_secret(id).is_some());
+        tracing::info!(provider = provider.label(), "an app registration is saved");
         self.change(move |host| {
             let held = id.and_then(|id| host.oauth_apps.iter_mut().find(|app| app.id == id));
             match held {
@@ -277,8 +278,8 @@ impl Connectors {
                     app.provider = provider;
                     app.name = name;
                     app.origin = origin;
+                    // `has_secret` stays: only a set or a clear of the secret changes it.
                     app.client_id = client_id;
-                    app.has_secret = has_secret;
                     Ok(())
                 }
                 None if id.is_some() => Err("no such registration".to_string()),
@@ -325,6 +326,7 @@ impl Connectors {
         if let Err(reason) = self.store.set_app_secret(app, secret.expose()) {
             return vec![error(&reason)];
         }
+        tracing::info!("a client secret is stored in the credential store");
         self.change(|host| app_row(host, app).map(|row| row.has_secret = true))
     }
 
@@ -334,7 +336,76 @@ impl Connectors {
         if let Err(reason) = self.store.clear_app_secret(app) {
             return vec![error(&reason)];
         }
+        tracing::info!("a client secret is deleted from the credential store");
         self.change(|host| app_row(host, app).map(|row| row.has_secret = false))
+    }
+
+    /// Ask the provider whether it knows an application, on a thread of its own.
+    #[allow(clippy::too_many_arguments)]
+    pub fn check_app(
+        &self,
+        check: ConnectId,
+        app: Option<OauthAppId>,
+        provider: ProviderId,
+        origin: Option<String>,
+        client_id: String,
+        secret: Option<Secret>,
+        asker: Mailbox,
+    ) {
+        let (settings, store) = (self.settings.clone(), self.store.clone());
+        let spawned = std::thread::Builder::new()
+            .name("connector-app-check".to_string())
+            .spawn(move || {
+                let origin = origin.as_deref().and_then(as_origin);
+                let host = settings.host();
+                let held = app
+                    .and_then(|id| host.oauth_apps.iter().find(|held| held.id == id))
+                    .filter(|held| held.has_secret);
+                // A stored secret goes only where it was stored for.
+                let secret = match (secret, held) {
+                    (Some(typed), _) => Ok(Some(typed)),
+                    (None, None) => Ok(None),
+                    (None, Some(held))
+                        if held.provider != provider
+                            || held.origin != origin
+                            || held.client_id != client_id =>
+                    {
+                        Err("The provider, the URL or the client id changed. Type the secret \
+                             again to check it.")
+                    }
+                    (None, Some(held)) => store
+                        .app_secret(held.id)
+                        .map(|secret| Some(Secret::new(secret)))
+                        .ok_or("The stored secret cannot be read from the credential store."),
+                };
+                let rows = match secret {
+                    Ok(secret) => flow::check_app(
+                        &host,
+                        provider,
+                        origin.as_deref(),
+                        &client_id,
+                        secret.as_ref(),
+                    ),
+                    Err(why) => vec![Reach {
+                        label: "Client secret".into(),
+                        ok: false,
+                        note: why.into(),
+                    }],
+                };
+                for row in &rows {
+                    let (provider, way, note) = (provider.label(), &row.label, &row.note);
+                    match row.ok {
+                        true => tracing::info!(provider, %way, "an app registration works: {note}"),
+                        false => {
+                            tracing::warn!(provider, %way, "an app registration does not work: {note}")
+                        }
+                    }
+                }
+                asker.send(Message::OauthAppChecked { check, rows });
+            });
+        if let Err(error) = spawned {
+            tracing::error!("an app registration could not be checked: {error}");
+        }
     }
 
     /// Start authenticating. Mints a flow, not a connection — an abandoned flow leaves nothing.
@@ -436,6 +507,12 @@ impl Connectors {
                 error: ConnectError::NoSecureStore,
             })];
         }
+        tracing::info!(
+            provider = provider.label(),
+            way = ?auth,
+            server = instance.as_deref().and_then(as_origin),
+            "a connector sign-in started"
+        );
         let (answers, queue) = flume::bounded::<Answer>(1);
         self.flows.insert(connect_id, Flow { client, answers });
         flow::spawn(flow::Job {
@@ -605,6 +682,7 @@ fn app_row(settings: &mut HostSettings, id: OauthAppId) -> Result<&mut OauthApp,
 }
 
 fn error(reason: &str) -> Reply {
+    tracing::warn!("a connector request is refused: {reason}");
     Reply::Asker(Message::ConnectorError {
         error: reason.to_string(),
     })

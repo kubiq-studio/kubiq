@@ -5,9 +5,9 @@ kind: feature
 status: draft
 summary: The rail's graph mode — `Teams`, over a project or the whole window, drawing its cards' conversations in the dock — the five arrangements the canvas computes for itself, the hexagonal status mark, the filters, the drag model and the tasks drawer.
 read_when: you are changing the Teams screen — its graph, how it arranges itself, a card or a delegate row, the span, the filters or the tasks drawer
-updated: 2026-12-27
-verified: 2026-12-26
-code_anchors: [crates/kubiq/src/app/teams.rs, crates/kubiq/src/app/teams_span.rs, crates/kubiq/src/state/teams.rs, crates/kubiq/src/ui/teams/mod.rs, crates/kubiq/src/ui/teams/graph.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/src/ui/teams/tasks.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/tests/teams.rs, crates/kubiq/tests/teams_view.rs, crates/kubiq/src/state/layout.rs, crates/kubiq/src/state/shapes.rs, crates/kubiq/src/ui/sink/teamsim.rs, crates/kubiq/src/state/teamsim.rs]
+updated: 2026-12-28
+verified: 2026-12-28
+code_anchors: [crates/kubiq/src/app/teams.rs, crates/kubiq/src/app/teams_span.rs, crates/kubiq/src/state/teams.rs, crates/kubiq/src/ui/teams/mod.rs, crates/kubiq/src/ui/teams/graph.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/src/ui/teams/tasks.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/tests/teams.rs, crates/kubiq/tests/teams_view.rs, crates/kubiq/src/state/layout.rs, crates/kubiq/src/state/shapes.rs, crates/kubiq/src/state/pack.rs, crates/kubiq/src/state/route.rs, crates/kubiq/src/ui/sink/teamsim.rs, crates/kubiq/src/state/teamsim.rs]
 depends_on: [feat-workbench, tech-ui]
 review_cycle: monthly
 ---
@@ -65,8 +65,8 @@ of the second row.
 **All Teams puts an overall agent alone on top.** An overall agent is one whose reach is every open
 project (`AgentReach::Kubiq`). It is in no fence, whatever its task. Its card stands above all the
 fences, in the middle, and two or more of them stand in one row. The arrangement packs the other cards
-first, and none of them moves for it. The row moves when a card arrives, until the user drags it. The
-view pans down to show the row, unless the user has panned. **Rearrange** puts the row back. No container
+first, and none of them moves for it. The row moves when a card arrives, until the user drags it. **Fit**
+shows the row with the rest of the graph. **Rearrange** puts the row back. No container
 takes an overall agent, and no filter hides it. `Teams` of one project draws it as an ordinary card.
 
 **A line says who controls whom.** A solid line goes from an agent to each agent that it started, across
@@ -187,20 +187,35 @@ its conversation in a `Chat` panel in the right dock.
 
 **What a thing is and where it is drawn are separate, and the graph arranges itself.** No position
 is authored anywhere. Position is held apart from the definitions and held relative — a task owns an
-origin, an agent owns an offset inside the task it serves. Sessions stack down the canvas, each one
-clear of the last, whichever arrangement is on. A task with no session goes with its first agent. **An agent nobody gave work to sits above its
-session's containers**, which is where an agent coordinating a whole session's work belongs and
-where one coordinating the project ends up; that row is stacked as a spawn tree of its own. A card
-whose parent is in another container stays on its own container's top row, and the connector is
-drawn across the boundary — which is what lets one agent parent every session's master without
-sinking any of them a level.
+origin, an agent owns an offset inside the task it serves. A card whose parent is in another
+container stays on its own container's top row, and the connector is drawn across the boundary.
 
-**The arrangement is computed bottom-up, and it is one of five (`Algo::ALL`).** The cards inside a
-container are packed first, which is what fixes the container's size; those fixed boxes are then
-packed against each other. A fence is therefore always tight round its own cards, and no arrangement
-reserves canvas it does not fill. Each arrangement pairs its own `ring` (delegate placement inside a
-fence) with the fold rule below. A name in a settings file that this build does not have, such as
-Flow, Packed or Tree, loads as **Radial**, the default (`#[serde(other)]` on `Algo`).
+**The arrangement is solved by level, bottom-up, for the shape of the frame.** The levels are the
+ring, the card, the unit, the mission, the session, the project and the canvas. A **unit** is one
+task container, or one family of agents with no task that spawned each other. A **mission** is the
+set of units joined by a spawn link or by the same `TaskRecord::parent`. Each level packs the fixed
+boxes of the level below (`state::pack`), and the margin grows with the level, so a project reads as
+one region. A unit sits below or beside the unit that spawned it. Each group is packed for up to
+five frame shapes, and the level above takes the combination that lets the whole canvas fit the
+frame at the highest zoom (`Layout::auto_in`, `Node::fit`). `View` carries the two inputs that are
+not in the records: the aspect of the frame, and which project each session is in
+(`TeamsView::projects`, which `settle_window_layout` writes).
+
+**Groups do not overlap when more agents or delegates start.** An arriving card or container takes
+the free room nearest its relatives (`Layout::place_new_in`), measured against what is on the canvas
+and not against a fresh tidy. When a ring grows, `TeamsView::make_room` pushes apart only what now
+overlaps, by the smallest move, and moves a whole session or project together where it can. Where
+nothing overlaps, nothing moves. After many arrivals the regions of two sessions can interlock.
+Their containers stay apart, and Rearrange gives each session its own region again. A card
+that the host files under another task, with no drag, takes a place in that task as an arrival does.
+
+**A connector does not cross an unrelated card.** It is the plain curve from parent to child where
+that is clear. Otherwise `state::route` leads it through the gaps between the blocks, and it can
+leave or enter a block by its side. Routes are kept by geometry, so a settled canvas computes none.
+
+The arrangement is one of five (`Algo::ALL`), and **Islands** is the default. A name in a settings
+file that this build does not have, such as Flow, Packed or Tree, loads as **Radial**
+(`#[serde(other)]` on `Algo`).
 
 | Arrangement | What it does |
 |---|---|
@@ -217,8 +232,7 @@ undoes a drag. The choice is drawn on the window's own `TeamsView`, exactly like
 zoom it does not stop there: a pick also writes `UiSettings::teams_algo`
 (`AppState::set_teams_layout`) and sends it down the Ui settings layer, so it is the app-wide
 default from that point on — the next project opened, and the same project on the next run, both
-open in it. A card that arrives afterwards on the canvas that made the pick is given the place that
-arrangement would have given it, and nothing already on the canvas moves.
+open in it.
 
 **A fresh graph opens in the arrangement `UiSettings::teams_algo` names**, seeded once when a
 project is entered (`AppState::sync_projects`) rather than read on every relayout — a canvas the
@@ -232,14 +246,16 @@ sync. The toolbar also carries a **Rearrange** button beside **Fit** — the too
 through, now reachable on demand: hiding the done delegates or the finished cards leaves gaps a
 fresh tidy closes.
 
-**Every arrangement folds the loose block to the screen's shape, the
-same fold a container's own cards get.** The row of agents with no task takes
-the arrangement's own `target` through `stack_aspect`, as `Algo::inside` does for a container's cards.
-It is the top-level counterpart of the ring fold that
-[`wip-teams-layout-spike`](../inbox/completed/teams-layout-spike.md) describes.
+**The view follows the graph until the user moves it.** `TeamsView::fit` zooms and pans so that
+everything drawn (`drawn_bounds`) is inside the frame and centred, with `FIT_PAD` clear on each side.
+It never enlarges past 100%. While `TeamsView::follow` is on, `settle_view` fits again on each frame,
+so an arriving agent, a filter or a resized frame keeps the whole graph in view. A pan, a zoom or a
+drag turns it off. **Fit**, **Rearrange** and a pick of an arrangement turn it on again. The first
+frame of a canvas also lays the graph out again, because the work arrives before the frame has a
+size.
 
 **The canvas is infinite: pan and zoom, not scroll.** `TeamsView::pan` (screen px, unbounded) and
-`zoom` (`ZOOM_MIN` 0.25 to `ZOOM_MAX` 4.0) are the whole transform; `ui::kit::blocks::pannable` is
+`zoom` (`ZOOM_MIN` 0.1 to `ZOOM_MAX` 4.0) are the whole transform; `ui::kit::blocks::pannable` is
 the clipped frame and `Board::free` the board placed at the pan. Wheel and a trackpad's two-finger
 scroll pan on both axes (`AppState::wheel_teams`; shift turns a vertical wheel horizontal);
 Cmd/Ctrl+wheel and a trackpad **pinch** (`gpui::PinchEvent` via `on_pinch`, `AppState::pinch_teams`)

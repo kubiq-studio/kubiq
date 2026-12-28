@@ -379,7 +379,7 @@ pub fn run_confirmed(
     edits: &[DocEdit],
     timeout: Duration,
     reach: &SqlReach,
-) -> String {
+) -> Result<String, String> {
     match reach.db.doc_apply(
         who.key,
         who.project,
@@ -389,14 +389,14 @@ pub fn run_confirmed(
         edits.to_vec(),
         timeout,
     ) {
-        Ok(r) => format!(
+        Ok(r) => Ok(format!(
             "Done: {} inserted, {} replaced, {} deleted.",
             r.inserted, r.replaced, r.deleted
-        ),
-        Err(failure) => format!(
+        )),
+        Err(failure) => Err(format!(
             "The edits stopped at a failure. Edits before it stay applied.\n{}",
             failure_text(&failure)
-        ),
+        )),
     }
 }
 

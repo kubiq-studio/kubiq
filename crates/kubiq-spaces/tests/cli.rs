@@ -211,7 +211,7 @@ fn check_names_the_version_of_the_api() {
         "{said}"
     );
     let (ok, said) = text_of("api = \"99.0\"\n");
-    assert!(!ok && said.contains("needs API 99.0"), "{said}");
+    assert!(!ok && said.contains("API 99.0 required"), "{said}");
 
     let main = dir.path().join("s/src/main.tsx");
     std::fs::write(
@@ -311,7 +311,11 @@ fn a_file_stands_for_kubiq() {
     // With no file, there is no Kubiq, and the run says so.
     let out = cli(dir.path(), &["run", "s", "--allow-all"]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
-    assert!(text(&out).contains("no Kubiq behind it"), "{}", text(&out));
+    assert!(
+        text(&out).contains("No Kubiq behind this host"),
+        "{}",
+        text(&out)
+    );
     write("bad.json", "{\"project\":[]}");
     let out = cli(
         dir.path(),

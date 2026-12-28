@@ -127,15 +127,6 @@ pub struct Link {
 /// points pulled vertically, so a link leaves its parent downwards and arrives at its child from
 /// above however far apart the two are.
 pub fn links(links: Vec<Link>) -> impl IntoElement {
-    curves(links, false)
-}
-
-/// The same curves, dashed: a link of a weaker kind, told apart by its shape and not by its colour.
-pub fn dashed_links(links: Vec<Link>) -> impl IntoElement {
-    curves(links, true)
-}
-
-fn curves(links: Vec<Link>, dashed: bool) -> impl IntoElement {
     layer().child(
         canvas(
             |_, _, _| {},
@@ -147,9 +138,6 @@ fn curves(links: Vec<Link>, dashed: bool) -> impl IntoElement {
                     let (c1, c2) = (point(a.x, a.y + lift), point(b.x, b.y - lift));
 
                     let mut path = gpui::PathBuilder::stroke(px(1.25));
-                    if dashed {
-                        path = path.dash_array(&[px(6.0), px(5.0)]);
-                    }
                     let steps = 24;
                     for step in 0..=steps {
                         let t = step as f32 / steps as f32;
@@ -173,6 +161,46 @@ fn curves(links: Vec<Link>, dashed: bool) -> impl IntoElement {
                     }
                     if let Ok(path) = path.build() {
                         window.paint_path(path, link.colour);
+                    }
+                }
+            },
+        )
+        .size_full(),
+    )
+}
+
+/// One connector that is not a single curve: the points to draw a line through, in the colour of
+/// whatever it connects. The caller works the points out — `state::route` does for the graphs
+/// whose connectors go round boxes — and this only strokes them.
+pub struct Wire {
+    pub points: Vec<Point<f32>>,
+    /// A link of a weaker kind, told apart by its shape and not by its colour.
+    pub dashed: bool,
+    pub colour: Rgba,
+}
+
+/// The connectors that go through given points. The same stroke [`links`] draws with.
+pub fn wires(wires: Vec<Wire>) -> impl IntoElement {
+    layer().child(
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let origin: Point<Pixels> = bounds.origin;
+                for wire in &wires {
+                    let mut path = gpui::PathBuilder::stroke(px(1.25));
+                    if wire.dashed {
+                        path = path.dash_array(&[px(6.0), px(5.0)]);
+                    }
+                    for (ix, at) in wire.points.iter().enumerate() {
+                        let p = origin + point(px(at.x), px(at.y));
+                        if ix == 0 {
+                            path.move_to(p);
+                        } else {
+                            path.line_to(p);
+                        }
+                    }
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, wire.colour);
                     }
                 }
             },

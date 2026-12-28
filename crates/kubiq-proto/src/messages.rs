@@ -14,7 +14,7 @@ use crate::ask::{AskClosed, AskOutcome, AskQuestion};
 use crate::assist::{
     AiModelList, AiProviderDraft, AiProviderInfo, AssistLimits, AssistReason, SuggestSubject,
 };
-use crate::browser::{BrowserCmd, BrowserHistoryEntry};
+use crate::browser::{BrowserCmd, BrowserHistoryEntry, SpaceReach};
 use crate::catalog::{
     CatalogMcp, RegistryMcpInfo, RemoteSkillInfo, SkillAdd, SkillInfo, SkillSourceInfo,
 };
@@ -1090,6 +1090,26 @@ pub enum Message {
     /// clearing a credential should not look like setting one.
     ClearAppSecret {
         app: OauthAppId,
+    },
+    /// Ask the provider whether it knows an application, before anyone signs in with it. The
+    /// values are the form's, so a registration can be checked before it is saved.
+    ///
+    /// `secret: None` uses the stored secret of `app`, and only while the provider, the origin and
+    /// the client id are the ones it was stored for: a secret goes to its own host only. Answered
+    /// with [`Message::OauthAppChecked`], to the asker.
+    CheckOauthApp {
+        /// Minted by the asker, so a late answer is not read as the answer to a later check.
+        check: ConnectId,
+        app: Option<OauthAppId>,
+        provider: ProviderId,
+        origin: Option<String>,
+        client_id: String,
+        secret: Option<Secret>,
+    },
+    /// What [`Message::CheckOauthApp`] found: one row for each browser flow of the provider.
+    OauthAppChecked {
+        check: ConnectId,
+        rows: Vec<crate::providers::Reach>,
     },
     /// Something in the connector family went wrong, outside any one flow.
     ConnectorError {
@@ -2610,10 +2630,14 @@ pub enum Message {
     /// calling agent's conversation or pane, else one window that has the project open. Answered
     /// with exactly one [`Message::BrowserReply`] naming the same `req_id`, within
     /// [`crate::browser::BROWSER_TIMEOUT_SECS`].
+    ///
+    /// With `space` the caller is a space, and the window is the one that shows it.
     BrowserCommand {
         project_id: ProjectId,
         req_id: BrowserReqId,
         cmd: BrowserCmd,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        space: Option<Box<SpaceReach>>,
     },
 
     // ── Publish family: UI → host ───────────────────────────────────

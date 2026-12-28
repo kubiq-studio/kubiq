@@ -59,6 +59,8 @@ message in `crates/kubiq-proto/src/messages.rs`. `just ui` enforces it.
   supported: <why>`. No "this install cannot…", no "you", no consequence sentence.
 - **A row is one line.** Use `kit::elided` — it truncates and carries the whole string as a
   tooltip, which is why it takes an element id.
+- **A message never speaks for a thing.** `<Name> requires permission:` and then the permission, never "wants",
+  "asks" or "says". Text of an author is a labelled field with no quotation marks (`_docs/_meta/authoring.md` §8).
 - **An icon-only or otherwise unlabelled action always carries a tooltip.** No control's meaning
   may live in its icon alone. `kit::icon_button` takes the `tip` as a required argument, so the
   compiler enforces it. `icon_button_if` adds `enabled`. Known gap: `G444` (`_docs/backlog.md`).
@@ -224,7 +226,7 @@ are the design decisions of `_docs/inbox/completed/settings-ux.md` §8.
 | Sized modal | `kit::modal_sized` | Fixed-size flex body instead of a scroller — for a modal hosting a live `TerminalView` (harness login), so `flex_1`/`min_h(0)` resolves against a real height. |
 | Locked modal | `kit::modal_locked` | `modal_sized` with no × and no outside click; the footer must always offer a way out. Only the onboarding dialog (`ui/onboarding/mod.rs`) uses it: `Layer::Onboarding` (between `Dropdown` and `HelpTarget`) exists only while the dialog is visible, and `cancel_dialog` swallows Escape there. A highlight step hides the dialog and takes no rung. |
 | Dialog | `ui/file_picker.rs` | A modal with work in it: corner-grip resize clamped to `state/file_picker.rs`'s four sizes, drag tracked on the full-window layer, outside-click dismissal is the caller's choice. |
-| Page overlay | `ui/settings.rs`, project settings | `SETTINGS_WIDTH`×`SETTINGS_HEIGHT`, a nav, does not resize; switching sections must not change the panel size. Furniture from `ui/kit/settings.rs`. |
+| Page overlay | `ui/settings.rs`, project settings | `SETTINGS_WIDTH`×`SETTINGS_HEIGHT` until the user drags the corner (`UiSettings::settings_size`), a nav; switching sections must not change the panel size. Furniture from `ui/kit/settings.rs`. |
 | Anchored list | `ui/navigator.rs`, `kit::menu` | **Not** a modal: `anchored()` with no `.position()`, child of its trigger, no scrim, no outside-click dismiss. Key context and handlers go on the **field**, not the panel. |
 | Anchored panel | `kit::popover`, `ui/size.rs` | The same anchored surface holding **controls** rather than rows. A `MenuId` is what opens it, so Escape already peels it and it takes no `Layer` rung; `on_dismiss` is its outside click. |
 

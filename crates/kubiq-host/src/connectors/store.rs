@@ -1,12 +1,12 @@
 //! Where a connection's token lives, and what it says about itself.
 //!
-//! Eight kinds of secret are filed here, in eight namespaces that cannot collide: a connection's
+//! Nine kinds of secret are filed here, in nine namespaces that cannot collide: a connection's
 //! token ([`key`]), the client secret of an OAuth registration Kubiq authenticates *as*
 //! ([`app_key`]), an API provider's key ([`ai_key`]), the passphrase or password an SSH
 //! profile authenticates with ([`ssh_key`]), the key that seals saved database passwords
 //! ([`db_key`]), a protected wiki's password ([`wiki_key`]), the OAuth grant of a remote MCP
-//! server ([`grant_key`], `D248`), and a runbook's secret values ([`runbook_key`]). One store
-//! rather than eight, because
+//! server ([`grant_key`], `D248`), a runbook's secret values ([`runbook_key`]), and the secrets of a
+//! space ([`space_key`]). One store rather than nine, because
 //! whether the platform's keychain works at all is one fact and [`Store::usable`] answers it once —
 //! and because a second [`OsSecretStore`] over the same directory would be a second answer to it.
 //!
@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 use kubiq_proto::connectors::ProviderId;
 use kubiq_proto::ids::{AiProviderId, ConnectionId, KbSourceId, OauthAppId, SshProfileId};
 use kubiq_proto::messages::LoginStatus;
+use sha2::{Digest, Sha256};
 
 use super::refresh::{Flight, Flights};
 
@@ -426,6 +427,49 @@ impl Store {
         };
         result.map_err(|error| error.to_string())
     }
+
+    /// The secret `name` of the space with this data identity, if one is filed. An unreadable store
+    /// is an `Err`.
+    pub fn space_secret(&self, identity: &str, name: &str) -> Result<Option<String>, String> {
+        let blobs = self
+            .inner
+            .get(&space_key(identity, name))
+            .map_err(|error| error.to_string())?;
+        Ok(blobs
+            .and_then(|blobs| blobs.into_iter().next())
+            .and_then(|blob| String::from_utf8(blob.bytes).ok()))
+    }
+
+    /// File one secret of a space (`Some`), or forget it (`None`).
+    pub fn set_space_secret(
+        &self,
+        identity: &str,
+        name: &str,
+        value: Option<&str>,
+    ) -> Result<(), String> {
+        let key = space_key(identity, name);
+        match value {
+            Some(value) => self.inner.set(&key, &[blob(value.as_bytes().to_vec())]),
+            None => self.inner.delete(&key),
+        }
+        .map_err(|error| error.to_string())
+    }
+}
+
+/// Where a secret of a space is filed — a ninth namespace, `space`, with one item per secret.
+///
+/// `identity` is the source of the code (`kubiq_spaces::services::Caller`), so other code with the
+/// same space id has other items. Both parts are hashes, because a platform makes a file name of
+/// the key and may not tell `Key` from `key`.
+pub fn space_key(identity: &str, name: &str) -> CredentialId {
+    let hash = |text: &str| -> String {
+        let digest = Sha256::digest(text.as_bytes());
+        digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
+    };
+    CredentialId {
+        harness: "space".to_string(),
+        name: format!("{}-{}", hash(identity), hash(name)),
+    }
 }
 
 /// Where a runbook's secret values are filed — an eighth namespace, `runbook`, with one item per
@@ -543,7 +587,7 @@ fn blob(bytes: Vec<u8>) -> CredentialBlob {
 
 /// The provider's name in a credential id. Serde already knows it, and asking serde keeps the two
 /// spellings from drifting.
-fn slug(provider: ProviderId) -> String {
+pub(crate) fn slug(provider: ProviderId) -> String {
     serde_json::to_value(provider)
         .ok()
         .and_then(|value| value.as_str().map(str::to_string))
@@ -571,5 +615,22 @@ mod tests {
         assert!(store.runbook_secrets(doc).is_empty());
         assert_eq!(store.runbook_secrets("p2:ops-rotate").len(), 1);
         assert_eq!(runbook_key(doc).harness, "runbook");
+    }
+
+    #[test]
+    fn a_secret_of_a_space_is_for_one_source_of_code() {
+        let store = Store::with_secrets(Box::new(MemorySecretStore::new()));
+        let get = |identity: &str, name: &str| store.space_secret(identity, name).unwrap();
+        store.set_space_secret("a.b/1", "key", Some("one")).unwrap();
+        store.set_space_secret("a.b/1", "Key", Some("big")).unwrap();
+        store.set_space_secret("a.b/2", "key", Some("two")).unwrap();
+        assert_eq!(get("a.b/1", "key").as_deref(), Some("one"));
+        assert_eq!(get("a.b/2", "key").as_deref(), Some("two"));
+        store.set_space_secret("a.b/1", "key", None).unwrap();
+        assert_eq!(get("a.b/1", "key"), None);
+        assert_eq!(get("a.b/1", "Key").as_deref(), Some("big"));
+        // Good as a file name on each system.
+        let name = space_key("a.b/1", "key").name;
+        assert!(name.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'));
     }
 }

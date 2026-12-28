@@ -23,6 +23,7 @@ use kubiq_proto::ids::TaskId;
 use kubiq_proto::messages::AgentReach;
 
 use super::proxy::{ProxyTarget, Upstream};
+use super::space_user::SpaceUser;
 
 /// Everything the built-in servers can say about one running agent.
 ///
@@ -76,6 +77,8 @@ pub struct AgentFacts {
     /// `project` is not the agent's own: it works there for one call (`D328`). A dialog about that
     /// call then names the project.
     pub visits: bool,
+    /// The caller is a space, and this is how a handler asks its user. `None` for a real agent.
+    pub space_user: Option<SpaceUser>,
 }
 
 /// The project half of the same snapshot, as `project_info` answers it.

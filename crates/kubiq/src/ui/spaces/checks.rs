@@ -279,7 +279,7 @@ impl Render for Checks {
             ));
         }
         if let Some(why) = &self.broken {
-            let words = format!("The check did not run: {why}");
+            let words = format!("Check not possible: {why}");
             body.push(status_line(Status::Error, &words));
         }
         match &self.pinned {

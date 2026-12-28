@@ -13,9 +13,9 @@ use crate::state::a2ui::live::{Host, Live};
 use crate::theme;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, ParentElement, Render, Rgba, StyleRefinement, Styled,
-    WeakEntity, Window, div, px,
+    App, AppContext as _, ClipboardItem, Context, ElementId, Entity, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement, IntoElement, ParentElement, Render, Rgba, StyleRefinement,
+    Styled, Subscription, WeakEntity, Window, canvas, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Icon, IconName};
@@ -26,21 +26,26 @@ use kubiq_spaces::limits::{self as cap, Over};
 use kubiq_spaces::manifest::Manifest;
 use kubiq_spaces::permissions::{PermissionRow, Risk};
 use kubiq_spaces::proto::{
-    Command, ConsoleLine, Dialog, Event, InstanceId, Layout, LayoutChange, Level, Region, Request,
-    Source, StatusItem,
+    Chosen, Command, ConsoleLine, Dialog, Event, Held, InstanceId, Layout, LayoutChange, Level,
+    PickAsk, PickWhat, Region, Request, Setup, Source, StatusItem,
 };
 use serde_json::Value;
 
 use crate::ui::spaces::canvas::CanvasState;
 use crate::ui::spaces::dev::{Dev, Message};
+use crate::ui::spaces::front::{self, Shown};
 use crate::ui::spaces::html::Page;
 use crate::ui::spaces::limits::{self, Size};
 use crate::ui::spaces::metrics::Metrics;
+use crate::ui::spaces::places::Spot;
 use crate::ui::spaces::stats::{Meter, SurfaceSize, SurfaceStats};
-use crate::ui::spaces::{overlay, panels, tone};
+use crate::ui::spaces::step::Step;
+use crate::ui::spaces::{overlay, panels, setup, tone};
 
 /// One frame of a moving mark or a pulse.
 const FRAME: Duration = Duration::from_millis(33);
+/// A dialog that comes takes no yes for this long.
+const SETTLE: Duration = Duration::from_millis(500);
 const TOAST: Duration = Duration::from_millis(3500);
 /// Toasts on the screen at one time. The oldest one goes.
 const TOASTS: usize = 3;
@@ -118,7 +123,7 @@ impl Phase {
     pub fn word(&self) -> (Rgba, &'static str) {
         match self {
             Phase::Loading => (theme::warning(), "Loading"),
-            Phase::Consent => (theme::warning(), "Waits for permission"),
+            Phase::Consent => (theme::warning(), "Permission required"),
             Phase::Ready => (theme::success(), "Running"),
             Phase::Crashed(_) => (theme::danger(), "Stopped"),
             Phase::Closed => (theme::text_faint(), "Closed"),
@@ -158,17 +163,53 @@ pub struct SpaceView {
     pub commands: Vec<Command>,
     pub status: Vec<StatusItem>,
     pub toasts: Vec<Toast>,
+    /// The toasts wait until the dialog of Kubiq is gone. Their time starts then.
+    toasts_held: bool,
     /// What the surfaces ask for and do not get, as far as the console has said it.
     problems: HashSet<String>,
     pub dialogs: VecDeque<(u64, Dialog)>,
     /// The buffer of the prompt in front.
     pub prompt: Entity<InputState>,
+    /// The dialog of Kubiq where the user selects something for the space, and the candidate that is
+    /// marked in it. It stands over the dialogs of the script.
+    pub pick: Option<(u64, Box<PickAsk>)>,
+    pub marked: Option<String>,
+    /// The tick "Remember for this space" of that dialog. It is off in each new one.
+    pub keep: bool,
+    /// The text of a confirm or the instructions of an agent, while such a dialog is open.
+    pub step: Option<Step>,
+    /// The dialog for the start of an agent.
+    pub setup: Option<setup::Form>,
+    /// The filter of its lists.
+    pub(super) setup_search: Entity<InputState>,
+    /// Whoever holds the space gives this.
+    pub probe: Option<setup::Probe>,
+    /// When the dialog of Kubiq or the card came on screen. It is dead when none is drawn.
+    pub(super) shown: Option<WeakEntity<Shown>>,
+    /// Waits for the dialog of another space to go.
+    behind: Option<Subscription>,
+    /// The body of the dialog of Kubiq goes on below what is on screen.
+    pub(super) more_below: bool,
+    /// Why the dialog of the system for files did not open.
+    pub(super) trouble: Option<String>,
+    /// The buffer of a secret. It is masked, and it is empty while no dialog asks for one.
+    pub secret: Entity<InputState>,
+    /// The keyboard of the dialog of Kubiq, so that Escape reaches it, and who had it before.
+    pub(crate) picker: FocusHandle,
+    before_pick: Option<FocusHandle>,
+    prompt_waits: bool,
+    /// What the user selected for the space before and the secrets that it has, for the card.
+    pub selected: Vec<Held>,
     pub consent: Vec<PermissionRow>,
     /// The phase before a person opened the permissions again. `None` when the space itself asks.
     pub review: Option<Phase>,
-    /// Does the manifest ask for anything?
+    /// Is there something for the card: does the manifest ask for anything, or is a secret kept?
     pub asks: bool,
     pub denied: HashSet<String>,
+    /// The number of the card. It grows when its rows change.
+    card: u64,
+    /// What the user answered in the cards before, by row, with the hash of what it asked.
+    chosen: HashMap<String, (String, bool)>,
     /// The fingerprint of the key that signed the package.
     pub signer: Option<String>,
     /// The host sends its requests through a proxy.
@@ -269,6 +310,20 @@ impl SpaceView {
             },
         )
         .detach();
+        let secret = cx.new(|cx| {
+            let input = InputState::new(window, cx).masked(true);
+            input.placeholder("Click here, then type or paste the value")
+        });
+        cx.subscribe_in(
+            &secret,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.answer_secret(window, cx);
+                }
+            },
+        )
+        .detach();
         let dev = Dev::new(window, cx);
         let this = cx.entity();
         let body = cx.new(|cx| {
@@ -301,13 +356,32 @@ impl SpaceView {
             commands: Vec::new(),
             status: Vec::new(),
             toasts: Vec::new(),
+            toasts_held: false,
             problems: HashSet::new(),
             dialogs: VecDeque::new(),
             prompt,
+            pick: None,
+            marked: None,
+            keep: false,
+            step: None,
+            setup: None,
+            setup_search: cx.new(|cx| InputState::new(window, cx)),
+            probe: None,
+            shown: None,
+            behind: None,
+            more_below: false,
+            trouble: None,
+            secret,
+            picker: cx.focus_handle(),
+            before_pick: None,
+            prompt_waits: false,
+            selected: Vec::new(),
             consent: Vec::new(),
             review: None,
             asks: false,
             denied: HashSet::new(),
+            card: 0,
+            chosen: HashMap::new(),
             signer: None,
             proxy: false,
             remember: true,
@@ -503,10 +577,11 @@ impl SpaceView {
                 manifest,
                 source,
                 signer,
+                keeps,
                 ..
             } => {
                 self.signer = signer;
-                self.asks = !grants::asks(&manifest, &Default::default()).is_empty();
+                self.asks = keeps || !grants::asks(&manifest, &Default::default()).is_empty();
                 self.manifest = Some(manifest);
                 self.source = source;
                 self.reloading = self.phase == Phase::Ready;
@@ -515,22 +590,26 @@ impl SpaceView {
                 }
             }
             Event::Consent {
-                mut rows, proxy, ..
+                mut rows,
+                proxy,
+                held,
+                ..
             } => {
                 self.proxy = proxy;
+                self.selected = held;
                 // The rows of one program stand together.
                 rows.sort_by(|a, b| b.risk.cmp(&a.risk).then_with(|| a.program.cmp(&b.program)));
-                // The strongest asks start denied, so an allow is always a choice.
-                self.denied = rows
-                    .iter()
-                    .filter(|r| match r.answered {
-                        Some(allowed) => !allowed,
-                        None => r.risk == Risk::High,
-                    })
-                    .map(|r| r.key.clone())
-                    .collect();
-                self.consent = rows;
+                // The host can send the open card again. What the user has set in it stays.
+                if self.consent != rows {
+                    self.keep_chosen();
+                    let denied = rows.iter().filter(|r| self.starts_denied(r));
+                    self.denied = denied.map(|r| r.key.clone()).collect();
+                    self.consent = rows;
+                    self.card += 1;
+                    self.shown = None;
+                }
                 self.phase = Phase::Consent;
+                self.clear_way(window, cx);
                 self.reloading = false;
             }
             Event::Ready { ms, .. } => {
@@ -572,7 +651,7 @@ impl SpaceView {
                     if let Err(why) = done {
                         self.log(
                             Level::Error,
-                            format!("Surface \u{201c}{surface}\u{201d}: {why}"),
+                            format!("Surface `{surface}`: {why}"),
                             cx,
                         );
                     }
@@ -626,6 +705,33 @@ impl SpaceView {
                     self.seed_prompt(window, cx);
                 }
             }
+            Event::Pick { pick, ask, .. } => {
+                self.close_pick(window, cx);
+                // The keyboard never goes into the field of a secret, because the user can be in the
+                // middle of a word for another place. It leaves the panels of the space, so that
+                // Escape closes the dialog, and it does not leave a terminal.
+                if self.has_keyboard(window, cx) {
+                    self.before_pick = window.focused(cx);
+                    self.picker.focus(window, cx);
+                }
+                match &ask.what {
+                    PickWhat::Confirm { body, .. } => self.step = Some(Step::new(&body.0)),
+                    PickWhat::Setup { start } => {
+                        self.step = Some(Step::new(&start.prompt.0));
+                        self.open_setup(start.first.clone(), cx);
+                    }
+                    _ => {}
+                }
+                self.shown = None;
+                self.pick = Some((pick, ask));
+                self.clear_way(window, cx);
+            }
+            Event::PickOver { pick, .. } => {
+                if self.pick.as_ref().is_some_and(|(open, _)| *open == pick) {
+                    self.close_pick(window, cx);
+                    self.show_waiting_prompt(window, cx);
+                }
+            }
             Event::Console { line, .. } => {
                 // A reload that fails says why as an error while the old run goes on.
                 if self.reloading && line.level == Level::Error {
@@ -639,14 +745,21 @@ impl SpaceView {
                 self.push_line(line);
                 self.dev.follow();
             }
-            Event::Stats { .. } | Event::Work { .. } | Event::WorkProgress { .. } => {}
+            Event::Stats { .. }
+            | Event::Work { .. }
+            | Event::WorkProgress { .. }
+            // The host keeps the answer for the agent that asked.
+            | Event::Evaluated { .. } => {}
             Event::Inspect { value, .. } => self.inspected = Some(value),
             Event::Crashed { reason, .. } => {
                 self.dialogs.clear();
                 // A new version that never loaded leaves the last good interface on screen.
                 match self.reloading {
                     true => self.load_error = Some(reason),
-                    false => self.phase = Phase::Crashed(reason),
+                    false => {
+                        self.close_pick(window, cx);
+                        self.phase = Phase::Crashed(reason);
+                    }
                 }
                 self.reloading = false;
             }
@@ -710,7 +823,7 @@ impl SpaceView {
         host_of(surface).sync(self, window, cx);
         let form = self.forms.get(surface);
         for problem in form.map(Live::problems).unwrap_or_default() {
-            let text = format!("Surface \u{201c}{surface}\u{201d}: {problem}.");
+            let text = format!("Surface `{surface}`: {problem}.");
             // Each one once for a load, or a surface that is drawn often fills the console.
             if self.problems.len() < PROBLEMS && self.problems.insert(text.clone()) {
                 self.log(Level::Warn, text, cx);
@@ -742,7 +855,7 @@ impl SpaceView {
         if self.problems.insert(key) {
             self.push_line(ConsoleLine {
                 level: Level::Warn,
-                text: format!("Surface \u{201c}{surface}\u{201d}: {text}"),
+                text: format!("Surface `{surface}`: {text}"),
                 at: (self.seconds(cx) * 1000.0) as u64,
                 origin: None,
                 stack: None,
@@ -877,6 +990,7 @@ impl SpaceView {
     pub fn covered(&self) -> bool {
         self.menu
             || !self.dialogs.is_empty()
+            || self.pick.is_some()
             || matches!(self.phase, Phase::Consent | Phase::Crashed(_))
     }
 
@@ -941,6 +1055,43 @@ impl SpaceView {
         if self.toasts.len() > TOASTS {
             self.toasts.remove(0);
         }
+        if !self.toasts_held {
+            self.time_toast(number, cx);
+        }
+    }
+
+    /// A dialog of Kubiq is open: the user decides something about this space in it.
+    pub(super) fn trusted(&self) -> bool {
+        self.pick.is_some() || self.phase == Phase::Consent
+    }
+
+    /// Take away what the script can have over the dialog of Kubiq that comes now.
+    fn clear_way(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = false;
+        // What the pointer drags is painted over all.
+        cx.stop_active_drag(window);
+        self.hold_toasts(cx);
+    }
+
+    /// No toast is over a dialog of Kubiq. The ones that waited get their whole time after it.
+    fn hold_toasts(&mut self, cx: &mut Context<Self>) {
+        let hold = self.trusted();
+        if self.toasts_held == hold {
+            return;
+        }
+        self.toasts_held = hold;
+        // With a new number, no timer from before takes them away.
+        for ix in 0..self.toasts.len() {
+            self.next_toast += 1;
+            let number = self.next_toast;
+            self.toasts[ix].number = number;
+            if !hold {
+                self.time_toast(number, cx);
+            }
+        }
+    }
+
+    fn time_toast(&self, number: u64, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(TOAST).await;
             let _ = this.update(cx, |this, cx| {
@@ -951,7 +1102,19 @@ impl SpaceView {
         .detach();
     }
 
+    /// Is the keyboard in this space, or nowhere? Else a dialog of the space does not take it: what
+    /// the user types is for another place, such as a terminal.
+    fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        window.focused(cx).is_none() || self.focus.contains_focused(window, cx)
+    }
+
+    /// Fill the prompt in front. While the dialog of Kubiq is over it, it waits.
     fn seed_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.prompt_waits = self.pick.is_some();
+        if self.prompt_waits {
+            return;
+        }
+        let take = self.has_keyboard(window, cx);
         if let Some((
             _,
             Dialog::Prompt {
@@ -963,7 +1126,9 @@ impl SpaceView {
             self.prompt.update(cx, |input, cx| {
                 input.set_placeholder(placeholder, window, cx);
                 input.set_value(value, window, cx);
-                input.focus(window, cx);
+                if take {
+                    input.focus(window, cx);
+                }
             });
         }
     }
@@ -988,7 +1153,176 @@ impl SpaceView {
         }
     }
 
+    /// A prompt that came while the dialog of Kubiq was open has not been filled yet.
+    fn show_waiting_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.prompt_waits {
+            self.seed_prompt(window, cx);
+        }
+    }
+
+    fn close_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        (self.pick, self.marked, self.step) = (None, None, None);
+        (self.setup, self.trouble) = (None, None);
+        self.more_below = false;
+        self.keep = false;
+        self.secret
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        // The field keeps no keyboard for the next dialog.
+        let before = self.before_pick.take();
+        if self.picker.contains_focused(window, cx)
+            || self.secret.focus_handle(cx).is_focused(window)
+        {
+            before
+                .unwrap_or_else(|| self.focus.clone())
+                .focus(window, cx);
+        }
+    }
+
+    /// Answer the dialog of the picker. An empty list is a cancel. The Messages tab does not get the
+    /// answer, because it can be a path or a secret.
+    pub fn choose(&mut self, chosen: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.reply(chosen, None, window, cx);
+    }
+
+    /// Answer the dialog of an agent's setup with a yes, when each question has an answer.
+    pub fn answer_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, ask)) = &self.pick else {
+            return;
+        };
+        if let (PickWhat::Setup { start }, Some(form)) = (&ask.what, &self.setup)
+            && form.ready(start)
+        {
+            let setup = Box::new(form.setup.clone());
+            self.reply(Vec::new(), Some(setup), window, cx);
+        }
+    }
+
+    /// Escape: close the list that is down, or else cancel the dialog.
+    pub fn escape_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.shut_list(window, cx) {
+            self.choose(Vec::new(), window, cx);
+        }
+    }
+
+    /// Did the dialog or the card just come on screen? A click then was for what stood there before
+    /// it. The time starts with the first frame that shows it, and again after a frame without it.
+    pub fn just_asked(&self, cx: &App) -> bool {
+        let shown = self.shown.as_ref().and_then(|it| it.upgrade());
+        let since = shown.and_then(|it| *it.read(cx));
+        since.is_none_or(|at| cx.background_executor().now() - at < SETTLE)
+    }
+
+    /// Does the dialog of Kubiq go on below what is on screen?
+    pub fn more_below(&self) -> bool {
+        self.more_below
+    }
+
+    /// May this frame draw the dialog of Kubiq or the card? It can only when no other space has one in
+    /// front of this window.
+    fn come_to_front(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        (self.shown, self.behind) = (None, None);
+        if !self.trusted() {
+            return;
+        }
+        let me = cx.entity_id();
+        if let Some((_, other)) = front::holder(window, cx).filter(|(space, _)| *space != me) {
+            let other = other.upgrade();
+            self.behind = other.map(|it| cx.observe_release(&it, |_, _, cx| cx.notify()));
+            return;
+        }
+        let key = match (&self.phase, &self.pick) {
+            (Phase::Consent, _) => ElementId::NamedInteger("space-card".into(), self.card),
+            (_, Some((pick, _))) => ElementId::NamedInteger("space-dialog".into(), *pick),
+            _ => return,
+        };
+        let shown = window
+            .use_keyed_state(key, cx, |_, _| Shown::None)
+            .downgrade();
+        front::take(me, shown.clone(), window, cx);
+        self.shown = Some(shown);
+    }
+
+    fn reply(
+        &mut self,
+        chosen: Vec<String>,
+        setup: Option<Box<Setup>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((pick, ask)) = &self.pick else {
+            return;
+        };
+        let pick = *pick;
+        let remember = self.keep && ask.what.keeps() && (!chosen.is_empty() || setup.is_some());
+        self.close_pick(window, cx);
+        self.show_waiting_prompt(window, cx);
+        let instance = self.instance;
+        let answer = |chosen, setup| Request::Picked {
+            instance,
+            pick,
+            chosen: Chosen(chosen),
+            remember,
+            setup,
+        };
+        self.trace(true, &answer(Vec::new(), None), cx);
+        (self.send)(answer(chosen, setup));
+        cx.notify();
+    }
+
+    pub fn answer_secret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.secret.read(cx).value().to_string();
+        if !typed.is_empty() {
+            self.choose(vec![typed], window, cx);
+        }
+    }
+
+    /// Take back what the user selected before. It holds at the next call.
+    pub fn unpick(&mut self, key: String, cx: &mut Context<Self>) {
+        self.selected.retain(|held| held.key != key);
+        let instance = self.instance;
+        self.request(Request::Unpick { instance, key }, cx);
+    }
+
+    /// Remember what the user chose in the card, for the next one.
+    fn keep_chosen(&mut self) {
+        for row in &self.consent {
+            let allow = !self.denied.contains(&row.key);
+            let chosen = (row.hash.clone(), allow);
+            self.chosen.insert(row.key.clone(), chosen);
+        }
+    }
+
+    /// Does the row start with a no? A strong one does, so that an allow is always a choice. A row that
+    /// is new or that changed since the user answered does too, or it would pass as one from before.
+    fn starts_denied(&self, row: &PermissionRow) -> bool {
+        if let Some(allowed) = row.answered {
+            return !allowed;
+        }
+        match self.chosen.get(&row.key) {
+            Some((hash, allow)) if *hash == row.hash => !allow,
+            _ => row.risk == Risk::High || row.again || !self.chosen.is_empty(),
+        }
+    }
+
+    /// Set one row of the card. A yes needs a click for this card.
+    pub fn set_grant(&mut self, key: &str, allow: bool, cx: &mut Context<Self>) {
+        match allow {
+            false => self.denied.insert(key.to_string()),
+            true if self.just_asked(cx) => false,
+            true => self.denied.remove(key),
+        };
+        cx.notify();
+    }
+
+    /// The button of the card.
+    pub fn press_consent(&mut self, cx: &mut Context<Self>) {
+        if !self.just_asked(cx) {
+            self.answer_consent(cx);
+        }
+    }
+
     pub fn answer_consent(&mut self, cx: &mut Context<Self>) {
+        self.keep_chosen();
         let grants = std::mem::take(&mut self.consent)
             .into_iter()
             .map(|r| r.answer(!self.denied.contains(&r.key)))
@@ -1124,12 +1458,20 @@ impl Render for Body {
 
 impl Render for SpaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.hold_toasts(cx);
+        self.come_to_front(window, cx);
+        let places = self.meter.places.clone();
+        let whole = canvas(
+            move |bounds, window, _| places.stands(Spot::Space, bounds, window),
+            |_, _, _, _| {},
+        );
         div()
             .size_full()
             .flex()
             .flex_col()
             .relative()
             .bg(theme::app_bg())
+            .child(whole.absolute().inset_0())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, _, cx| {
                 if this.command_key(&e.keystroke, cx) {

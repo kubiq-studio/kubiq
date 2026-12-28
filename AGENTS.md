@@ -50,6 +50,12 @@ Write in plain technical English (ASD-STE100, adapted): documents, skills, commi
 strings, error messages and your replies to the user. Short sentences, active voice, one fact in
 each sentence, no semicolons, one term for one meaning. `_docs/_meta/authoring.md` §8 has the rules.
 
+**A message states a fact, a permission or an action. It never speaks for a thing.** This holds for
+every message that Kubiq shows: dialogs, errors, statuses, hints, notifications, console lines and
+tool answers. No space, agent, tool, plugin or file "wants", "asks", "says" or "tries". Write
+`<Name> requires permission:` and then the permission. Text of an author is a labelled field, such as
+`Reason`, with no quotation marks and in a block of its own. `_docs/_meta/authoring.md` §8 has the rules.
+
 ## IMPORTANT Directives
 
 - Agressively use subagents, including cheaper models, for all the grunt work, delegate in every

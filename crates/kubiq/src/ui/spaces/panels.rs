@@ -255,7 +255,7 @@ pub fn body(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                 .justify_center()
                 .child(kit::loading("loading", Some("Loading the space")))
                 .into_any_element(),
-            _ => crate::ui::spaces::surface::note("This space shows no panel.", IconName::Frame),
+            _ => crate::ui::spaces::surface::note("No panel in this space.", IconName::Frame),
         };
     }
     let space = cx.entity();
