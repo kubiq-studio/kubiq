@@ -156,9 +156,14 @@ pub const WORKER_MCPS: &[&str] = &[USE_TASK, PROJECT_INFO, KUBIQ_KB, KUBIQ_TESTS
 pub const LAUNCH_PLANNER_MCPS: &[&str] = &[KUBIQ_MISSION, KUBIQ_DOC, MANAGE_KUBIQ_TASKS, KUBIQ_ASK];
 
 /// The servers the mission runner attaches to a coordinator-driven mission's coordinator: the
-/// mission (where `start_task` is), the plan, the tasks and the user.
-pub const LAUNCH_COORDINATOR_MCPS: &[&str] =
-    &[KUBIQ_MISSION, KUBIQ_DOC, MANAGE_KUBIQ_TASKS, KUBIQ_ASK];
+/// mission (where `start_task` is), the plan, the tasks, the user and its workers.
+pub const LAUNCH_COORDINATOR_MCPS: &[&str] = &[
+    KUBIQ_MISSION,
+    KUBIQ_DOC,
+    MANAGE_KUBIQ_TASKS,
+    KUBIQ_ASK,
+    KUBIQ_AGENTS,
+];
 
 /// The servers the mission runner attaches to a worker or a task reviewer it launches.
 pub const LAUNCH_WORKER_MCPS: &[&str] = &[USE_TASK, KUBIQ_ASK, PROJECT_INFO];

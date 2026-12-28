@@ -2020,7 +2020,7 @@ impl AppState {
             this: cx.weak_entity(),
             projects: HashMap::new(),
             active_seen: None,
-            held_said: Vec::new(),
+            held_said: None,
             parked: HashMap::new(),
             workspaces: HashMap::new(),
             background_roots: HashSet::new(),

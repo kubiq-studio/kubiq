@@ -735,8 +735,9 @@ pub struct AppState {
     projects: HashMap<ProjectId, OpenProject>,
     /// Which project the window was last pointed at, so a switch is noticed exactly once.
     active_seen: Option<ProjectId>,
-    /// The held projects the host was last told, by [`Message::ProjectsHeld`].
-    held_said: Vec<ProjectId>,
+    /// What the host was last told by [`Message::ProjectsHeld`]: the held projects, and the saved
+    /// remote of each one that a drone serves.
+    held_said: Option<(Vec<ProjectId>, Vec<(ProjectId, String)>)>,
     /// What a project left behind when it was closed here, so reopening it in the same session
     /// restores its furniture with no round trip and no debounce to race.
     parked: HashMap<ProjectId, prefs::ViewPrefs>,

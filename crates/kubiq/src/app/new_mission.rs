@@ -1,9 +1,8 @@
 //! The new-mission dialog's mutators, and the one message behind Start.
 //!
 //! **Start sends one `CreateMission`.** The host creates the parent task, writes the brief onto it,
-//! saves the initial plan as revision one (reading a picked file itself) and asks this window,
-//! through `MissionLaunch`, to start the planner. The dialog collects and sends; there is no
-//! second step to wait for.
+//! saves the initial plan as revision one (reading a picked file itself) and starts the planner. The
+//! dialog collects and sends; there is no second step to wait for.
 
 use super::*;
 use crate::state::new_mission::{NewMissionForm, PlanSource};

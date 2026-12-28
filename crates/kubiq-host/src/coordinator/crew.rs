@@ -7,13 +7,31 @@ use serde_json::{Value, json};
 use super::*;
 use crate::crew::{self, Action, Choice, Crew, Start};
 use crate::mcp::agents::Act;
+use crate::mission::{Launch, LaunchOutcome, Notice, Origin};
+use kubiq_proto::ids::TaskId;
 use kubiq_proto::messages::{AgentDefinition, AgentReach};
-use kubiq_proto::work::AgentControl;
+use kubiq_proto::mission::LaunchRole;
+use kubiq_proto::work::{AgentControl, MISSION_PREFIX, mail_sender};
 
 /// What an agent reads when the user must approve its action.
 const FILED: &str = "The user must accept this. The card opens when your turn ends, so end your \
                      turn. The result arrives as your next message. Do not call this tool again \
                      for the same action.";
+
+/// Everything that a start needs, whoever asked for it.
+struct NewAgent {
+    /// The window that runs it.
+    owner: ClientId,
+    session: SessionId,
+    project: ProjectId,
+    /// The root of the project that it runs in.
+    root: ProjectId,
+    definition: AgentDefinition,
+    mcps: Vec<String>,
+    parent: Option<AgentId>,
+    background: bool,
+    task: Option<TaskId>,
+}
 
 impl Coordinator {
     /// Run one act of a caller, or file it for the user. The caller's thread already checked the
@@ -294,34 +312,43 @@ impl Coordinator {
             .filter(|id| self.takes_mail(*id))
             .collect();
         for agent in ready {
-            let Some((client, _)) = self.conversation_owners.get(&agent).copied() else {
-                continue;
-            };
-            let mail = self.crew.take_mail(agent);
-            let text = mail
-                .iter()
-                .map(|it| it.text.as_str())
-                .collect::<Vec<_>>()
-                .join("\n\n");
-            tracing::info!(agent = %agent, messages = mail.len(), "delivering messages of agents");
-            conversation_record::append_prompt(&self.sessions(), agent, now_ms(), &text);
-            let sent = match self.conversations.get(&agent) {
-                Some(conversation) => conversation.prompt(text).is_ok(),
-                None => {
-                    self.launch_pending(client, agent, text);
-                    self.conversations.contains_key(&agent)
-                }
-            };
-            if !sent {
-                // The window has the error. The mail stays for the user's next prompt.
-                self.crew.change(agent, |member| {
-                    member.inbox = mail;
-                    member.held = true;
-                });
-                self.report_for(agent, "it could not start", None);
+            if !self.deliver_mail(agent) {
+                self.wake_runner_after(agent);
             }
-            self.publish_control(agent);
         }
+    }
+
+    /// Give one agent its whole inbox as a turn, and start its harness when it does not run. False
+    /// when the harness did not take it. The mail then waits for the user's next prompt.
+    fn deliver_mail(&mut self, agent: AgentId) -> bool {
+        let Some((client, _)) = self.conversation_owners.get(&agent).copied() else {
+            return false;
+        };
+        let mail = self.crew.take_mail(agent);
+        let text = mail
+            .iter()
+            .map(|it| it.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        tracing::info!(agent = %agent, messages = mail.len(), "delivering messages of agents");
+        conversation_record::append_prompt(&self.sessions(), agent, now_ms(), &text);
+        let sent = match self.conversations.get(&agent) {
+            Some(conversation) => conversation.prompt(text).is_ok(),
+            None => {
+                self.launch_pending(client, agent, text);
+                self.conversations.contains_key(&agent)
+            }
+        };
+        if !sent {
+            // The window has the error.
+            self.crew.change(agent, |member| {
+                member.inbox = mail;
+                member.held = true;
+            });
+            self.report_for(agent, "it could not start", None);
+        }
+        self.publish_control(agent);
+        sent
     }
 
     /// Whether a turn can open now on this conversation. A message never goes into a running turn,
@@ -473,6 +500,13 @@ impl Coordinator {
     /// Whether the caller may ask for this start at all.
     fn may_start(&mut self, caller: AgentId, start: &Start) -> Result<(), String> {
         let (_, home) = self.conversation_owners[&caller];
+        if self.in_mission(caller) {
+            return Err(
+                "you work in a mission, and only the mission starts its agents. Its coordinator \
+                 uses start_task of kubiq-mission."
+                    .to_string(),
+            );
+        }
         let allowed = self.delegates_of(caller);
         if !allowed.contains(&start.definition) {
             return Err(match allowed.is_empty() {
@@ -510,6 +544,8 @@ impl Coordinator {
                 member.parent.is_some()
                     && self.conversation_owners.contains_key(id)
                     && (self.conversations.contains_key(id) || !member.inbox.is_empty())
+                    // The mission's own limit counts these.
+                    && !self.in_mission(*id)
             })
             .map(|(_, member)| member.parent)
             .collect();
@@ -573,58 +609,19 @@ impl Coordinator {
                 .map(|(client, _)| *client)
                 .ok_or("that project is not open")?,
         };
-        let cap = self
-            .agents
-            .mcp_agents()
-            .facts(&caller.to_string())
-            .map(|facts| facts.reach)
-            .unwrap_or_default();
-        let child = AgentId::generate();
-        self.crew.change(child, |member| {
-            member.parent = Some(caller);
-            member.background = start.background;
-            member.cap = Some(cap);
-            member.owes = start.background;
-        });
-        self.dispatch(
+        let child = self.start_agent(NewAgent {
             owner,
-            Message::StartConversation {
-                agent_id: child,
-                project_id: start.root,
-                session_id: session,
-                rel_path: None,
-                agent_type: definition.agent_type.clone(),
-                account: definition.account.clone(),
-                definition: Some(definition.id.clone()),
-                model: definition.model.clone(),
-                thinking: definition.thinking.clone(),
-                mode: definition.mode.clone(),
-                mcps: Vec::new(),
-                skills: Vec::new(),
-                spawned_by: Some(caller),
-                grants: Vec::new(),
-                policies: definition.policies.clone(),
-                remote: None,
-                workspace: None,
-                system_prompt: None,
-            },
-        );
-        if !self.pending_conversations.contains_key(&child) {
-            self.crew.deleted(child);
-            return Err("the harness refused the start, and the window shows why".to_string());
-        }
+            session,
+            project: start.project,
+            root: start.root,
+            definition,
+            mcps: Vec::new(),
+            parent: Some(caller),
+            background: start.background,
+            task: start.task,
+        })?;
         if let Some(title) = start.title {
             self.rename_conversation(owner, child, title);
-        }
-        if let Some(task) = start.task {
-            self.dispatch(
-                owner,
-                Message::AssignAgent {
-                    project_id: start.project,
-                    agent_id: child,
-                    task_id: Some(task),
-                },
-            );
         }
         let letter = crew::letter(
             &self.handle_of(caller),
@@ -644,6 +641,254 @@ impl Coordinator {
                 false => "It works with the user. It reports to you when it chooses to.",
             },
         }))
+    }
+
+    /// The one way the host starts an agent: for another agent (`D319`) and for a mission (`D320`).
+    /// Its first message goes to its inbox after this.
+    fn start_agent(&mut self, new: NewAgent) -> Result<AgentId, String> {
+        let agent = AgentId::generate();
+        let cap = new.parent.map(|parent| self.control_of(parent).reach);
+        self.crew.change(agent, |member| {
+            member.parent = new.parent;
+            member.background = new.background;
+            member.cap = cap;
+            member.owes = new.background;
+        });
+        let remote = self.remote_of(new.owner, new.project);
+        let definition = new.definition;
+        self.dispatch(
+            new.owner,
+            Message::StartConversation {
+                agent_id: agent,
+                project_id: new.root,
+                session_id: new.session,
+                rel_path: None,
+                agent_type: definition.agent_type,
+                account: definition.account,
+                definition: Some(definition.id),
+                model: definition.model,
+                thinking: definition.thinking,
+                mode: definition.mode,
+                mcps: new.mcps,
+                skills: Vec::new(),
+                spawned_by: new.parent,
+                grants: Vec::new(),
+                policies: definition.policies,
+                remote,
+                workspace: None,
+                system_prompt: None,
+            },
+        );
+        if !self.pending_conversations.contains_key(&agent) {
+            self.crew.deleted(agent);
+            return Err("the harness refused the start, and the window shows why".to_string());
+        }
+        if let Some(task) = new.task {
+            self.assign(new.owner, new.project, agent, task);
+        }
+        Ok(agent)
+    }
+
+    fn assign(&mut self, owner: ClientId, project: ProjectId, agent: AgentId, task: TaskId) {
+        self.dispatch(
+            owner,
+            Message::AssignAgent {
+                project_id: project,
+                agent_id: agent,
+                task_id: Some(task),
+            },
+        );
+    }
+
+    /// The saved remote that serves a project for this window, when a drone does.
+    fn remote_of(&self, client: ClientId, project: ProjectId) -> Option<String> {
+        let (_, remotes) = self.window_facts.get(&client)?;
+        remotes
+            .iter()
+            .find(|(id, _)| self.projects.project_of(*id) == project)
+            .map(|(_, remote)| remote.clone())
+    }
+
+    // ── missions ────────────────────────────────────────────────────
+
+    /// Whether a mission that is still open has this agent.
+    pub(super) fn in_mission(&self, agent: AgentId) -> bool {
+        self.conversation_owners
+            .get(&agent)
+            .is_some_and(|(_, project)| self.missions.lock().holds_agent(*project, agent))
+    }
+
+    /// Start or bring back the agent that a mission's runner asked for, give it its prompt, and tell
+    /// the mission how it went (`D320`).
+    pub(super) fn launch_mission_agent(&mut self, client: ClientId, launch: Launch) {
+        let (project, mission, id) = (launch.project, launch.mission, launch.id);
+        let outcome = match self.start_mission_agent(client, &launch) {
+            Ok(agent) => {
+                if launch.role == LaunchRole::Planner {
+                    self.host.send(
+                        To::Client(client),
+                        Message::MissionPlannerStarted {
+                            project_id: project,
+                            task_id: mission,
+                            agent_id: agent,
+                        },
+                    );
+                }
+                LaunchOutcome::Launched(agent)
+            }
+            Err(reason) => LaunchOutcome::Failed(reason),
+        };
+        self.mission_job(client, project, Some(mission), |missions, ctx| {
+            missions.launched(project, mission, id, outcome, ctx)
+        });
+    }
+
+    fn start_mission_agent(
+        &mut self,
+        client: ClientId,
+        launch: &Launch,
+    ) -> Result<AgentId, String> {
+        let root = launch.root.unwrap_or(launch.project);
+        let parent = launch
+            .parent
+            .filter(|parent| self.pending_conversations.contains_key(parent));
+        let back = launch
+            .resume
+            .filter(|agent| self.bring_back(client, *agent, launch.project, root));
+        let agent = match back {
+            Some(agent) => {
+                self.assign(client, launch.project, agent, launch.task);
+                agent
+            }
+            None => {
+                let definitions = self.definitions_in(launch.project);
+                let definition = match launch.definition.as_deref() {
+                    Some(id) => definitions
+                        .into_iter()
+                        .find(|it| it.id == id)
+                        .ok_or_else(|| {
+                            format!("the agent definition \u{201c}{id}\u{201d} is gone")
+                        })?,
+                    None => crate::mission::default_definition(&definitions, launch.role)
+                        .cloned()
+                        .ok_or(
+                            "no agent definition is tagged for this role \u{2014} set one in \
+                             settings",
+                        )?,
+                };
+                self.start_agent(NewAgent {
+                    owner: client,
+                    session: self.session_of(client),
+                    project: launch.project,
+                    root,
+                    definition,
+                    mcps: launch.mcps.clone(),
+                    parent,
+                    background: false,
+                    task: Some(launch.task),
+                })?
+            }
+        };
+        if launch.persistent()
+            && let Some((owner, _)) = self.conversation_owners.get(&agent).copied()
+        {
+            self.set_conversation_persistent(owner, agent, true);
+        }
+        let name = self.missions.lock().label(launch.project, launch.mission);
+        let mut prompt = launch.prompt.clone();
+        if parent.is_some() {
+            prompt = format!("{}\n\n{}", prompt.trim_end(), crew::COORDINATED);
+        }
+        self.crew.user_spoke(agent);
+        self.crew
+            .post_from_host(agent, crew::mission_letter(&name, &prompt));
+        // Now, and not on the loop's next pass: the mission reads an agent that does not run as
+        // one that is gone.
+        if self.takes_mail(agent) {
+            self.deliver_mail(agent);
+        } else {
+            self.publish_control(agent);
+        }
+        Ok(agent)
+    }
+
+    /// Whether this conversation is open, or came back from its record.
+    fn bring_back(
+        &mut self,
+        client: ClientId,
+        agent: AgentId,
+        project: ProjectId,
+        root: ProjectId,
+    ) -> bool {
+        let open = |this: &Self| {
+            this.pending_conversations.contains_key(&agent)
+                && this.conversation_owners.contains_key(&agent)
+        };
+        if open(self) {
+            return true;
+        }
+        if conversation_record::load(&self.sessions(), agent).is_none() {
+            return false;
+        }
+        let message = Message::ReviveConversation {
+            source: agent,
+            agent_id: agent,
+            project_id: root,
+            session_id: self.session_of(client),
+            remote: self.remote_of(client, project),
+        };
+        self.dispatch(client, message);
+        open(self)
+    }
+
+    fn session_of(&self, client: ClientId) -> SessionId {
+        match self.window_facts.get(&client) {
+            Some((session, _)) => *session,
+            None => SessionId::generate(),
+        }
+    }
+
+    /// Put a message of a mission in the inbox of its agent.
+    pub(super) fn mission_mail(&mut self, notice: Notice) {
+        let to = notice.to;
+        match notice.from {
+            Origin::User => {
+                self.crew.user_spoke(to);
+            }
+            Origin::Restart if !self.conversations.contains_key(&to) => {
+                self.crew.change(to, |member| member.held = true);
+            }
+            Origin::Restart | Origin::Runner => {}
+        }
+        let name = self.missions.lock().label(notice.project, notice.mission);
+        self.crew
+            .post_from_host(to, crew::mission_letter(&name, &notice.text));
+        self.publish_control(to);
+    }
+
+    /// A coordinator took over from another one. It gets the agents of the mission, and the mail of
+    /// the mission and of those agents. The rest is the old one's own.
+    pub(super) fn hand_over(&mut self, old: AgentId, new: AgentId) {
+        let children: Vec<AgentId> = self
+            .crew
+            .members()
+            .filter(|(id, member)| member.parent == Some(old) && self.in_mission(*id))
+            .map(|(id, _)| id)
+            .collect();
+        let names: Vec<String> = children.iter().map(|id| self.handle_of(*id)).collect();
+        self.crew.hand_over(old, new, &children, |mail| {
+            mail.text.starts_with(MISSION_PREFIX)
+                || mail_sender(&mail.text).is_some_and(|from| names.iter().any(|it| it == from))
+        });
+        for agent in children.into_iter().chain([old, new]) {
+            self.publish_control(agent);
+        }
+    }
+
+    /// Drop the mail of an agent that the mission stopped or replaced.
+    pub(super) fn forget_mail(&mut self, agent: AgentId) {
+        self.crew.change(agent, |member| member.inbox.clear());
+        self.publish_control(agent);
     }
 
     /// The definitions that the caller's own definition lets it start, for `agent_list`.
@@ -671,15 +916,30 @@ impl Coordinator {
             .unwrap_or_default()
     }
 
-    /// A definition as a run in `project` finds it: the project's own first, then the global one.
     fn definition_for(&self, project: ProjectId, id: &str) -> Option<AgentDefinition> {
-        let local = self.local_agents(project);
-        self.agents
-            .project_definitions(project, local.as_deref())
-            .unwrap_or_default()
+        self.definitions_in(project)
             .into_iter()
-            .chain(self.agents.definitions().unwrap_or_default())
             .find(|definition| definition.id == id)
+    }
+
+    /// The definitions of a project: its own, then the global ones that it takes. The rule of the
+    /// interface's `definitions_in`.
+    fn definitions_in(&self, project: ProjectId) -> Vec<AgentDefinition> {
+        let local = self.local_agents(project);
+        let mut found = self
+            .agents
+            .project_definitions(project, local.as_deref())
+            .unwrap_or_default();
+        let record = self.projects.owner_record(project);
+        for global in self.agents.definitions().unwrap_or_default() {
+            let taken = record.is_none_or(|record| {
+                record.definitions_use_global || record.definitions_allowed.contains(&global.id)
+            });
+            if taken && !found.iter().any(|it| it.id == global.id) {
+                found.push(global);
+            }
+        }
+        found
     }
 
     // ── what the windows see ────────────────────────────────────────

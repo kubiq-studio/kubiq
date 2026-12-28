@@ -540,6 +540,7 @@ impl AppState {
             let key = crate::app::host_secrets::key_for(&save_id, &address);
             self.workbench.settings.reconnects.remove(&key);
         }
+        self.say_held_again(cx);
         cx.notify();
         label
     }
@@ -2124,29 +2125,12 @@ impl AppState {
                 cx.notify();
             }
 
-            // The host asks this window to start a conversation for a mission (addressed to one
-            // client, never broadcast). The window starts it through its ordinary path and answers
-            // with `MissionLaunched`.
-            Message::MissionLaunch {
+            // The host started a mission's planner for this window (addressed to one client).
+            Message::MissionPlannerStarted {
                 project_id,
                 task_id,
-                request,
-            } => {
-                // A window that no longer holds the project still answers, so the host's launch
-                // is not left in flight forever.
-                if !self.projects.contains_key(&project_id) {
-                    self.bus.send(Message::MissionLaunched {
-                        project_id,
-                        task_id,
-                        id: request.id,
-                        outcome: kubiq_proto::mission::LaunchOutcome::Failed(
-                            "this window no longer has the project open".to_string(),
-                        ),
-                    });
-                    return None;
-                }
-                self.launch_for_mission(project_id, task_id, *request, cx);
-            }
+                ..
+            } => self.own_mission(project_id, task_id, cx),
 
             // A mission's computed history, newest first, sent only to whoever asked.
             Message::MissionHistory {
@@ -2730,7 +2714,7 @@ impl AppState {
                         (None, false, false) => self.reveal_agent_for_mode(id, cx),
                     }
                 }
-                // A launch composed for a mission, or a task assignment's Start, owes one assignment, parked until there is a
+                // A task assignment's Start owes one assignment, parked until there is a
                 // `WorkAgent` to assign — see `WorkbenchState::agent_assignments`. Spent here,
                 // once: an agent reassigned later is the user's own move.
                 if let Some((project, task)) = self.workbench.agent_assignments.remove(&id) {

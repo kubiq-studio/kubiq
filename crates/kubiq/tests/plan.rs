@@ -347,8 +347,6 @@ fn open_plan_asks_and_loads(cx: &mut TestAppContext) {
 /// opens unbound when there is none.
 #[gpui::test]
 fn open_plan_binds_the_planner(cx: &mut TestAppContext) {
-    use kubiq_proto::mission::{MissionSettings, MissionSnapshot, Phase};
-
     let fixture = Fixture::open(cx);
     let task = fixture.seed_task(Some(Level::Mission), cx);
     fixture.said();
@@ -364,6 +362,51 @@ fn open_plan_binds_the_planner(cx: &mut TestAppContext) {
     );
 
     // A second plan whose mission names a planner this window knows as a live agent.
+    let (second, planner) = a_planned_mission(&fixture, cx);
+    fixture.said();
+    fixture.with(cx, |state, _, cx| state.open_plan(second, cx));
+    let said = fixture.said();
+    assert!(
+        said.iter().any(|message| matches!(
+            message,
+            Message::SetDocAgent { doc, agent_id: Some(agent) }
+                if *doc == doc_of(fixture.project, second) && *agent == planner
+        )),
+        "{said:?}"
+    );
+}
+
+/// The host starts the planner of a mission for one window (`D320`), and that window opens the
+/// plan. Another window hears only the mission's change, and opens nothing.
+#[gpui::test]
+fn the_window_whose_planner_started_opens_the_plan(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let (second, planner) = a_planned_mission(&fixture, cx);
+    let opened = |said: &[Message]| said.iter().any(|m| matches!(m, Message::LoadPlan { .. }));
+    assert!(!opened(&fixture.said()), "not this window's mission");
+    fixture.deliver(
+        Message::MissionPlannerStarted {
+            project_id: fixture.project,
+            task_id: second,
+            agent_id: planner,
+        },
+        cx,
+    );
+    let said = fixture.said();
+    assert!(opened(&said), "{said:?}");
+    assert!(
+        said.iter().any(|message| matches!(
+            message,
+            Message::SetDocAgent { doc, agent_id: Some(agent) }
+                if *doc == doc_of(fixture.project, second) && *agent == planner
+        )),
+        "{said:?}"
+    );
+}
+
+/// A mission in planning with a live planner. Answers both.
+fn a_planned_mission(fixture: &Fixture, cx: &mut TestAppContext) -> (TaskId, AgentId) {
+    use kubiq_proto::mission::{MissionSettings, MissionSnapshot, Phase};
     let second = TaskId::generate();
     let planner = AgentId::generate();
     let session = kubiq_proto::ids::SessionId::generate();
@@ -427,17 +470,7 @@ fn open_plan_binds_the_planner(cx: &mut TestAppContext) {
         },
         cx,
     );
-    fixture.said();
-    fixture.with(cx, |state, _, cx| state.open_plan(second, cx));
-    let said = fixture.said();
-    assert!(
-        said.iter().any(|message| matches!(
-            message,
-            Message::SetDocAgent { doc, agent_id: Some(agent) }
-                if *doc == doc_of(fixture.project, second) && *agent == planner
-        )),
-        "{said:?}"
-    );
+    (second, planner)
 }
 
 /// Opening a mission document opens a tab on it exactly the way opening a plan does —

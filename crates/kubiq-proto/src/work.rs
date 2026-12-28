@@ -918,10 +918,15 @@ pub struct AgentLease {
 /// pass for the user, and [`mail_sender`] reads the name back.
 pub const MAIL_PREFIX: &str = "[Kubiq] Message from agent \"";
 
-/// The name of the agent that sent this turn, or `None` for a turn of the user.
+/// The first words of a turn that a mission's runner sent.
+pub const MISSION_PREFIX: &str = "[Kubiq] Message from mission \"";
+
+/// The name of the agent or the mission that sent this turn, or `None` for a turn of the user.
 pub fn mail_sender(text: &str) -> Option<&str> {
-    let (name, _) = text.strip_prefix(MAIL_PREFIX)?.split_once('"')?;
-    Some(name)
+    let named = text
+        .strip_prefix(MAIL_PREFIX)
+        .or_else(|| text.strip_prefix(MISSION_PREFIX))?;
+    Some(named.split_once('"')?.0)
 }
 
 impl WorkAgent {

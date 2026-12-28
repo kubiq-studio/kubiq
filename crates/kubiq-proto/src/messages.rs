@@ -42,14 +42,13 @@ use crate::ids::{
     AiProviderId, AnnotationId, AskId, BlockId, BrowserReqId, CloneId, CommentId, ConnectId,
     ConnectionId, DbConnId, DbExportId, DbPlanId, DbProbeId, DbQueryId, DbSessionId, KbSourceId,
     McpSignInId, NavId, NotificationId, OauthAppId, PaneId, ProjectId, PublishId, RemoteCallId,
-    RepoQueryId, SearchId, SessionId, ShareId, SpawnId, SshProfileId, StepId, StoreConnId,
+    RepoQueryId, SearchId, SessionId, ShareId, SshProfileId, StepId, StoreConnId,
     StoreTransferId, SuggestId, TaskId, TaskSrcQueryId, ToolId,
 };
 use crate::kb::{KbSource, KbSourceState, KbSourceStatus};
 use crate::mcp::{McpAuthStatus, McpInfo, McpSignInStage};
 use crate::mission::{
-    HistoryEntry, LaunchOutcome, LaunchRequest, MissionAction, MissionField, MissionSnapshot,
-    MissionTaskAction, NewMission,
+    HistoryEntry, MissionAction, MissionField, MissionSnapshot, MissionTaskAction, NewMission,
 };
 use crate::nav::{KindHint, NavHit, NavTarget};
 use crate::notifications::{
@@ -1401,8 +1400,15 @@ pub enum Message {
     /// only the project on screen from everything else a window sends, and an agent whose reach is
     /// [`AgentReach::Kubiq`] sees the agents of open projects and of no other. The host forgets a
     /// window's list when the window goes.
+    ///
+    /// The other two facts are what the host needs to start an agent for this window (`D320`):
+    /// the window's own session, and the saved remote of each project that a drone serves. Only a
+    /// window knows which drone it is attached to.
     ProjectsHeld {
         projects: Vec<ProjectId>,
+        session_id: SessionId,
+        #[serde(default)]
+        remotes: Vec<(ProjectId, String)>,
     },
     /// Take a folder into the catalogue. A path that does not exist is refused; no folder is ever
     /// created. A folder already in the catalogue resolves to the project that is there. A
@@ -4247,7 +4253,7 @@ pub enum Message {
     // [`Message::MissionDeleted`] go to every window and each filters by project itself — `D120`'s
     // existing cost, followed rather than fixed. A [`Message::MissionList`], a
     // [`Message::MissionHistory`] and a [`Message::MissionError`] go only to whoever asked, and a
-    // [`Message::MissionLaunch`] to exactly one client.
+    // [`Message::MissionPlannerStarted`] to exactly one client.
     /// Every mission in one project, as snapshots. Answered with [`Message::MissionList`]. Creates
     /// nothing.
     ListMissions {
@@ -4294,17 +4300,6 @@ pub enum Message {
         project_id: ProjectId,
         task_id: TaskId,
     },
-    /// What the window did with a [`Message::MissionLaunch`]. `task_id` is the mission.
-    ///
-    /// **Send this after the launch.** On [`LaunchOutcome::Launched`] the agent id must be one the
-    /// window has already minted and sent a [`Message::StartConversation`] (or a revive) for. An
-    /// `id` the host no longer holds is discarded.
-    MissionLaunched {
-        project_id: ProjectId,
-        task_id: TaskId,
-        id: SpawnId,
-        outcome: LaunchOutcome,
-    },
     /// Something happened to `task_id` that the mission runner may care about.
     ///
     /// **The host's wake to itself, not the interface's message.** The runner runs on the
@@ -4321,16 +4316,12 @@ pub enum Message {
     },
 
     // ── Mission family: host → UI ───────────────────────────────────
-    /// The host asks a window to launch an agent, because only a window can start a conversation.
-    ///
-    /// **`To::Client`, never broadcast**: one window launches, and a broadcast would have every
-    /// window with the project open start its own agent. The window resolves `definition` (or the
-    /// project's default for the role), starts or revives the conversation, assigns it, prompts it
-    /// and answers with [`Message::MissionLaunched`].
-    MissionLaunch {
+    /// The host started or revived the planner of a mission for this window, which now owns the
+    /// mission: it opens the plan. `To::Client`, never broadcast.
+    MissionPlannerStarted {
         project_id: ProjectId,
         task_id: TaskId,
-        request: Box<LaunchRequest>,
+        agent_id: AgentId,
     },
     /// A mission's history, **newest first**, whole (no paging), sent only to whoever asked.
     MissionHistory {
@@ -5593,9 +5584,8 @@ impl Message {
             | Message::MissionTask { project_id, .. }
             | Message::AddGuidance { project_id, .. }
             | Message::LoadHistory { project_id, .. }
-            | Message::MissionLaunched { project_id, .. }
             | Message::MissionSchedule { project_id, .. }
-            | Message::MissionLaunch { project_id, .. }
+            | Message::MissionPlannerStarted { project_id, .. }
             | Message::MissionHistory { project_id, .. }
             | Message::MissionList { project_id, .. }
             | Message::MissionChanged { project_id, .. }
@@ -5813,9 +5803,8 @@ impl Message {
             | Message::MissionTask { project_id, .. }
             | Message::AddGuidance { project_id, .. }
             | Message::LoadHistory { project_id, .. }
-            | Message::MissionLaunched { project_id, .. }
             | Message::MissionSchedule { project_id, .. }
-            | Message::MissionLaunch { project_id, .. }
+            | Message::MissionPlannerStarted { project_id, .. }
             | Message::MissionHistory { project_id, .. }
             | Message::MissionList { project_id, .. }
             | Message::MissionChanged { project_id, .. }

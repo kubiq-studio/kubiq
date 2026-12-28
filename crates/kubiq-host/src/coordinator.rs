@@ -536,6 +536,9 @@ struct Coordinator {
     ),
     /// The projects each window holds, from [`Message::ProjectsHeld`].
     held_projects: HashMap<ClientId, Vec<ProjectId>>,
+    /// The session of each window and the saved remotes that serve its projects, from the same
+    /// message. What the host needs to start an agent for the window (`D320`).
+    window_facts: HashMap<ClientId, (SessionId, Vec<(ProjectId, String)>)>,
     /// What each conversation does now ([`crate::digest`]), from its first launch in this run
     /// until it ends. It outlives the process, so an unloaded conversation still answers.
     digests: HashMap<AgentId, crate::digest::Shared>,
@@ -1874,6 +1877,7 @@ impl Coordinator {
             workspace_asks,
             agents_asks,
             held_projects: HashMap::new(),
+            window_facts: HashMap::new(),
             digests: HashMap::new(),
             crew,
             spaces,
@@ -2025,7 +2029,6 @@ impl Coordinator {
             self.flush_held_answers();
             self.report_ended_turns();
             self.flush_mail();
-            self.flush_mission_feedback();
             // After every delivery above, so an agent that something waits for has it by now.
             self.unload_idle_due();
             self.register_clones();
@@ -2200,6 +2203,7 @@ impl Coordinator {
             .submit(crate::notebook::Job::ClientGone(client));
         self.focused.remove(&client);
         self.held_projects.remove(&client);
+        self.window_facts.remove(&client);
         // Its mission launches will never be answered, and it can be addressed no more.
         self.missions.lock().client_gone(client);
         for waiting in self.provisioning.values_mut() {
@@ -2670,8 +2674,13 @@ impl Coordinator {
             }
 
             // ── the project family ──────────────────────────────────
-            Message::ProjectsHeld { projects } => {
+            Message::ProjectsHeld {
+                projects,
+                session_id,
+                remotes,
+            } => {
                 self.held_projects.insert(client, projects);
+                self.window_facts.insert(client, (session_id, remotes));
             }
             Message::ListProjects => {
                 let reply = self.projects.list_projects();
@@ -4842,16 +4851,6 @@ impl Coordinator {
                         replies: missions.history(project_id, task_id),
                         ..Default::default()
                     }
-                });
-            }
-            Message::MissionLaunched {
-                project_id,
-                task_id,
-                id,
-                outcome,
-            } => {
-                self.mission_job(client, project_id, Some(task_id), |missions, ctx| {
-                    missions.launched(project_id, task_id, id, outcome, ctx)
                 });
             }
             // The host's wake to itself, said by an MCP tool on the listener's thread.
@@ -9000,8 +8999,8 @@ impl Coordinator {
         })
     }
 
-    /// Carry out what a mission operation decided: replies to whom they are for, each launch to
-    /// its one window, each unload through the agent's owner.
+    /// Carry out what a mission operation decided: replies to whom they are for, each
+    /// message to an inbox, each launch for its window, each unload through the agent's owner.
     fn apply_effects(&mut self, client: Option<ClientId>, effects: crate::mission::Effects) {
         for reply in effects.replies {
             match (reply.is_broadcast(), client) {
@@ -9010,18 +9009,29 @@ impl Coordinator {
                 (true, _) => self.host.send(To::Everyone, reply.into_message()),
             }
         }
-        for (to, message) in effects.launches {
-            self.host.send(To::Client(to), message);
+        for (old, new) in effects.handovers {
+            self.hand_over(old, new);
         }
-        for provision in effects.provisions {
-            self.provision(provision);
+        for agent in effects.forget {
+            self.forget_mail(agent);
         }
         for agent in effects.unload {
+            self.forget_mail(agent);
             if let Some((owner, _)) = self.conversation_owners.get(&agent).copied() {
                 self.unload_conversation(owner, agent);
             }
         }
-        self.flush_mission_feedback();
+        // Before the launches: an agent that comes back reads what it missed and its brief as one
+        // turn.
+        for notice in effects.mail {
+            self.mission_mail(notice);
+        }
+        for (client, launch) in effects.launches {
+            self.launch_mission_agent(client, launch);
+        }
+        for provision in effects.provisions {
+            self.provision(provision);
+        }
     }
 
     /// Run the runner of whatever mission `task_id` belongs to (contract §3.1). Called on every
@@ -9255,83 +9265,6 @@ impl Coordinator {
             .filter(|server| !held.iter().any(|m| m == server))
             .collect();
         (!missing.is_empty()).then(|| missing.join(" and "))
-    }
-
-    /// The run loop's delivery of a coordinator's inbox: a coordinator between turns gets every
-    /// waiting update as one turn, and only then is the inbox cleared. One mid-turn keeps it; one
-    /// not running keeps it too — the pass its stop wakes revives it with the inbox in its prompt.
-    fn flush_coordinator_inboxes(&mut self) {
-        use kubiq_proto::plan::DocDelivery;
-        let waiting = self.missions.lock().coordinator_inboxes();
-        for (project, mission, agent) in waiting {
-            if self.doc_state(agent) != DocDelivery::Delivered {
-                continue;
-            }
-            let Some((text, replies)) = self
-                .missions
-                .lock()
-                .take_coordinator_inbox(project, mission, agent)
-            else {
-                continue;
-            };
-            for reply in replies {
-                self.host.send(To::Everyone, reply.into_message());
-            }
-            let sent = self
-                .conversations
-                .get(&agent)
-                .map(|conversation| conversation.prompt(text.clone()));
-            match sent {
-                Some(Ok(())) => {
-                    for reply in self.work.lock().send_to_agent(project, agent, text) {
-                        self.host.send(To::Everyone, reply.into_message());
-                    }
-                }
-                Some(Err(error)) => {
-                    tracing::warn!("agent {agent}: mission update not delivered: {error:#}");
-                    self.missions
-                        .lock()
-                        .restore_coordinator_inbox(project, mission, text);
-                }
-                None => self
-                    .missions
-                    .lock()
-                    .restore_coordinator_inbox(project, mission, text),
-            }
-        }
-    }
-
-    /// The run loop's delivery of mission feedback and guidance (contract §3.4): an agent
-    /// between turns gets its queue as one turn — in front of the model and into its thread row,
-    /// as the doc queue does — an agent mid-turn keeps it, and one that is no longer live drops
-    /// it (the one rule: a gone worker hears the feedback through Retry).
-    fn flush_mission_feedback(&mut self) {
-        use kubiq_proto::plan::DocDelivery;
-        self.flush_coordinator_inboxes();
-        let agents = self.missions.lock().queued_agents();
-        for agent in agents {
-            match self.doc_state(agent) {
-                DocDelivery::Waiting => continue,
-                DocDelivery::NotRunning => {
-                    self.missions.lock().take_feedback(agent);
-                }
-                DocDelivery::Delivered => {
-                    let Some((project, lines)) = self.missions.lock().take_feedback(agent) else {
-                        continue;
-                    };
-                    let text = lines.join("\n\n");
-                    let replies = self.work.lock().send_to_agent(project, agent, text.clone());
-                    for reply in replies {
-                        self.host.send(To::Everyone, reply.into_message());
-                    }
-                    if let Some(conversation) = self.conversations.get(&agent)
-                        && let Err(error) = conversation.prompt(text)
-                    {
-                        tracing::warn!("agent {agent}: mission feedback not delivered: {error:#}");
-                    }
-                }
-            }
-        }
     }
 
     /// The initial plan a new mission names by file, read here because only this thread knows
@@ -10612,7 +10545,7 @@ impl Coordinator {
                 {
                     match waiter {
                         BoundWaiter::Launch(provision) => {
-                            self.send_provisioned(*provision, workspace);
+                            self.start_provisioned(*provision, workspace);
                         }
                         BoundWaiter::Tool(answer) => self.answer_tool(owner, workspace, answer),
                     }
@@ -10690,11 +10623,11 @@ impl Coordinator {
     /// else from the main workspace's branch. A branch that exists is checked out, not refused
     /// ([`git::worktree::provision`]).
     fn provision(&mut self, provision: crate::mission::Provision) {
-        let owner = self.projects.project_of(provision.project);
+        let owner = self.projects.project_of(provision.launch.project);
         let binding = provision.binding;
         if let Some(bound) = self.bound_workspace(owner, binding) {
             let bound = bound.id;
-            self.send_provisioned(provision, bound);
+            self.start_provisioned(provision, bound);
             return;
         }
         if let Some(waiting) = self.provisioning.get_mut(&(owner, binding)) {
@@ -10705,7 +10638,7 @@ impl Coordinator {
             kubiq_proto::workspace::WorkspaceBinding::Task(_) => self
                 .bound_workspace(
                     owner,
-                    kubiq_proto::workspace::WorkspaceBinding::Mission(provision.mission),
+                    kubiq_proto::workspace::WorkspaceBinding::Mission(provision.launch.mission),
                 )
                 .and_then(|ws| ws.branch.clone()),
             kubiq_proto::workspace::WorkspaceBinding::Mission(_) => None,
@@ -10731,18 +10664,16 @@ impl Coordinator {
         );
     }
 
-    /// Send a mission launch with its workspace as the root. A launch the mission no longer waits
-    /// for (abandoned, or its window gone) is dropped. The workspace stays.
-    fn send_provisioned(&self, provision: crate::mission::Provision, root: ProjectId) {
-        if !self.missions.lock().launch_pending(provision.id) {
-            tracing::info!(launch = %provision.id, "a provisioned launch is no longer pending; not sent");
+    /// Start a mission's agent in its workspace. A launch the mission no longer waits for
+    /// (abandoned, or its window gone) is dropped. The workspace stays.
+    fn start_provisioned(&mut self, provision: crate::mission::Provision, root: ProjectId) {
+        let mut launch = provision.launch;
+        if !self.missions.lock().launch_pending(launch.id) {
+            tracing::info!(launch = ?launch.id, "a provisioned launch is no longer wanted");
             return;
         }
-        let mut launch = provision.launch;
-        if let Message::MissionLaunch { request, .. } = &mut launch {
-            request.root = Some(root);
-        }
-        self.host.send(To::Client(provision.client), launch);
+        launch.root = Some(root);
+        self.launch_mission_agent(provision.client, launch);
     }
 
     /// A mission launch whose workspace could not be made: the mission hears it as a failed
@@ -10754,9 +10685,9 @@ impl Coordinator {
             client: Some(provision.client),
         };
         let effects = self.missions.lock().provision_failed(
-            provision.project,
-            provision.mission,
-            provision.id,
+            provision.launch.project,
+            provision.launch.mission,
+            provision.launch.id,
             reason,
             &ctx,
         );
@@ -15874,12 +15805,21 @@ mod tests {
     ) -> crate::mission::Provision {
         crate::mission::Provision {
             client,
-            project,
-            mission: kubiq_proto::ids::TaskId::generate(),
-            id: kubiq_proto::ids::SpawnId::generate(),
             binding,
             branch: "kubiq/bound".to_string(),
-            launch: Message::Ping { nonce: 7 },
+            launch: crate::mission::Launch {
+                id: crate::mission::LaunchId::next(),
+                project,
+                mission: kubiq_proto::ids::TaskId::generate(),
+                role: kubiq_proto::mission::LaunchRole::Worker,
+                task: kubiq_proto::ids::TaskId::generate(),
+                definition: None,
+                mcps: Vec::new(),
+                prompt: "work".to_string(),
+                resume: None,
+                parent: None,
+                root: None,
+            },
         }
     }
 
@@ -16264,6 +16204,159 @@ done
         assert!(!coordinator.crew.member(child).owes);
     }
 
+    /// A mission's agents are started, prompted and connected by the code of the agents that work
+    /// with other agents (`D320`).
+    #[cfg(unix)]
+    #[test]
+    fn a_missions_agents_are_a_family_with_one_mailbox() {
+        use crate::mcp::agents::Act;
+        use kubiq_proto::mission::{Driver, MissionField, MissionTaskAction};
+        use kubiq_proto::work::{Level, Status, mail_sender};
+        use std::os::unix::fs::PermissionsExt as _;
+        let (mut coordinator, client) = test_coordinator();
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().canonicalize().unwrap();
+        let project = coordinator_project(&mut coordinator, &path);
+        let script = path.join("claude");
+        std::fs::write(&script, "#!/bin/sh\nexec cat >/dev/null\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        coordinator.agents.set_commands(BTreeMap::from([(
+            "claude-code".to_string(),
+            script.display().to_string(),
+        )]));
+        coordinator.agents.set_isolate(false);
+        for tag in ["coordinator", "worker"] {
+            let mut definition = a_blank_definition(tag);
+            definition.tags = vec![tag.to_string()];
+            definition.delegates = vec!["worker".to_string()];
+            coordinator.agents.save_definition(definition).unwrap();
+        }
+        let session = SessionId::generate();
+        coordinator.dispatch(
+            client.id(),
+            Message::ProjectsHeld {
+                projects: vec![project],
+                session_id: session,
+                remotes: Vec::new(),
+            },
+        );
+        let (mission, task) = {
+            let mut work = coordinator.work.lock();
+            work.create(project, "ship it".to_string(), None);
+            work.create(project, "the work".to_string(), None);
+            let tasks = work.tasks(project).1;
+            let id = |title: &str| tasks.iter().find(|t| t.title == title).unwrap().id;
+            let (mission, task) = (id("ship it"), id("the work"));
+            work.edit(project, mission, |t| {
+                t.level = Some(Level::Mission);
+                t.status = Status::InProgress;
+                t.mission = Some(Default::default());
+                true
+            });
+            work.edit(project, task, |t| {
+                t.parent = Some(mission);
+                t.status = Status::Ready;
+                true
+            });
+            (mission, task)
+        };
+
+        // The coordinator driver opens the coordinator, in the window's session, with its brief.
+        coordinator.dispatch(
+            client.id(),
+            Message::SetMissionField {
+                project_id: project,
+                task_id: mission,
+                field: MissionField::Driver(Driver::Coordinator),
+            },
+        );
+        let settings = |it: &Coordinator| {
+            let tasks = it.work.lock().tasks(project).1;
+            tasks.into_iter().find(|t| t.id == mission).unwrap().mission.unwrap()
+        };
+        let boss = settings(&coordinator).coordinator_agent.expect("it opened");
+        let record = coordinator.work.lock().live_agent_mut(project, boss).cloned().unwrap();
+        assert_eq!((record.session, record.task), (session, Some(mission)));
+        assert!(coordinator.conversations.contains_key(&boss), "its brief started it");
+
+        // `start_task`: the worker is its child, and it knows how to report.
+        coordinator.dispatch(
+            kubiq_proto::bus::HOST_VOICE,
+            Message::MissionTask {
+                project_id: project,
+                task_id: task,
+                action: MissionTaskAction::Start,
+            },
+        );
+        let worker = coordinator
+            .work
+            .lock()
+            .tasks(project)
+            .1
+            .iter()
+            .find(|t| t.id == task)
+            .and_then(|t| t.worker)
+            .expect("the worker started");
+        assert_eq!(coordinator.crew.member(worker).parent, Some(boss));
+        assert!(!coordinator.crew.member(worker).background);
+        let prompts = conversation_record::prompts(&coordinator.sessions(), worker);
+        let first = format!("{prompts:?}");
+        assert!(first.contains("agent_report"), "{first}");
+        assert!(first.contains("Message from mission"), "{first}");
+
+        // Its report needs no card, and waits for the coordinator between the mission's updates.
+        coordinator.crew.take_mail(boss);
+        let report = Act::Report {
+            status: "blocked".to_string(),
+            message: "which name?".to_string(),
+        };
+        act(&mut coordinator, worker, report).unwrap();
+        coordinator.work.lock().move_task(project, task, Status::InReview, None);
+        coordinator.wake_runner(project, task);
+        let inbox = coordinator.crew.member(boss).inbox.clone();
+        assert_eq!(inbox.len(), 2, "{inbox:?}");
+        assert!(inbox[0].text.contains("which name?"));
+        assert_eq!(mail_sender(&inbox[1].text), Some("T-1"), "a mission is named by its key");
+        assert!(inbox[1].text.contains("is finished"));
+
+        // Only the mission starts its agents, whatever the definition lets it start.
+        let start = Act::Start {
+            definition: "worker".to_string(),
+            project: None,
+            prompt: "help".to_string(),
+            title: None,
+            background: true,
+            task: None,
+        };
+        let refused = act(&mut coordinator, boss, start).unwrap_err();
+        assert!(refused.contains("start_task"), "{refused}");
+
+        // Another coordinator takes the inbox and the worker.
+        let next = AgentId::generate();
+        coordinator.dispatch(client.id(), start_message(next, project, "coordinator"));
+        coordinator.hand_over(boss, next);
+        assert!(coordinator.crew.member(boss).inbox.is_empty());
+        assert_eq!(coordinator.crew.member(next).inbox.len(), 2);
+        assert_eq!(coordinator.crew.member(worker).parent, Some(next));
+
+        // A line of the restart scan starts nothing.
+        coordinator.crew.take_mail(next);
+        coordinator.mission_mail(crate::mission::Notice {
+            project,
+            mission,
+            to: next,
+            text: "a worker is gone".to_string(),
+            from: crate::mission::Origin::Restart,
+        });
+        coordinator.flush_mail();
+        assert!(!coordinator.conversations.contains_key(&next));
+        assert_eq!(coordinator.crew.member(next).inbox.len(), 1);
+
+        for agent in coordinator.conversations.keys().copied().collect::<Vec<_>>() {
+            coordinator.end_conversation(agent, StopReason::Cancelled);
+        }
+    }
+
     /// The rows of the `kubiq-agents` tools: the caller's project always, another one only while a
     /// window holds it.
     #[test]
@@ -16292,7 +16385,14 @@ done
             ids
         };
         let hold = |coordinator: &mut Coordinator, projects| {
-            coordinator.dispatch(client.id(), Message::ProjectsHeld { projects });
+            coordinator.dispatch(
+                client.id(),
+                Message::ProjectsHeld {
+                    projects,
+                    session_id: SessionId::generate(),
+                    remotes: Vec::new(),
+                },
+            );
         };
         assert_eq!(sees(&mut coordinator, true), [here.to_string()]);
         hold(&mut coordinator, vec![project, other]);

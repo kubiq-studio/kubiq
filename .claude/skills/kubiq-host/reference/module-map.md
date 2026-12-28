@@ -45,7 +45,8 @@ database service: `mod.rs` `Db`, `store.rs`, `secrets.rs`, `session.rs`, `jobs.r
 | `workspace_asks`, `agents_asks`, `code_asks` | Channels from the MCP listener's call threads to the run loop: `project-info`'s workspace tools and `kubiq-nav`'s scope ask, drained every turn (`collect_workspace_asks`, `collect_code_asks`) |
 | `held_projects: HashMap<ClientId, Vec<ProjectId>>` | The projects each window holds (`ProjectsHeld`, `D318`). `watchers` knows only the one on screen |
 | `digests: HashMap<AgentId, digest::Shared>` | What each conversation does now, for `kubiq-agents`. It outlives the process and goes with the conversation |
-| `crew: Crew` | The agents that work with other agents (`crew.rs`, `D319`): who started whom, each inbox, the cards that wait and the leases. `coordinator/crew.rs` runs the acts, `flush_mail` and `report_ended_turns` on each pass |
+| `window_facts` | The session and the serving remotes of each window, from `ProjectsHeld`: what the host needs to start an agent for it |
+| `crew: Crew` | The agents that work with other agents (`crew.rs`, `D319`): who started whom, each inbox, the cards that wait and the leases. `coordinator/crew.rs` runs the acts, `flush_mail` and `report_ended_turns` on each pass. `start_agent` is the one start, for `agent_start` and for a mission (`D320`) |
 | `started: Instant` | Uptime, measured from the coordinator's thread rather than from `main` |
 | `agents_this_run: usize` | A counter, not a length: what it counts has gone |
 | `usage: Option<Arc<Usage>>` | `None` when the database would not open — an unwritable root costs token history, never the session |

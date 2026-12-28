@@ -5,7 +5,7 @@ kind: tech
 status: draft
 summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, API, store, browser, figure, canvas, publish, share, remote-tool, connector, repository, MCP sign-in, task-source, project provider, assist, notification, web asset, drone-mode, extension and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
 read_when: you are adding, changing or removing a message, or wiring either half to the bus
-updated: 2026-12-27
+updated: 2026-12-28
 verified: 2026-12-23
 code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/ext.rs, crates/kubiq-host/src/ext.rs, crates/kubiq-host/src/mcp/ext.rs, crates/kubiq-proto/src/nav.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/mcp/code_nav.rs, crates/kubiq-proto/src/workspace.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/exec.rs, crates/kubiq-host/src/exec/mod.rs, crates/kubiq-host/src/exec/store.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/figure.rs, crates/kubiq-host/src/figures/mod.rs, crates/kubiq-host/src/figures/placing.rs, crates/kubiq-host/src/figures/illustrator.rs, crates/kubiq-host/src/mcp/figure.rs, crates/kubiq-proto/src/canvas.rs, crates/kubiq-host/src/canvas/mod.rs, crates/kubiq-host/src/canvas/page.rs, crates/kubiq-host/src/canvas/runs.rs, crates/kubiq-host/src/canvas/store.rs, crates/kubiq-host/src/canvas/save.rs, crates/kubiq-host/src/mcp/canvas.rs, crates/kubiq-host/src/shelf.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-proto/src/publish.rs, crates/kubiq-host/src/publish.rs, crates/kubiq/src/app/publish.rs, crates/kubiq-proto/src/share.rs, crates/kubiq-host/src/share/mod.rs, crates/kubiq-host/src/share/send.rs, crates/kubiq-host/src/share/pack.rs, crates/kubiq/src/app/share.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/tests.rs, crates/kubiq-host/src/tests/mod.rs, crates/kubiq-host/src/mcp/testing.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/providers.rs, crates/kubiq-host/src/tasksrc/projects/mod.rs, crates/kubiq-host/src/tasksrc/rights.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/mcp/workspaces.rs, crates/kubiq-host/src/drone_modes.rs, crates/kubiq-host/src/mcp/proxy.rs, crates/kubiq-host/src/mcp/relay.rs, crates/kubiq-host/src/mcp/auth.rs, crates/kubiq-host/src/mcp/sign_in.rs, crates/kubiq-proto/src/api.rs]
 depends_on: [tech-architecture]
@@ -136,7 +136,7 @@ recolour and a move on disk.
 | Message | Direction | Payload | Responds with |
 |---|---|---|---|
 | `ListProjects` | UI → host | — | `ProjectList` |
-| `ProjectsHeld` | UI → host | `projects` | Nothing. The projects this window holds, whole at each change, sent to the local host. `kubiq-agents` answers no other project's agents, and the host drops the list with the window (`D318`) |
+| `ProjectsHeld` | UI → host | `projects`, `session_id`, `remotes` (`(ProjectId, saved remote id)`) | Nothing. The projects this window holds, whole at each change, sent to the local host whatever host is selected. The host starts an agent for the window with the other two facts (`D320`). `kubiq-agents` answers no other project's agents, and the host drops the list with the window (`D318`) |
 | `AddProject` | UI → host | `path`, `name?`, `colour?`, `custom_colour?`, `temporary`, `storage`, `runs_on?` | `ProjectAdded` or `ProjectError` |
 | `ForgetProject` | UI → host | `project_id` | `ProjectForgotten` |
 | `UpdateProject` | UI → host | `project_id`, `name?`, `colour?`, `custom_colour?`, `search_excludes?`, `hidden?`, `index?`, `mission_term?`, `tools?`, `managed_repos?`, `lanes?`, `runs_on?`, `definitions_use_global?`, `definitions_allowed?` | `ProjectChanged` |
@@ -493,13 +493,13 @@ project-family messages to the owner: `UpdateProject`, `SetProjectInitials`, `Se
 `SetProjectHarnessAgents`, `SyncProjectHarnessAgents`, `SetProjectStorage`, `ForgetProject`,
 `LocateProject` and `RefreshProject`. A window that shows a linked workspace sends them with that
 workspace's id. `OpenedProject` keeps the root id. `ConversationStarted` names the root the agent
-runs in, and the window lands it in the root it shows for that project. `MissionLaunch` starts its
-agent in the root `LaunchRequest::root` names, and in the owner's main workspace when that is
-`None`, whichever root the window shows.
+runs in, and the window lands it in the root it shows for that project. A mission's
+agent starts in the root the host chose for it, and in the owner's main workspace when it chose none,
+whichever root the window shows.
 
 **A binding names one workspace.** The binding lives on the `WorkspaceRecord` and never on the
 task. A create whose `binding` a recorded workspace holds makes no worktree: the host answers that
-workspace, as `WorkspaceCreated` to a window, as the root of a mission launch, or as the record to
+workspace, as `WorkspaceCreated` to a window, as the root of a mission's agent, or as the record to
 an agent's `create_workspace`.
 
 **A workspace can also carry a work item.** `item: Option<ItemRef>` is on `NewWorkspace`,
@@ -508,7 +508,7 @@ it. The [project provider family](#the-project-provider-family) writes it and re
 
 **Missions provision workspaces (`D252`).** `MissionSettings::workspace` is `Main`, `PerMission` or
 `PerTask`. For a launch that is not `Main` the host takes the workspace bound to the mission or the
-task, or creates one, before it sends `MissionLaunch`. `LaunchRequest::root` names that workspace.
+task, or creates one, before it starts the agent there.
 A refused create is a failed launch, written as a `LaunchFailed` comment, and no window is told
 `WorkspaceCreated` or `WorkspaceError` for it. The placement rules are in
 [`../features/workbench-tasks.md`](../features/workbench-tasks.md).
@@ -2191,15 +2191,14 @@ a `DocumentHandle`. The host refuses a task that is not there or whose `level` i
 | Message | Direction | Payload | Responds with |
 |---|---|---|---|
 | `ListMissions` | UI → host | `project_id` | `MissionList` (asker); creates nothing |
-| `CreateMission` | UI → host | `project_id`, `mission` (boxed `NewMission`) | `MissionChanged` (everyone), then `MissionLaunch` (the asker) for the planner |
+| `CreateMission` | UI → host | `project_id`, `mission` (boxed `NewMission`) | `MissionChanged` (everyone), then the planner's `ConversationStarted` and `MissionPlannerStarted` (the asker) |
 | `SetMissionField` | UI → host | `project_id`, `task_id`, `field` (`MissionField`) | `MissionChanged` (everyone) or `MissionError` (asker) |
 | `MissionControl` | UI → host | `project_id`, `task_id`, `action` (`MissionAction`) | `MissionChanged` (everyone) or `MissionError` (asker) |
 | `MissionTask` | UI → host | `project_id`, `task_id` (the **subtask**), `action` (`MissionTaskAction`) | `MissionChanged` (everyone) or `MissionError` (asker) |
 | `AddGuidance` | UI → host | `project_id`, `task_id`, `text`, `send_to_running` | `MissionChanged` (everyone) |
 | `LoadHistory` | UI → host | `project_id`, `task_id` | `MissionHistory` (asker) |
-| `MissionLaunched` | UI → host | `project_id`, `task_id`, `id` (`SpawnId`), `outcome` (`LaunchOutcome`) | `MissionChanged` (everyone) |
 | `MissionSchedule` | host → host | `project_id`, `task_id` | the host's own wake to the runner, never sent by a window |
-| `MissionLaunch` | host → UI | `project_id`, `task_id`, `request` (boxed `LaunchRequest`) | one window, `To::Client`, answered by `MissionLaunched` |
+| `MissionPlannerStarted` | host → UI | `project_id`, `task_id`, `agent_id` | one window, `To::Client`. It owns the mission now, and opens the plan |
 | `MissionHistory` | host → UI | `project_id`, `task_id`, `entries` (`HistoryEntry`, newest first) | — |
 | `MissionList` | host → UI | `project_id`, `missions` (`MissionSnapshot`) | — |
 | `MissionChanged` | host → UI | `project_id`, `mission` (boxed `MissionSnapshot`) | — |
@@ -2214,14 +2213,13 @@ only whoever asked.
 `include` (existing tasks adopted as subtasks, parked in `backlog`), an `InitialPlan` (`None`,
 `File { target }` — a project path or `kb:{source}:{path}` the host reads itself — or
 `Paste { body }`, saved as the plan's first revision) and `MissionSettings`. The host creates the
-parent in `backlog`, promotes it, writes the brief, saves the plan and asks the asker's window to
-launch the planner.
+parent in `backlog`, promotes it, writes the brief, saves the plan and starts the
+planner for the asker's window.
 
 **`MissionSettings`** holds `driver` (`Auto`, `Manual` or `Coordinator`), `planner`, `worker` and
 `coordinator` (agent definition ids, `None` is the project default), `parallel` (at least one),
 `approve` (the default for new subtasks), the planner's agent id for a resume, the coordinator's
-(`coordinator_agent`, launched or assigned) and `coordinator_inbox`, the updates it has not been given
-(`D235`), and `workspace` (`Main`, `PerMission` or `PerTask`, `D252`), which is set at creation.
+(`coordinator_agent`, launched or assigned, `D235`), and `workspace` (`Main`, `PerMission` or `PerTask`, `D252`), which is set at creation.
 `from_item` is host-written, and says that the title and the description are the text of a work item.
 The agents then get that text as data.
 `MissionField` sets the others, `CoordinatorAgent` assigning an open agent — refused with
@@ -2238,35 +2236,35 @@ is refused for an empty plan. **`MissionTaskAction`** is `Start`, `Confirm`, `Re
 `Done`, `Fail { feedback }`, `Retry` and `AddReview { human }`. A **drag of the parent card to another
 column is refused** (`MoveTask`): the phase moves only through `MissionControl`.
 
-**The host relays a launch; it never starts a conversation.** Only a window can, and the window
-mints the `AgentId`, so the runner posts `MissionLaunch` to **one** client (the one that created or
-last touched the mission) carrying a `LaunchRequest` — `id`, `role` (`Planner`, `Coordinator`,
-`Worker`, `Reviewer`, `MissionReviewer`), the task to assign the agent to, the definition, the MCP
-servers, the prompt, for a planner or a coordinator the conversation to resume (an assigned
-open agent is "resumed" the same way: re-assigned to the parent and prompted), and `root`, the
-workspace the host made for the mission or the task (`None` is the main workspace). The window starts or revives the
-conversation, assigns it and answers `MissionLaunched` **after** the launch; an answer naming an
-`id` the host no longer holds is discarded. `LaunchOutcome::Failed` is written as a `LaunchFailed`
-comment and the task waits for **Start** or **Retry**.
+**The host starts the agents of a mission itself (`D320`).** The runner decides a `Launch` (role, task,
+definition, MCP servers, prompt, the conversation to resume, the workspace), and the coordinator does it
+with the code that starts the agent of another agent (`start_agent` in `coordinator/crew.rs`). The host mints
+the `AgentId`. The agent belongs to **one** window, the one that created or last touched the mission.
+`ProjectsHeld` told the host that window's session and the saved remote of a project that a drone serves.
+A planner or a coordinator comes back when its record exists, and so does an open agent that the user
+assigned. A launch that failed is written as a `LaunchFailed` comment, and the task waits for **Start** or
+**Retry**.
+
+**A mission speaks to its agents through the inbox of `D319`.** The prompt of a launch, an update to the
+coordinator, a rejection and the guidance are each a message with the header `[Kubiq] Message from mission "…"`. The
+run loop delivers it between turns. Under the coordinator driver the coordinator is the parent of the workers
+and the reviewers, so `agent_send` and `agent_report` work between them with no card.
 
 **The runner is deterministic and woken, not scheduled.** `runner::pass()` reads the parent, the
 project's tasks and the liveness of their agents and answers a list of `Step`s; `Missions` carries
 them out on the coordinator's own thread, with no thread and no timer. A task changed, an agent
-ended, a driver or setting changed, `MissionLaunched`, or `MissionSchedule` (the way an MCP
+ended, a driver or setting changed, a launch ended, or `MissionSchedule` (the way an MCP
 listener's thread wakes it, `D138`'s pattern) each run a pass. A ready task is one whose
 prerequisites all `satisfies` it (`done`, `abandoned`, or `in review` without a pending approval),
 assigned to no person and not started; `auto` starts them up to `parallel`, `manual` lists them
 under **Next**, and `coordinator` lists them too and leaves starting them to the coordinator agent
 (`kubiq-mission`'s `start_task`, said into the host's inbox as `MissionTask { Start | Retry }`;
 a refusal only the host can make is an update rather than a `MissionError`). Under `coordinator`
-each pass appends to `coordinator_inbox` what changed since the coordinator was last told — task
-statuses, the ready set, the phase, a `Gone` line, a failed worker launch — and the run loop
-delivers the inbox as one turn when the coordinator is between turns, clearing it only then; a pass
-that finds lines waiting and no live coordinator revives it with all of them in its prompt
-(`D235`). The restart scan writes to the inbox and launches nothing. Two consecutive agent-review fails (`AUTO_FAIL_CAP`) stop the loop and surface the
+each pass sends the coordinator what changed since it was last told: task statuses, the ready set, the
+phase, a `Gone` line, a failed worker launch. A pass with news and no live coordinator brings it back
+(`D235`). The restart scan sends its lines and starts nothing. Two consecutive agent-review fails (`AUTO_FAIL_CAP`) stop the loop and surface the
 reviewed task in Needs you. In memory only, and lost on a restart by design: the launches in
-flight, the window to address, the tasks whose launch failed and the feedback waiting on a busy
-worker; the restart scan marks a task left `in progress` with no live worker as gone and starts
+flight, the window to address and the tasks whose launch failed. The restart scan marks a task left `in progress` with no live worker as gone and starts
 nothing.
 
 **`MissionSnapshot` is derived**: `phase`, `settings`, `documents` (the names in

@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use kubiq_proto::ask::{AskOption, AskOutcome, AskQuestion};
 use kubiq_proto::ids::{AskId, ProjectId, TaskId};
 use kubiq_proto::messages::AgentReach;
-use kubiq_proto::work::{AgentId, AgentLease, MAIL_PREFIX};
+use kubiq_proto::work::{AgentId, AgentLease, MAIL_PREFIX, MISSION_PREFIX};
 use serde::{Deserialize, Serialize};
 
 /// The most deliveries in a row with no word from the user.
@@ -291,6 +291,34 @@ impl Crew {
         Ok(())
     }
 
+    /// Put one message of the host in an inbox. It starts a new count, and no limit refuses it: the
+    /// host sends one for each thing that happened, so it makes no loop.
+    pub fn post_from_host(&mut self, to: AgentId, text: String) {
+        self.change(to, |member| member.inbox.push(Mail { text, hops: 1 }));
+    }
+
+    /// `new` takes the place of `old`: these children and the mail that `moves` picks go to it.
+    pub fn hand_over(
+        &mut self,
+        old: AgentId,
+        new: AgentId,
+        children: &[AgentId],
+        moves: impl Fn(&Mail) -> bool,
+    ) {
+        for child in children.iter().filter(|child| **child != new) {
+            self.change(*child, |member| member.parent = Some(new));
+        }
+        let mut moved = Vec::new();
+        self.change(old, |member| {
+            let (out, kept) = std::mem::take(&mut member.inbox)
+                .into_iter()
+                .partition(&moves);
+            moved = out;
+            member.inbox = kept;
+        });
+        self.change(new, |member| member.inbox.extend(moved));
+    }
+
     /// Whether the inbox of `agent` can go to it now, as far as this module knows.
     pub fn deliverable(member: &Member) -> bool {
         !member.held
@@ -466,6 +494,17 @@ pub fn letter(from: &str, project: &str, relation: &str, body: &str) -> String {
         body.trim()
     )
 }
+
+/// A message of a mission's runner, with the header that the host writes.
+pub fn mission_letter(mission: &str, body: &str) -> String {
+    let mission = mission.replace(['"', '\n', '\r'], " ");
+    format!("{MISSION_PREFIX}{mission}\".\n\n{}", body.trim())
+}
+
+/// What an agent of a mission reads about the coordinator, when the mission has one.
+pub const COORDINATED: &str = "An agent coordinates this mission. When it must know something, or \
+                               when you need an answer from it, call agent_report of the \
+                               kubiq-agents server.";
 
 /// What a new child reads first.
 pub fn briefing(prompt: &str, background: bool) -> String {

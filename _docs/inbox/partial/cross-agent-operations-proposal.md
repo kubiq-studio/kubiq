@@ -5,22 +5,23 @@ kind: proposal
 status: proposal
 summary: How a hosted agent starts, messages, inspects and stops other hosted agents on any harness, whether a child is interactive or runs in the background, and how one Kubiq-scoped agent reaches the tasks, wiki, runtime state and agents of each open project, lists the projects in history, and proposes to open one or to create a new one.
 read_when: you are deciding how one hosted agent starts, messages or inspects another, what a background agent is, or how an agent reaches a project it was not started in
-updated: 2026-12-27
+updated: 2026-12-28
 depends_on: [inbox-agent-graph-final, inbox-agents-definitions, inbox-agent-portability, inbox-hitl-dialogs, inbox-message-queue-steering, inbox-conversation-record, inbox-mission, feat-workbench-teams, tech-transport, tech-decisions]
 ---
 
 # Proposal — cross-agent operations, and one Kubiq agent over every project
 
-> **Implementation status, 2026-12-27: partially implemented.** Phases 1 to 3 are built. Phases 4
+> **Implementation status, 2026-12-28: partially implemented.** Phases 1 to 3 are built. Phases 4
 > to 6 are not, except where the list says so. Where the text below states another status, this block is
 > correct.
 >
-> **Done** (`D318`, `D319`)
+> **Done** (`D318`, `D319`, `D320`)
 > - `agent_list`, `agent_inspect`, the digest, the process tree and `AgentDefinition::reach`.
 > - `agent_start`, `agent_send`, `agent_report` and `agent_stop`. The inbox on disk, the automatic report, the
 >   limits and the lineage (`crew.rs`).
 > - The approval card, the leases and **Revoke approvals**.
 > - `AgentDefinition::delegates`, and **Take over**.
+> - A mission starts its agents and speaks to them with the same start and the same inbox (`D320`).
 > - The marks of §5.1 in the chat, the sidebar and Teams. The agent over all projects on top of All Teams.
 > - From phase 4: `agent_start` takes a `project`, for the reach `kubiq` and an open project.
 >
@@ -62,7 +63,7 @@ depends_on: [inbox-agent-graph-final, inbox-agents-definitions, inbox-agent-port
 |---|---|---|
 | Know which agent calls | One loopback listener, identity in the path (`D102`), a bearer token per agent (`D246`) | — |
 | Call the run loop from a tool | `WorkspaceAsk` in `mcp/workspaces.rs`: a channel, a wake and a bounded wait | An ask for agents |
-| Start an agent on request | `MissionLaunch` to one window, answered by `MissionLaunched` (`D170`, `D217`) | A launch that belongs to no mission |
+| Start an agent on request | The mission runner asked one window (`D170`, `D217`) | A launch that belongs to no mission |
 | Record who asked | `StartConversation.spawned_by` fills `WorkAgent::parent` | A caller that sets it. The record on disk does not hold it |
 | Give an agent a turn from the host | `answer_as_turn`, `DocQueue`, the coordinator inbox (`D235`) | One general inbox |
 | Know what an agent does | The window derives it from the stream (`refresh_agent_record`) | A copy in the host |
@@ -491,10 +492,9 @@ agents.
 
 - [`agent-graph-final.md`](./agent-graph-final.md) — §6 and §8, the project manager role and
   the first form of these tools. This proposal replaces its pull inbox with delivery between turns
-- [`agents-definitions.md`](./agents-definitions.md) — the dimensions that `reach`,
-  `delegates` and `interaction` make concrete
+- [`agents-definitions.md`](./agents-definitions.md) — the dimensions that `reach` and `delegates` use
 - [`agent-definition-portability.md`](./agent-definition-portability.md) — grants for each
   function, which can refine `delegates` later
 - [`conversation-record.md`](./conversation-record.md) — the durable transcript
 - [`../../tech/decisions.md`](../../tech/decisions.md) — `D102`, `D170`, `D175`, `D207`, `D210`,
-  `D217`, `D230`, `D234`, `D235`, `D246`, `D252`, `D262`, `D293`
+  `D217`, `D230`, `D234`, `D235`, `D246`, `D252`, `D262`, `D293`, `D320`

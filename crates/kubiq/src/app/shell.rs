@@ -28,6 +28,41 @@ impl AppState {
         cx.notify();
     }
 
+    /// Tell the host of this machine which projects the window holds, and what it needs to start an
+    /// agent here. An agent that coordinates several projects sees only the open ones, and the host
+    /// cannot tell which those are. Always the local host: the agents run there, whatever host the
+    /// window has selected.
+    fn say_held(&mut self, held: Vec<ProjectId>, cx: &mut Context<Self>) {
+        let remotes = held
+            .iter()
+            .filter_map(|id| {
+                let owner = self.project_of(*id, cx);
+                Some((owner, self.drone_binding(owner)?))
+            })
+            .collect();
+        let said = (held, remotes);
+        if self.held_said.as_ref() == Some(&said) {
+            return;
+        }
+        let (projects, remotes) = said.clone();
+        self.held_said = Some(said);
+        self.bus.send_to(
+            HostRef::Local,
+            Message::ProjectsHeld {
+                projects,
+                session_id: self.session,
+                remotes,
+            },
+        );
+    }
+
+    /// [`Self::say_held`] again, when a drone was attached or left.
+    pub(super) fn say_held_again(&mut self, cx: &mut Context<Self>) {
+        if let Some((held, _)) = self.held_said.clone() {
+            self.say_held(held, cx);
+        }
+    }
+
     /// Reconcile what the window holds with what the registry says it holds.
     ///
     /// Idempotent, and driven by the registry rather than by each call site, because another
@@ -39,14 +74,7 @@ impl AppState {
             None => (Vec::new(), None),
         };
 
-        // An agent that coordinates several projects sees only the open ones, and the host cannot
-        // tell which those are.
-        if self.held_said != held {
-            self.held_said = held.clone();
-            self.bus.send(Message::ProjectsHeld {
-                projects: held.clone(),
-            });
-        }
+        self.say_held(held.clone(), cx);
 
         // A workspace the window switched away from stays open while its project is held here.
         self.settle_background_roots(&held, cx);

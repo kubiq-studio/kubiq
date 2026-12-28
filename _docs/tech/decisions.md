@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-27
+updated: 2026-12-28
 verified: 2026-12-27
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -3889,7 +3889,7 @@ volume this design was built to scale past.
 
 ### D170 — The host relays a spawn request; the window applies the policy and mints the agent
 
-**Superseded by `D217`.** Spawn requests, kinds and policy are gone. What stands is the split: the host asks one window through `MissionLaunch`, and the window mints the agent.
+**Superseded by `D217`.** Spawn requests, kinds and policy are gone. The split went with `D320`: the host mints the agent and starts it.
 
 `spawn_agent` on `kubiq-mission` posts `Message::MissionSpawnRequest` and returns at once — the host
 never launches anything itself. The alternative was letting the host read `SpawnPolicy` and start
@@ -5868,6 +5868,9 @@ boundary is a settled tool call, so a long reply with no tool runs to the turn's
 
 ### D235 — A mission may opt into a coordinator agent: a third driver, told through a durable inbox
 
+**Amended by `D320`.** The updates go to the coordinator's inbox of `D319` and not to a field of the parent.
+`MissionSettings::coordinator_inbox` is gone. The host starts the coordinator, and no window answers.
+
 `Driver::Coordinator` sits beside `Auto` and `Manual` and narrows `D217` without reversing it. The
 runner stays deterministic and still decides readiness, verdicts, completion and the phase; under
 this driver it starts nothing itself, and the ready tasks are listed as under `Manual`. Starting them
@@ -7502,6 +7505,30 @@ each step makes a coordinator useless, and an approval with no end is a permissi
 
 **Cost:** an agent must end its turn to get an answer. An accepted time covers actions that the user does not see
 first. A background child that needs the user's permission still asks the user.
+
+### D320 — A mission starts its agents and speaks to them as one agent does with another
+
+One way exists to start an agent from the host, and one inbox to speak to it. Both are the ones of `D319`.
+
+- **One start.** `start_agent` in `coordinator/crew.rs` serves `agent_start` and the mission runner. The host mints the
+  `AgentId` and picks the definition of a role. `MissionLaunch`, `MissionLaunched` and `SpawnId` are gone.
+- **A window tells the host its session and its drones** in `ProjectsHeld`. The host cannot start an agent for a
+  window without them.
+- **One inbox.** The feedback queue and `coordinator_inbox` are gone. A prompt, a rejection, the guidance and an update
+  are each a message in `crew.json`. The host writes the header, which names the mission.
+- **One family.** Under the coordinator driver the coordinator is the parent of the workers and the reviewers. They
+  report to it, and it writes to them, with no card. A coordinator that takes over gets the agents and the mail.
+- **The runner keeps its rules.** Only the mission starts its agents: `agent_start` refuses an agent of an open
+  mission and names `start_task`. `start_task` needs no card, because the user pressed **Start mission**. The mission's
+  `parallel` is the limit, and its agents do not count in the limits of `D319`.
+- **A stop by the user holds.** A message of the runner waits when the user stopped the agent. A rejection or a
+  guidance is an act of the user, so it starts the agent again. After a restart nothing starts by itself.
+
+**Why:** two inboxes and two starts gave two sets of rules for delivery, restart and lineage. A worker could not ask
+its coordinator a question.
+
+**Cost:** an update in a `coordinator_inbox` of an older version is dropped. The coordinator reads the state of the
+mission when it starts, so it loses only the wording. The reach of a worker is never wider than its coordinator's.
 
 ## Related docs
 

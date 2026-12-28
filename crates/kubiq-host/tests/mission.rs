@@ -1,5 +1,5 @@
 //! The mission runner end to end, over a real board and plan store: the user's buttons, the
-//! window's answers to launches and the agents' own moves, through `Missions` and `Work` together.
+//! answers to launches and the agents' own moves, through `Missions` and `Work` together.
 //!
 //! The pure pass has its own table tests in `src/mission/runner.rs`; these are the paths that
 //! cross the board, the plan store and the runner.
@@ -8,16 +8,18 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use chrono::Utc;
-use kubiq_host::mission::{Ctx, Effects, Missions};
+use kubiq_host::mission::{
+    Ctx, Effects, Launch, LaunchId, LaunchOutcome, Missions, Notice, Origin,
+};
 use kubiq_host::plan::{Handle as PlanHandle, Plans, Saver, Target};
 use kubiq_host::store::memory::MemoryTaskStore;
 use kubiq_host::store::plan::FilePlanStore;
 use kubiq_host::work::{self, Work};
 use kubiq_proto::bus::{self, ClientId};
-use kubiq_proto::ids::{ProjectId, SpawnId, TaskId};
+use kubiq_proto::ids::{ProjectId, TaskId};
 use kubiq_proto::messages::Message;
 use kubiq_proto::mission::{
-    InitialPlan, LaunchOutcome, LaunchRole, MissionAction, MissionSettings, MissionTaskAction,
+    InitialPlan, LaunchRole, MissionAction, MissionSettings, MissionTaskAction,
     NeedsYou, NewMission, Phase, RunEvent,
 };
 use kubiq_proto::work::{AgentId, Comment, Level, Status, TaskRecord};
@@ -32,6 +34,8 @@ struct Rig {
     missions: Missions,
     window: ClientId,
     live: HashSet<AgentId>,
+    /// Every message the mission sent to an agent, in order.
+    mail: Vec<Notice>,
     // The bus halves are held for the test: the missions' voice is a weak sender.
     _hub: bus::Hub,
     _host: bus::HostEnd,
@@ -57,6 +61,7 @@ impl Rig {
             plans,
             missions,
             live: HashSet::new(),
+            mail: Vec::new(),
             _hub: hub,
             _host: host,
             _client: client,
@@ -89,7 +94,8 @@ impl Rig {
             live: &|a| live.contains(&a),
             client: Some(self.window),
         };
-        self.missions.control(self.project, mission, action, &ctx)
+        let effects = self.missions.control(self.project, mission, action, &ctx);
+        self.kept(effects)
     }
 
     fn act(&mut self, task: TaskId, action: MissionTaskAction) -> Effects {
@@ -98,7 +104,8 @@ impl Rig {
             live: &|a| live.contains(&a),
             client: Some(self.window),
         };
-        self.missions.task_action(self.project, task, action, &ctx)
+        let effects = self.missions.task_action(self.project, task, action, &ctx);
+        self.kept(effects)
     }
 
     fn run(&mut self, mission: TaskId) -> Effects {
@@ -107,7 +114,8 @@ impl Rig {
             live: &|a| live.contains(&a),
             client: Some(self.window),
         };
-        self.missions.run(self.project, mission, &ctx)
+        let effects = self.missions.run(self.project, mission, &ctx);
+        self.kept(effects)
     }
 
     fn field(&mut self, mission: TaskId, field: kubiq_proto::mission::MissionField) -> Effects {
@@ -116,7 +124,8 @@ impl Rig {
             live: &|a| live.contains(&a),
             client: Some(self.window),
         };
-        self.missions.set_field(self.project, mission, field, &ctx)
+        let effects = self.missions.set_field(self.project, mission, field, &ctx);
+        self.kept(effects)
     }
 
     /// The first listing after a start: the restart scan.
@@ -126,7 +135,8 @@ impl Rig {
             live: &|a| live.contains(&a),
             client: Some(self.window),
         };
-        self.missions.list(self.project, &ctx)
+        let effects = self.missions.list(self.project, &ctx);
+        self.kept(effects)
     }
 
     /// `start_task`, as the coordinator thread receives it from the listener.
@@ -136,16 +146,29 @@ impl Rig {
             live: &|a| live.contains(&a),
             client: Some(self.window),
         };
-        self.missions
-            .coordinator_task_action(self.project, task, action, &ctx)
+        let effects = self
+            .missions
+            .coordinator_task_action(self.project, task, action, &ctx);
+        self.kept(effects)
     }
 
-    /// The coordinator's undelivered updates, as stored on the parent.
+    fn kept(&mut self, effects: Effects) -> Effects {
+        self.mail.extend(effects.mail.iter().cloned());
+        effects
+    }
+
+    /// What the mission sent to its coordinator.
     fn inbox(&self, mission: TaskId) -> Vec<String> {
-        self.task(mission)
-            .mission
-            .map(|s| s.coordinator_inbox)
-            .unwrap_or_default()
+        let to = self.task(mission).mission.and_then(|s| s.coordinator_agent);
+        self.sent_to(to)
+    }
+
+    fn sent_to(&self, to: Option<AgentId>) -> Vec<String> {
+        self.mail
+            .iter()
+            .filter(|mail| Some(mail.to) == to)
+            .map(|mail| mail.text.clone())
+            .collect()
     }
 
     /// Move a task as an agent or the user would, then let the runner see it.
@@ -153,14 +176,16 @@ impl Rig {
         self.work.lock().move_task(self.project, task, status, None);
     }
 
-    fn answer(&mut self, mission: TaskId, id: SpawnId, outcome: LaunchOutcome) -> Effects {
+    fn answer(&mut self, mission: TaskId, id: LaunchId, outcome: LaunchOutcome) -> Effects {
         let live = &self.live;
         let ctx = Ctx {
             live: &|a| live.contains(&a),
             client: Some(self.window),
         };
-        self.missions
-            .launched(self.project, mission, id, outcome, &ctx)
+        let effects = self
+            .missions
+            .launched(self.project, mission, id, outcome, &ctx);
+        self.kept(effects)
     }
 
     /// Answer the one launch `effects` carries with a fresh live agent.
@@ -262,12 +287,10 @@ fn refused(effects: &Effects) -> bool {
 }
 
 /// The one launch the effects carry: its id, the task and the role it asks for.
-fn launch_of(effects: &Effects) -> (SpawnId, TaskId, LaunchRole) {
+fn launch_of(effects: &Effects) -> (LaunchId, TaskId, LaunchRole) {
     assert_eq!(effects.launches.len(), 1, "exactly one launch");
-    match &effects.launches[0].1 {
-        Message::MissionLaunch { request, .. } => (request.id, request.task, request.role),
-        other => panic!("not a launch: {other:?}"),
-    }
+    let launch = &effects.launches[0].1;
+    (launch.id, launch.task, launch.role)
 }
 
 #[test]
@@ -317,11 +340,7 @@ fn planning_to_review_end_to_end() {
     // Approve plan: Breakdown, and the live planner gets its next turn.
     rig.control(mission, MissionAction::ApprovePlan);
     assert_eq!(rig.status(mission), Status::Ready);
-    let (_, told) = rig
-        .missions
-        .take_feedback(planner)
-        .expect("the planner is told");
-    assert_eq!(told.len(), 1);
+    assert_eq!(rig.sent_to(Some(planner)).len(), 1, "the planner is told");
 
     // The planner drafts a task (backlog), the user starts the mission: the task is ready, the
     // mission runs, the planner is unloaded and a worker is asked for.
@@ -503,15 +522,9 @@ fn an_approved_task_waits_for_confirm_and_a_reject_while_alive_is_its_next_turn(
         },
     );
     assert_eq!(rig.status(id), Status::InProgress);
-    let (_, queued) = rig
-        .missions
-        .take_feedback(worker)
-        .expect("queued for the worker");
-    assert!(
-        queued
-            .iter()
-            .any(|line| line.contains("use the other name"))
-    );
+    let told = rig.mail.last().expect("sent to the worker");
+    assert_eq!((told.to, told.from), (worker, Origin::User));
+    assert!(told.text.contains("use the other name"));
     assert!(rig.events(id).contains(&RunEvent::Rejected));
 
     // It comes back and the user confirms: done, and the mission follows.
@@ -735,22 +748,18 @@ fn coordinated() -> MissionSettings {
     }
 }
 
-/// The coordinator launches the effects carry, as requests.
-fn coordinator_launches(effects: &Effects) -> Vec<kubiq_proto::mission::LaunchRequest> {
+/// The coordinator launches the effects carry.
+fn coordinator_launches(effects: &Effects) -> Vec<&Launch> {
     effects
         .launches
         .iter()
-        .filter_map(|(_, m)| match m {
-            Message::MissionLaunch { request, .. } if request.role == LaunchRole::Coordinator => {
-                Some((**request).clone())
-            }
-            _ => None,
-        })
+        .map(|(_, launch)| launch)
+        .filter(|launch| launch.role == LaunchRole::Coordinator)
         .collect()
 }
 
 #[test]
-fn a_coordinator_hears_every_finish_and_a_stopped_one_is_revived_with_all_it_missed() {
+fn a_coordinator_hears_every_finish_and_a_stopped_one_comes_back_for_news() {
     let parent = mission_parent(Phase::Breakdown, coordinated());
     let mission = parent.id;
     let first = child(&parent, "first", Status::Backlog);
@@ -773,24 +782,18 @@ fn a_coordinator_hears_every_finish_and_a_stopped_one_is_revived_with_all_it_mis
     );
     assert!(rig.inbox(mission).is_empty());
 
-    // A finish is written to the durable inbox, with what it made ready.
+    // A finish is sent to it, with what it made ready. The worker is its child.
     let effects = rig.coordinator_act(first_id, MissionTaskAction::Start);
     assert_eq!(launch_of(&effects).1, first_id);
+    assert_eq!(effects.launches[0].1.parent, Some(coordinator));
     rig.launch_answered(mission, &effects);
     assert!(rig.inbox(mission).is_empty(), "a start is not news");
     rig.move_to_review(first_id);
     rig.run(mission);
     let inbox = rig.inbox(mission);
     assert_eq!(inbox.len(), 1);
+    assert!(inbox[0].starts_with("Mission update"));
     assert!(inbox[0].contains("is finished") && inbox[0].contains("Ready to start"));
-
-    // Delivered between turns, it leaves the inbox.
-    let (text, _) = rig
-        .missions
-        .take_coordinator_inbox(rig.project, mission, coordinator)
-        .expect("waiting");
-    assert!(text.starts_with("Mission update"));
-    assert!(rig.inbox(mission).is_empty());
 
     // Sent back for rework and finished again: told both times — no once-per-spawn dedupe.
     rig.move_to(first_id, Status::InProgress);
@@ -798,50 +801,49 @@ fn a_coordinator_hears_every_finish_and_a_stopped_one_is_revived_with_all_it_mis
     rig.move_to_review(first_id);
     rig.run(mission);
     let inbox = rig.inbox(mission);
-    assert!(inbox.iter().any(|u| u.contains("back in progress")));
-    assert!(inbox.iter().any(|u| u.contains("is finished")));
+    assert!(inbox[1].contains("back in progress"));
+    assert!(inbox[2].contains("is finished"));
 
-    // Stopped mid-turn with those still undelivered: the stop's pass revives it with all of them.
+    // A coordinator that stopped comes back for the next news, once, with its brief.
     rig.live.remove(&coordinator);
+    assert!(rig.run(mission).launches.is_empty(), "no news");
+    rig.move_to(first_id, Status::InProgress);
     let effects = rig.run(mission);
+    assert!(rig.inbox(mission).last().unwrap().contains("back in progress"));
     let revived = coordinator_launches(&effects);
-    assert_eq!(revived.len(), 1, "revived once");
+    assert_eq!(revived.len(), 1);
     assert_eq!(revived[0].resume, Some(coordinator));
-    assert!(revived[0].persistent);
-    assert!(revived[0].prompt.contains("back in progress"));
-    assert!(revived[0].prompt.contains("here is your brief"));
+    assert!(revived[0].persistent());
+    assert!(revived[0].prompt.contains("You are the coordinator of the mission"));
 
-    // Another finish while the revive is in flight asks nothing twice and loses nothing.
+    // Another finish while that launch is in flight asks nothing twice and loses nothing.
+    rig.move_to_review(first_id);
+    let effects = rig.run(mission);
+    assert!(effects.launches.is_empty(), "no second start");
+    assert_eq!(rig.inbox(mission).len(), 5);
     let worker = rig.coordinator_act(second_id, MissionTaskAction::Start);
-    assert!(coordinator_launches(&worker).is_empty(), "no second revive");
-    let (id, _, _) = worker
-        .launches
-        .iter()
-        .find_map(|(_, m)| match m {
-            Message::MissionLaunch { request, .. } if request.role == LaunchRole::Worker => {
-                Some((request.id, request.task, request.role))
-            }
-            _ => None,
-        })
-        .expect("the worker");
-    let agent = AgentId::generate();
-    rig.live.insert(agent);
-    rig.answer(mission, id, LaunchOutcome::Launched(agent));
-    rig.move_to_review(second_id);
-    rig.run(mission);
-    assert!(
-        rig.inbox(mission)
-            .iter()
-            .any(|u| u.contains("the mission is in review"))
-    );
+    assert_eq!(launch_of(&worker).2, LaunchRole::Worker);
+}
 
-    // The revive answers: what it carried leaves the inbox, what came after stays.
-    let carried = revived[0].prompt.clone();
-    rig.live.insert(coordinator);
-    rig.answer(mission, revived[0].id, LaunchOutcome::Launched(coordinator));
-    let left = rig.inbox(mission);
-    assert!(!left.is_empty());
-    assert!(left.iter().all(|u| !carried.contains(u.as_str())));
+/// A mission with no coordinator yet keeps what happens, and the first one gets it.
+#[test]
+fn updates_wait_for_the_first_coordinator() {
+    let parent = mission_parent(Phase::Running, coordinated());
+    let mission = parent.id;
+    let mut task = child(&parent, "the work", Status::InProgress);
+    let worker = AgentId::generate();
+    task.worker = Some(worker);
+    let id = task.id;
+    let mut rig = Rig::with(vec![parent, task]);
+    rig.live.insert(worker);
+    rig.run(mission);
+    rig.move_to_review(id);
+    let effects = rig.run(mission);
+    assert!(rig.mail.is_empty());
+    let (coordinator, _) = rig.launch_answered(mission, &effects);
+    let told = rig.sent_to(Some(coordinator));
+    assert_eq!(told.len(), 1);
+    assert!(told[0].contains("is finished"));
 }
 
 #[test]
@@ -878,11 +880,10 @@ fn a_failed_review_is_told_and_the_review_is_ready_again_once_the_work_is_back()
 }
 
 #[test]
-fn after_a_restart_the_gone_lines_are_kept_and_start_coordinator_carries_them() {
+fn after_a_restart_the_gone_lines_are_sent_and_nothing_starts() {
     let mut settings = coordinated();
     let coordinator = AgentId::generate();
     settings.coordinator_agent = Some(coordinator);
-    settings.coordinator_inbox = vec!["Mission update:\n- written before the restart".into()];
     let parent = mission_parent(Phase::Running, settings);
     let mission = parent.id;
     let mut task = child(&parent, "the work", Status::InProgress);
@@ -892,8 +893,9 @@ fn after_a_restart_the_gone_lines_are_kept_and_start_coordinator_carries_them() 
     let effects = rig.list();
     assert!(effects.launches.is_empty(), "the scan starts nothing");
     let inbox = rig.inbox(mission);
-    assert_eq!(inbox.len(), 2);
-    assert!(inbox[1].contains("stopped before finishing"));
+    assert_eq!(inbox.len(), 1);
+    assert!(inbox[0].contains("stopped before finishing"));
+    assert_eq!(rig.mail[0].from, Origin::Restart, "it wakes nobody");
     assert!(
         rig.snapshot(mission)
             .needs_you
@@ -904,8 +906,6 @@ fn after_a_restart_the_gone_lines_are_kept_and_start_coordinator_carries_them() 
     let launch = coordinator_launches(&effects);
     assert_eq!(launch.len(), 1);
     assert_eq!(launch[0].resume, Some(coordinator));
-    assert!(launch[0].prompt.contains("written before the restart"));
-    assert!(launch[0].prompt.contains("stopped before finishing"));
 }
 
 #[test]
@@ -970,6 +970,7 @@ fn reassigning_the_coordinator_stops_the_old_one_and_briefs_the_new() {
         kubiq_proto::mission::MissionField::CoordinatorAgent(Some(new)),
     );
     assert!(effects.unload.contains(&old));
+    assert_eq!(effects.handovers, [(old, new)]);
     let launch = coordinator_launches(&effects);
     assert_eq!(launch.len(), 1);
     assert_eq!(launch[0].resume, Some(new));
@@ -1049,18 +1050,14 @@ fn provision_of(
     assert!(effects.launches.is_empty(), "no launch goes out before its workspace");
     assert_eq!(effects.provisions.len(), 1, "exactly one provision");
     let provision = &effects.provisions[0];
-    match &provision.launch {
-        Message::MissionLaunch { request, .. } => {
-            assert_eq!(request.root, None, "the coordinator sets the root");
-            (
-                provision.binding,
-                provision.branch.clone(),
-                request.role,
-                request.task,
-            )
-        }
-        other => panic!("not a launch: {other:?}"),
-    }
+    let launch = &provision.launch;
+    assert_eq!(launch.root, None, "the coordinator sets the root");
+    (
+        provision.binding,
+        provision.branch.clone(),
+        launch.role,
+        launch.task,
+    )
 }
 
 #[test]
@@ -1139,7 +1136,7 @@ fn a_provisioned_launch_is_pending_until_its_window_goes() {
     let mission = parent.id;
     let task = child(&parent, "the work", Status::Ready);
     let mut rig = Rig::with(vec![parent, task]);
-    let spawn = rig.run(mission).provisions[0].id;
+    let spawn = rig.run(mission).provisions[0].launch.id;
     assert!(rig.missions.launch_pending(spawn));
     rig.missions.client_gone(rig.window);
     assert!(!rig.missions.launch_pending(spawn), "an abandoned launch is not sent");
@@ -1153,10 +1150,7 @@ fn a_main_mission_launches_with_no_root_and_no_provision() {
     let mut rig = Rig::with(vec![parent, task]);
     let effects = rig.run(mission);
     assert!(effects.provisions.is_empty());
-    match &effects.launches[0].1 {
-        Message::MissionLaunch { request, .. } => assert_eq!(request.root, None),
-        other => panic!("not a launch: {other:?}"),
-    }
+    assert_eq!(effects.launches[0].1.root, None);
 }
 
 #[test]
@@ -1169,7 +1163,7 @@ fn a_workspace_that_could_not_be_made_is_a_failed_launch() {
     let mut rig = Rig::with(vec![parent, task]);
 
     let effects = rig.run(mission);
-    let spawn = effects.provisions[0].id;
+    let spawn = effects.provisions[0].launch.id;
     let failed = {
         let live = &rig.live;
         let ctx = Ctx {

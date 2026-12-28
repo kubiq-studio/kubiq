@@ -261,10 +261,13 @@ pub fn coordinator(parent: &TaskRecord) -> String {
          call for and no more at once than {} unless the user says otherwise; each one opens a \
          worker. Do not do the tasks' work yourself.\n\n\
          You are told whenever a task changes column, becomes ready, loses its worker or cannot \
-         be started, as a message starting 'Mission update' — even if you have stopped. Then read the task (manage-kubiq-tasks' get_task), start what has \
+         be started, as a message starting 'Mission update' — even if you have stopped. Then \
+         read the task (manage-kubiq-tasks' get_task), start what has \
          become ready, retry a task whose worker stopped (start_task with retry true) when that \
          is right, and ask the user with kubiq-ask's ask_user_question only what they must \
-         decide. When nothing is left to start, end your turn and wait for the next update.",
+         decide. \
+         You can write to a worker with kubiq-agents' agent_send, and its questions arrive as \
+         messages. When nothing is left to start, end your turn and wait for the next update.",
         mission(parent),
         parent.id,
         parent.id,
@@ -272,19 +275,6 @@ pub fn coordinator(parent: &TaskRecord) -> String {
     );
     out.push_str(&requirements(parent));
     out
-}
-
-/// What the coordinator's launch says: the updates it has not heard, then the brief to fall back
-/// on — or the brief alone when there are none.
-pub fn coordinator_launch(parent: &TaskRecord, inbox: &[String]) -> String {
-    let brief = coordinator(parent);
-    if inbox.is_empty() {
-        return brief;
-    }
-    format!(
-        "{}\n\nIf you do not remember this mission, here is your brief.\n\n{brief}",
-        inbox.join("\n\n")
-    )
 }
 
 /// One update: what changed since the coordinator was last told, a line each.

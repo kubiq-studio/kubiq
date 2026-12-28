@@ -1919,7 +1919,7 @@ fn the_host_hears_the_projects_a_window_holds(cx: &mut TestAppContext) {
             .recv_timeout(std::time::Duration::from_millis(50))
         {
             if let bus::FromClient::Said {
-                message: Message::ProjectsHeld { projects },
+                message: Message::ProjectsHeld { projects, .. },
                 ..
             } = event
             {
