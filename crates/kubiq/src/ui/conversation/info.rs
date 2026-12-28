@@ -2,7 +2,7 @@
 //!
 //! **A reading, not a form.** Every line here is something the host said: the work record it
 //! broadcasts, the conversation state the transcript is drawn from, and under **Now** the answer to
-//! the question that the window repeats while this panel is up (`D328`). A conversation that has
+//! the question that the window repeats while this panel is up (`D335`). A conversation that has
 //! not launched yet has fewer answers to give, and the panel does not wait for them.
 //!
 //! The three buttons at the foot are the exception, and they are still not questions: a path the

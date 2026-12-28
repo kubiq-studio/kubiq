@@ -636,7 +636,7 @@ impl Projects {
         replies
     }
 
-    /// The project of the Kubiq agent, made the first time that somebody asks for it (`D322`). Its
+    /// The project of the Kubiq agent, made the first time that somebody asks for it (`D329`). Its
     /// folder is under the config root. The message is for a project that is new.
     pub fn system(&mut self) -> Result<(ProjectId, Vec<Reply>), String> {
         let folder = self.root.join(SYSTEM_DIR);

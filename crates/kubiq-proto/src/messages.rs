@@ -1401,7 +1401,7 @@ pub enum Message {
     /// [`AgentReach::Kubiq`] sees the agents of open projects and of no other. The host forgets a
     /// window's list when the window goes.
     ///
-    /// The other two facts are what the host needs to start an agent for this window (`D320`):
+    /// The other two facts are what the host needs to start an agent for this window (`D327`):
     /// the window's own session, and the saved remote of each project that a drone serves. Only a
     /// window knows which drone it is attached to.
     ProjectsHeld {
@@ -1563,7 +1563,7 @@ pub enum Message {
     OpenedProject {
         project_id: ProjectId,
     },
-    /// Host → UI: open this project in the window, behind the project on screen (`D321`). The user
+    /// Host → UI: open this project in the window, behind the project on screen (`D328`). The user
     /// accepted the proposal of an agent of this window. `To::Client`, never broadcast. A project
     /// that some window holds stays where it is. Answered with [`Message::ProjectOpenedBehind`].
     OpenProjectBehind {
@@ -1575,7 +1575,7 @@ pub enum Message {
         project_id: ProjectId,
         error: Option<String>,
     },
-    /// UI → host: the user opened the page of the Kubiq agent, or pressed its Start (`D322`). The
+    /// UI → host: the user opened the page of the Kubiq agent, or pressed its Start (`D329`). The
     /// host makes the system project and the definition when they are absent. With `start` it also
     /// starts the agent, so the window must hold the project first. Answered with
     /// [`Message::KubiqAgent`].
@@ -4434,7 +4434,7 @@ pub enum Message {
         /// The agent that asked for this one. It becomes [`crate::work::WorkAgent::parent`], which
         /// the Teams spawn connector draws off. Always `None` from a mission launch.
         ///
-        /// It stays through an assignment: the parent gets the reports, whatever the task (`D319`).
+        /// It stays through an assignment: the parent gets the reports, whatever the task (`D326`).
         #[serde(default)]
         spawned_by: Option<AgentId>,
         /// Extra folders this one launch may write when isolation is on, on top of the
@@ -4592,7 +4592,7 @@ pub enum Message {
         agent_id: AgentId,
         accept_all: bool,
     },
-    /// Take over an agent that works for another agent, or give it back (`D319`). `false` stops the
+    /// Take over an agent that works for another agent, or give it back (`D326`). `false` stops the
     /// automatic report at the end of each turn. No effect on an agent that no agent started. The
     /// answer is an `AgentChanged`.
     SetConversationBackground {
@@ -4614,7 +4614,7 @@ pub enum Message {
         go_on: bool,
     },
     /// Stop this agent and every agent under it: the running turns are cancelled, and no message of
-    /// another agent starts one again before the user prompts that agent (`D327`).
+    /// another agent starts one again before the user prompts that agent (`D334`).
     StopAgentFamily {
         agent_id: AgentId,
     },
@@ -6292,7 +6292,7 @@ pub struct AgentDefinition {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub delegates: Vec<String>,
     /// The tokens that one of its runs and every agent under it may spend together. Over it, the host
-    /// starts no more of them and delivers no message until the user decides (`D323`).
+    /// starts no more of them and delivers no message until the user decides (`D330`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_budget: Option<u64>,
     /// When true, the agent prompt replaces the harness system prompt where the harness allows

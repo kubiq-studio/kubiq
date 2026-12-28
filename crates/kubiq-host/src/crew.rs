@@ -1,4 +1,4 @@
-//! What the host holds about agents that work with other agents (`D319`): who started whom, the
+//! What the host holds about agents that work with other agents (`D326`): who started whom, the
 //! inbox of each one, the actions that wait for the user, and the approvals with a time limit.
 //!
 //! The coordinator owns one [`Crew`] and does everything that touches a conversation
@@ -79,7 +79,7 @@ pub struct Member {
     /// The user stopped it, so mail does not start it again. A prompt from the user ends this.
     #[serde(default)]
     pub held: bool,
-    /// The token budget of its definition, read at each launch (`D323`).
+    /// The token budget of its definition, read at each launch (`D330`).
     #[serde(default)]
     pub budget: Option<u64>,
     /// What it and the agents under it spent since it has a budget.

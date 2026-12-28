@@ -143,12 +143,12 @@ closing the column the focus follows. Its
 
 ### Agents that another agent controls
 
-**A line at the head of the chat says who the agent works for** (`D319`). It reads "Background agent,
+**A line at the head of the chat says who the agent works for** (`D326`). It reads "Background agent,
 controlled by `boss`", or only "Controlled by `boss`" when the agent is not in the background. A click on
 the handle goes to that agent, in another open project too. The line also says how many messages from
 other agents wait. An agent with none of these has no line.
 
-**A strip over the composer says that a token budget is used up** (`D323`). It names what the agent and
+**A strip over the composer says that a token budget is used up** (`D330`). It names what the agent and
 the agents that it started spent, and the limit. **Allow more** adds one more budget. **Stop** ends their
 turns, and the strip stays without the warning colour. The agent counts as **Needs you** until the user
 decides (`Conversation::needs_you`). `budget_strip` (`ui/conversation/mod.rs`) draws it.
@@ -396,7 +396,7 @@ otherwise a notification is raised and the transcript carries an "Ask for feedba
 (`ui::ask::transcript_entry`) whose button reopens the dialog with its draft intact — closing never touches
 a draft. The modal is a tab strip, one tab per question, each a column of option cards (single or multi by
 the question's flag) plus "Other" and a notes field. The card of a proposed project also has its name
-and its folder above the options, and the user can change both (`AskQuestion::fields`, `D321`). Confirm sends `AnswerAsk` with picks by label; "Chat
+and its folder above the options, and the user can change both (`AskQuestion::fields`, `D328`). Confirm sends `AnswerAsk` with picks by label; "Chat
 about this" sends it with nothing answered and lets the user type. Either leaves `AskStage::Waiting`; after
 that, and after an `AskEnded` for a timeout or gone conversation, the dialog reopens read-only (questions
 and what was chosen). No marker beside an option's label: the card's fill and edge are the pick

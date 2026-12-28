@@ -81,7 +81,7 @@
 //!   by [`crate::nav`]'s lookups, against the scope the run loop resolves for the agent's folder
 //!
 //! - `cli`: the `kubiq-cli` server and `kubiq mcp-tool`, the command that calls a run's tools from its
-//!   shell (`D326`)
+//!   shell (`D333`)
 //!
 //! - `browser`: the `kubiq-browser` server, driving the project's internal browser tabs: each call
 //!   says [`kubiq_proto::messages::Message::BrowserCommand`], parks on [`crate::browser::Commands`]

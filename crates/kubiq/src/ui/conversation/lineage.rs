@@ -1,4 +1,4 @@
-//! What an agent has to do with the other agents (`D319`): the **Background** mark, the
+//! What an agent has to do with the other agents (`D326`): the **Background** mark, the
 //! **Controlled by** mark, the line at the head of a chat, and the rows of the agent's menu.
 //!
 //! A mark is an icon and a word. Its colour is the muted text's, because colour on an agent says the

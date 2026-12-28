@@ -874,7 +874,7 @@ pub struct WorkAgent {
     /// all, which a window draws as a dead control rather than an empty one.
     #[serde(default)]
     pub config_dir: Option<String>,
-    /// How this agent stands to the other agents (`D319`).
+    /// How this agent stands to the other agents (`D326`).
     #[serde(default)]
     pub control: AgentControl,
     /// What has been said to and by this agent. Nothing answers it, which is what the thread says
@@ -905,7 +905,7 @@ pub struct AgentControl {
     pub budget: Option<AgentBudget>,
 }
 
-/// The token budget of an agent and every agent under it (`D323`).
+/// The token budget of an agent and every agent under it (`D330`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentBudget {
     /// The budget of the definition, which is also what the user adds with one answer.

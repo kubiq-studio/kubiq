@@ -1,12 +1,12 @@
 //! The `project` argument: how an agent whose reach is every open project works in another one
-//! (`D321`).
+//! (`D328`).
 //!
 //! No server knows about it. The listener adds the argument to the tool lists of these servers and
 //! takes it off a call. The run loop resolves the name, and the handler then runs with the
 //! [`ProjectFacts`] of that project. **Every rule is here and in the run loop**: an open project
 //! only, a read at once, a write after the user accepts, and the rest refused.
 //!
-//! **Data is not read as freely as a board** (`D324`). The user opens a database or a store to the
+//! **Data is not read as freely as a board** (`D331`). The user opens a database or a store to the
 //! agents of its project. So for an agent of another one, a read there needs the approval too, and
 //! only the names of the connections do not.
 

@@ -11,7 +11,7 @@ depends_on: [inbox-agents-definitions, wip-agent-setup, tech-agent-manager, inbo
 
 # Proposal — one agent identity, every harness, Kubiq-spawned or harness-spawned
 
-> **Implementation status, 2026-12-24: partially implemented.** Standing prompt and native harness agent files exist. `kubiq mcp-tool` calls the servers of a run from its shell (`D326`), with the token of `D246` and only by a tick in the definition. The delegates of `D319` exist. The skill, the briefs and the grants do not.
+> **Implementation status, 2026-12-24: partially implemented.** Standing prompt and native harness agent files exist. `kubiq mcp-tool` calls the servers of a run from its shell (`D333`), with the token of `D246` and only by a tick in the definition. The delegates of `D326` exist. The skill, the briefs and the grants do not.
 > This block was checked against the code. Where the text below states another status, this block is correct.
 >
 > **Done**

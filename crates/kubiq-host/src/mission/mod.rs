@@ -9,7 +9,7 @@
 //! **The runner is deterministic Kubiq code** ([`runner`]): a pure pass over the tree, carried out
 //! here on the coordinator's thread — no thread, no timer, no LLM coordinator. It touches no
 //! conversation: a launch is a [`Launch`] and a message to an agent is a [`Notice`]. The
-//! coordinator does both with the code that serves agents that work with other agents (`D320`,
+//! coordinator does both with the code that serves agents that work with other agents (`D327`,
 //! `coordinator/crew.rs`), and answers a launch with [`Missions::launched`].
 //!
 //! What lives only in memory — the launches in flight, the window to address them to, the tasks
@@ -69,7 +69,7 @@ impl LaunchId {
 }
 
 /// An agent that the runner wants. The coordinator starts it as it starts the agent of another
-/// agent (`D320`), and answers with [`Missions::launched`].
+/// agent (`D327`), and answers with [`Missions::launched`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Launch {
     pub id: LaunchId,
@@ -127,7 +127,7 @@ pub enum LaunchOutcome {
 }
 
 /// A message of the mission to one of its agents. It goes to the agent's inbox, as the message of
-/// another agent does (`D320`).
+/// another agent does (`D327`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
     pub project: ProjectId,

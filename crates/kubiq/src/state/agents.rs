@@ -55,7 +55,7 @@ pub const CHATS_MAX: usize = 8;
 /// this page's conversation the moment both were open.
 pub const SINK_SLOT: usize = COLUMNS_MAX + CHATS_MAX;
 
-/// The composer slot of the Kubiq agent's page (`D322`), its own for the same reason.
+/// The composer slot of the Kubiq agent's page (`D329`), its own for the same reason.
 pub const KUBIQ_SLOT: usize = SINK_SLOT + 1;
 
 /// How many composer fields the window builds before its first frame: one per column, one per chat

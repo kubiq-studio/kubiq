@@ -3889,7 +3889,7 @@ volume this design was built to scale past.
 
 ### D170 — The host relays a spawn request; the window applies the policy and mints the agent
 
-**Superseded by `D217`.** Spawn requests, kinds and policy are gone. The split went with `D320`: the host mints the agent and starts it.
+**Superseded by `D217`.** Spawn requests, kinds and policy are gone. The split went with `D327`: the host mints the agent and starts it.
 
 `spawn_agent` on `kubiq-mission` posts `Message::MissionSpawnRequest` and returns at once — the host
 never launches anything itself. The alternative was letting the host read `SpawnPolicy` and start
@@ -5868,7 +5868,7 @@ boundary is a settled tool call, so a long reply with no tool runs to the turn's
 
 ### D235 — A mission may opt into a coordinator agent: a third driver, told through a durable inbox
 
-**Amended by `D320`.** The updates go to the coordinator's inbox of `D319` and not to a field of the parent.
+**Amended by `D327`.** The updates go to the coordinator's inbox of `D326` and not to a field of the parent.
 `MissionSettings::coordinator_inbox` is gone. The host starts the coordinator, and no window answers.
 
 `Driver::Coordinator` sits beside `Auto` and `Manual` and narrows `D217` without reversing it. The
@@ -7458,7 +7458,7 @@ user had to learn both.
 **Cost:** the code of a package or an example has no view. The user clones it to read it. In the IDE the side
 panels of a space stay inside its tab, because the docks there belong to the project.
 
-### D318 — An agent sees other agents through a reach, and the host keeps a digest of each one
+### D325 — An agent sees other agents through a reach, and the host keeps a digest of each one
 
 The `kubiq-agents` MCP server lists the other agents and inspects one of them. It only reads.
 
@@ -7480,7 +7480,7 @@ knew that. A closed project stays closed to agents.
 **Cost:** each chunk takes one more lock, and each conversation holds up to 60 entries of 8,000 characters.
 The state is derived twice, in the window and in the host.
 
-### D319 — An agent starts and messages other agents, and the user approves with a time limit
+### D326 — An agent starts and messages other agents, and the user approves with a time limit
 
 The `kubiq-agents` server also has `agent_start`, `agent_send`, `agent_report` and `agent_stop`. The state is
 in `crates/kubiq-host/src/crew.rs` and the acts are in `crates/kubiq-host/src/coordinator/crew.rs`.
@@ -7493,12 +7493,12 @@ in `crates/kubiq-host/src/crew.rs` and the acts are in `crates/kubiq-host/src/co
   project, or one reader. A lease is in memory only.
 - **`AgentDefinition::delegates` names what a run may ask to start.** Empty is nothing.
 - **A child gets the prompt of its definition**, as the *New agent* form gives it: in the system prompt, or after the
-  first message where the harness takes none. A mission's agents (`D320`) and the Kubiq agent (`D322`) get it too.
+  first message where the harness takes none. A mission's agents (`D327`) and the Kubiq agent (`D329`) get it too.
 - **A background child reports without a request.** When its turn ends with no `agent_report`, the host sends its last
   message to the parent. It waits while a subagent of the child's harness runs, because the answer of that subagent
   opens the next turn. **Take over** ends this.
 - **Limits:** 3 loaded children for each agent, 8 for the host, 2 levels, and 20 deliveries in a row with no word from the
-  user. `D323` adds an optional token budget. The reach of a child is never wider than the reach of its parent.
+  user. `D330` adds an optional token budget. The reach of a child is never wider than the reach of its parent.
 - **The user stops everything.** A stopped agent gets no message until the user prompts it.
 - **An assignment keeps `WorkAgent::parent`.** The parent gets the reports, whatever task the child works on. An
   earlier rule cleared it.
@@ -7509,9 +7509,9 @@ each step makes a coordinator useless, and an approval with no end is a permissi
 **Cost:** an agent must end its turn to get an answer. An accepted time covers actions that the user does not see
 first. A background child that needs the user's permission still asks the user.
 
-### D320 — A mission starts its agents and speaks to them as one agent does with another
+### D327 — A mission starts its agents and speaks to them as one agent does with another
 
-One way exists to start an agent from the host, and one inbox to speak to it. Both are the ones of `D319`.
+One way exists to start an agent from the host, and one inbox to speak to it. Both are the ones of `D326`.
 
 - **One start.** `start_agent` in `coordinator/crew.rs` serves `agent_start` and the mission runner. The host mints the
   `AgentId` and picks the definition of a role. `MissionLaunch`, `MissionLaunched` and `SpawnId` are gone.
@@ -7523,7 +7523,7 @@ One way exists to start an agent from the host, and one inbox to speak to it. Bo
   report to it, and it writes to them, with no card. A coordinator that takes over gets the agents and the mail.
 - **The runner keeps its rules.** Only the mission starts its agents: `agent_start` refuses an agent of an open
   mission and names `start_task`. `start_task` needs no card, because the user pressed **Start mission**. The mission's
-  `parallel` is the limit, and its agents do not count in the limits of `D319`.
+  `parallel` is the limit, and its agents do not count in the limits of `D326`.
 - **A stop by the user holds.** A message of the runner waits when the user stopped the agent. A rejection or a
   guidance is an act of the user, so it starts the agent again. After a restart nothing starts by itself.
 
@@ -7533,17 +7533,17 @@ its coordinator a question.
 **Cost:** an update in a `coordinator_inbox` of an older version is dropped. The coordinator reads the state of the
 mission when it starts, so it loses only the wording. The reach of a worker is never wider than its coordinator's.
 
-### D321 — An agent over every project uses the servers that exist, with a `project` argument
+### D328 — An agent over every project uses the servers that exist, with a `project` argument
 
 An agent whose definition has the reach `kubiq` works in each open project. No server got a second version.
 
 - **The listener adds the argument and takes it off.** `tools/list` offers `project` to that reach only, for the tasks,
-  wiki, documents, `project-info` and tests servers, and for the data servers of `D324`. The run loop resolves the name, and the handler runs with the
+  wiki, documents, `project-info` and tests servers, and for the data servers of `D331`. The run loop resolves the name, and the handler runs with the
   `ProjectFacts` of that project. `crates/kubiq-host/src/mcp/cross.rs` has the one table: read, write or refused.
 - **A tool that the table does not name is refused**, and so is each delete. A narrower reach that gives `project`
   gets an error, because a call that silently used another board is worse.
-- **Only an open project answers.** The host checks this for each call. `D325` says what one on a drone answers.
-- **A write needs the card of `D319`.** A lease covers one agent, one server and one project. It ends when the project
+- **Only an open project answers.** The host checks this for each call. `D332` says what one on a drone answers.
+- **A write needs the card of `D326`.** A lease covers one agent, one server and one project. It ends when the project
   closes. An accepted call runs on the thread that settles the batch, and its result is the agent's next turn.
 - **`kubiq-projects` lists and proposes.** Each run with that reach gets it. A project in history answers its name,
   folder and last opening only. `project_open` and `project_create` ask every time, and no lease covers them.
@@ -7560,7 +7560,7 @@ An agent whose definition has the reach `kubiq` works in each open project. No s
 
 **Cost:** the card shows the arguments of a tool as JSON. On a proposal the user changes only the name and the folder.
 
-### D322 — The Kubiq agent runs in a system project that no list shows
+### D329 — The Kubiq agent runs in a system project that no list shows
 
 A conversation belongs to a project, and the agent over every project belongs to none of the user's.
 
@@ -7577,9 +7577,9 @@ A conversation belongs to a project, and the agent over every project belongs to
 **Why:** an optional `ProjectId` changes the contract, each store and each screen. A project gives the agent its own
 board, wiki and history with no new code. A separate field on the slot cannot leak into a list that somebody adds.
 
-**Cost:** the agent comes back after a restart only when its page opens. `D329` shows its own board and wiki.
+**Cost:** the agent comes back after a restart only when its page opens. `D336` shows its own board and wiki.
 
-### D323 — A token budget covers an agent and every agent under it
+### D330 — A token budget covers an agent and every agent under it
 
 `AgentDefinition::token_budget` is optional, and there is no budget by default. The count and the answer are in
 `crew.rs` and `coordinator/crew.rs`.
@@ -7595,19 +7595,19 @@ board, wiki and history with no new code. A separate field on the slot cannot le
 - **The decision is a strip and not an armed dialog.** `AgentControl::budget` carries it, so it stays on screen until
   the user decides, and a closed turn or a restart does not lose it.
 
-**Why:** the limits of `D319` count agents and deliveries, and one agent can spend a lot inside both. A cut in the
+**Why:** the limits of `D326` count agents and deliveries, and one agent can spend a lot inside both. A cut in the
 middle of a turn loses work that the user paid for.
 
 **Cost:** a family can pass its limit by what the running turns still spend. A harness that reports no tokens is never
 stopped. The budget is not a limit on money.
 
-### D324 — A database or a store of another project is read with an approval, and changed only with **Apply**
+### D331 — A database or a store of another project is read with an approval, and changed only with **Apply**
 
-An agent over every project (`D321`) reaches the SQL and the object store servers with the same `project` argument.
+An agent over every project (`D328`) reaches the SQL and the object store servers with the same `project` argument.
 
 - **The access of the connection still decides.** A connection that is closed to agents stays hidden. A read-only one
   refuses a change. The names of the connections that are open to agents answer at once.
-- **A read needs the card of `D319`, or a lease.** The table of `mcp/cross.rs` has it as a write.
+- **A read needs the card of `D326`, or a lease.** The table of `mcp/cross.rs` has it as a write.
 - **A change has one dialog and not two.** `execute`, `apply_changes`, `edit_rows`, `edit_documents`, a measured
   `explain`, and `delete` and `copy` of a store file their **Apply** dialog at once (`D262`). The dialog names the
   project. No lease covers it. `mkdir` has no dialog of its own, so it needs the card.
@@ -7620,7 +7620,7 @@ so the user decides again. A board or a wiki holds no such choice.
 **Cost:** the first read stops the turn. `edit_rows` reads the columns of its table before the dialog, with no
 card. The Kubiq definition does not name these servers, so the user ticks them.
 
-### D325 — A project on a drone answers another project's agent with what is on this machine
+### D332 — A project on a drone answers another project's agent with what is on this machine
 
 The board, the wiki, the missions and the connections of such a project are local records (`D132`), so an agent over
 every project uses them as in any other project.
@@ -7631,12 +7631,12 @@ every project uses them as in any other project.
   to its machine, as it does when the user opens it.
 - **An agent starts there only while the window is connected.** It runs here, bound to that machine (`D226`).
 
-**Why:** a refusal of the whole project (`D321`) also refused what was never on the other machine.
+**Why:** a refusal of the whole project (`D328`) also refused what was never on the other machine.
 
 **Cost:** a project is open before its machine answers. The agent hears that the project is open, and a start can
 still be refused for some seconds.
 
-### D326 — A run calls its tools from a shell with `kubiq mcp-tool`, when its definition names `kubiq-cli`
+### D333 — A run calls its tools from a shell with `kubiq mcp-tool`, when its definition names `kubiq-cli`
 
 A script, or a subagent of a harness, can have no MCP connection. The command is a client of the same listener
 (`crates/kubiq-host/src/mcp/cli.rs`): it lists the servers of the run, shows a tool, and calls one with JSON.
@@ -7653,10 +7653,10 @@ A script, or a subagent of a harness, can have no MCP connection. The command is
 **Cost:** each process that the agent starts can read the bearer, a package script included. The harness asks for the
 shell command and not for the tool, so its own rule for one tool does not hold there. The user accepts this with the tick.
 
-### D327 — Stop family holds each agent, and an action under a lease leaves a record
+### D334 — Stop family holds each agent, and an action under a lease leaves a record
 
 - **`StopAgentFamily` cancels the turn of an agent and of each agent under it, and holds them.** No message starts a
-  held agent. A prompt of the user to that agent does. The same code stops a family at its token budget (`D323`).
+  held agent. A prompt of the user to that agent does. The same code stops a family at its token budget (`D330`).
 - **A lease covers nothing while its agent is stopped.** A cancel takes time, so a call can still arrive after it. That
   call shows its card.
 - **An action that a lease let run is written in the notification history, with no sound.** It names the action, and a
@@ -7668,7 +7668,7 @@ card, so the user needs another place to see what it let through.
 **Cost:** after a stop the user prompts each child that must go on. A lease that covers many calls fills the history,
 which has a limit.
 
-### D328 — The Info panel shows the live state of an agent, from the facts of `agent_inspect`
+### D335 — The Info panel shows the live state of an agent, from the facts of `agent_inspect`
 
 The window sends `InspectAgent` when the panel opens, and then every two seconds until it closes. The host answers
 `AgentInspected` from the digest and the row that the tool reads, on a thread of its own for the process table and git.
@@ -7679,7 +7679,7 @@ push has nothing to start it.
 **Cost:** one read of the process table every two seconds while the panel is up. One read of an agent runs at a time,
 and an ask that comes during it gets no answer, because git can be slow on a large checkout.
 
-### D329 — The window points at the system project for its board and its wiki only
+### D336 — The window points at the system project for its board and its wiki only
 
 **Its tasks** and **Its wiki** on the page of the Kubiq agent open the normal screens. `WindowSlot::on_system` makes the
 system project the active one, and `WindowSlot::active` keeps the project of the user. Each other mode goes back to it

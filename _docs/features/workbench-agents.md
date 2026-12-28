@@ -443,7 +443,7 @@ with it and that it cannot be undone.
 window. Under **Now** it shows what the agent does at this moment, from the facts that the tool
 `agent_inspect` answers: the state, each tool call that runs, the last error, the process with its CPU,
 memory and children, the folder, the branch with its uncommitted files, the task and the to-do list.
-The window asks the host every two seconds while the panel is up (`D328`). The rest is what the window
+The window asks the host every two seconds while the panel is up (`D335`). The rest is what the window
 already holds: the harness label, the model and the permission
 mode; the account, where an account that resolved to nothing reads as *the user's own home* rather
 than as a blank; the token spend, broken down and split by subagent where the harness reported one,
@@ -479,13 +479,13 @@ harness that keeps its sessions outside the run directory (`keeps_sessions`), si
 directory would preserve nothing, while the other two are always enabled because Kubiq answers and
 Kubiq writes, and no harness has to support either.
 
-**An agent that works with other agents gets rows of its own above the closing pair** (`D319`). An agent
+**An agent that works with other agents gets rows of its own above the closing pair** (`D326`). An agent
 in the background gets **Take over**. An agent that the user took over gets **Give back to** and the
 handle of the agent that started it. Each approval with a time limit that still has time gets a row
 with the time left, and **Revoke approvals** ends all of them. An agent with a token budget gets a row
-with what is spent and the limit (`D323`). An agent that started others gets **Stop family**, which
+with what is spent and the limit (`D330`). An agent that started others gets **Stop family**, which
 cancels its turn and the turns of all agents under it. Each of them starts again only when the user
-prompts it (`D327`). An action that an approval with a time limit let run is in the notification
+prompts it (`D334`). An action that an approval with a time limit let run is in the notification
 history, with no sound. These rows come and go, so they are not
 in `lifecycle_menu_rows`. `ui::conversation::lineage::menu_rows` lists them, and the menu puts them at
 `LIFECYCLE_CLOSING_RULE`. The pick answers them from the same list and hands every other row on at its
@@ -667,7 +667,7 @@ order. A click on the heading's label switches the window to that workspace. A p
 linked workspace with agents draws no heading. A session header carries no `WORKTREE` tag: the
 heading says it. **Each agent row carries the hexagon status mark** (`ui::teams::status::status_mark`), a status chip showing the agent's current activity (`status.chip()`) in the status's color, and — for agents with live conversations — the shared three-dots lifecycle menu (`lifecycle_menu`).
 
-**An agent that another agent controls has a line of marks under its row** (`D319`). `Background` says
+**An agent that another agent controls has a line of marks under its row** (`D326`). `Background` says
 that the agent works for another agent and that its composer is closed. `Controlled by boss` names the
 agent that started it, and a click goes to that agent, in another open project too. Each mark is an icon
 and words. An agent that another agent started is listed here as any agent, but its start takes no

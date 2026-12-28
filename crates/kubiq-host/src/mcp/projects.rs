@@ -1,5 +1,5 @@
 //! The `kubiq-projects` server: the open projects, the projects in history, and the proposals to
-//! open one or to create one (`D321`). For an agent whose reach is every open project.
+//! open one or to create one (`D328`). For an agent whose reach is every open project.
 //!
 //! **A project in history answers its name, its folder and the time of its last opening, and
 //! nothing else**: the user closed it. A proposal does nothing until the user accepts its card, and

@@ -1623,7 +1623,7 @@ impl Agents {
         }
     }
 
-    /// The definition of the Kubiq agent (`D322`), written when there is none. It is an ordinary
+    /// The definition of the Kubiq agent (`D329`), written when there is none. It is an ordinary
     /// global definition: what the user changed in it stays. The answer says if it is new.
     ///
     /// It is written at the first use and not at the first start of Kubiq, so an install that never
@@ -2643,7 +2643,7 @@ impl Agents {
         // throwaway configuration.
         self.add_machine_env(&mut provisioned.launch);
         // The command that calls this run's own servers from its shell, for a definition that
-        // names `kubiq-cli` (`D326`).
+        // names `kubiq-cli` (`D333`).
         let vars = crate::mcp::cli::VARS.map(str::to_string);
         provisioned.launch.env_remove.extend(vars);
         if let Some(base) = &self.mcp_base {
@@ -5683,7 +5683,7 @@ mod tests {
         }
     }
 
-    /// The token is in the environment only of a run whose definition names the server (`D326`).
+    /// The token is in the environment only of a run whose definition names the server (`D333`).
     #[test]
     fn a_run_calls_its_tools_from_a_shell_only_when_its_definition_says_so() {
         use crate::mcp::{catalogue::KUBIQ_CLI, cli};

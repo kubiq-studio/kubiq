@@ -54,7 +54,7 @@ are the window's answer to which project the other modes are about, and a span s
 does not rewrite them: the active project keeps its filled badge, and the cross-project canvas is a
 wider view *from* that project rather than a window with no project.
 
-**A card says how its agent stands to the other agents** (`D319`). The marks are an icon and words, in
+**A card says how its agent stands to the other agents** (`D326`). The marks are an icon and words, in
 the muted colour, because the colours on a card say the activity. `Background` is an agent that works
 for its parent. Its card also has a dashed edge, which shows at a low zoom. `Controlled by <handle>`
 names the parent, and a click selects it and opens its chat. A parent in another project has no card in

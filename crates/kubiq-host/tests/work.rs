@@ -1463,7 +1463,7 @@ fn moving_an_agent_to_another_task_keeps_its_parent() {
     let after = moved_agent(&work.assign_agent(project, child.id, Some(elsewhere.id)));
 
     assert_eq!(after.task, Some(elsewhere.id));
-    // The agent that started it still gets its reports, whatever task it works on (`D319`).
+    // The agent that started it still gets its reports, whatever task it works on (`D326`).
     assert_eq!(after.parent, Some(lead.id));
 
     // Dropping a card back where it already is costs no redraw.

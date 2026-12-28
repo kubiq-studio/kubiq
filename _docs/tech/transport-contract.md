@@ -136,7 +136,7 @@ recolour and a move on disk.
 | Message | Direction | Payload | Responds with |
 |---|---|---|---|
 | `ListProjects` | UI → host | — | `ProjectList` |
-| `ProjectsHeld` | UI → host | `projects`, `session_id`, `remotes` (`(ProjectId, saved remote id)`) | Nothing. The projects this window holds, whole at each change, sent to the local host whatever host is selected. The host starts an agent for the window with the other two facts (`D320`). A lease for a project that no window holds ends (`D321`). `kubiq-agents` answers no other project's agents, and the host drops the list with the window (`D318`) |
+| `ProjectsHeld` | UI → host | `projects`, `session_id`, `remotes` (`(ProjectId, saved remote id)`) | Nothing. The projects this window holds, whole at each change, sent to the local host whatever host is selected. The host starts an agent for the window with the other two facts (`D327`). A lease for a project that no window holds ends (`D328`). `kubiq-agents` answers no other project's agents, and the host drops the list with the window (`D325`) |
 | `AddProject` | UI → host | `path`, `name?`, `colour?`, `custom_colour?`, `temporary`, `storage`, `runs_on?` | `ProjectAdded` or `ProjectError` |
 | `ForgetProject` | UI → host | `project_id` | `ProjectForgotten` |
 | `UpdateProject` | UI → host | `project_id`, `name?`, `colour?`, `custom_colour?`, `search_excludes?`, `hidden?`, `index?`, `mission_term?`, `tools?`, `managed_repos?`, `lanes?`, `runs_on?`, `definitions_use_global?`, `definitions_allowed?` | `ProjectChanged` |
@@ -147,9 +147,9 @@ recolour and a move on disk.
 | `LocateProject` | UI → host | `project_id`, `path` | `ProjectChanged` or `ProjectError` |
 | `SetProjectStorage` | UI → host | `project_id`, `storage` | `ProjectStorageMoved` + `ProjectChanged`, or `ProjectStorageError` |
 | `OpenedProject` | UI → host | `project_id` | `ProjectChanged` |
-| `OpenProjectBehind` | host → UI | `project_id` | `ProjectOpenedBehind`. One window, `To::Client`. The user accepted the proposal of its agent (`D321`). The project on screen stays, and a project that a window holds does not move |
+| `OpenProjectBehind` | host → UI | `project_id` | `ProjectOpenedBehind`. One window, `To::Client`. The user accepted the proposal of its agent (`D328`). The project on screen stays, and a project that a window holds does not move |
 | `ProjectOpenedBehind` | UI → host | `project_id`, `error?` | `ProjectChanged`, with the time of the opening. It goes to the local host after the `ProjectsHeld` that names the project. The agent gets the result as a turn |
-| `OpenKubiqAgent` | UI → host | `start` | `KubiqAgent`. The local host makes the system project when there is none (`D322`), and with `start` the definition and the agent. The window must hold the project before a start |
+| `OpenKubiqAgent` | UI → host | `start` | `KubiqAgent`. The local host makes the system project when there is none (`D329`), and with `start` the definition and the agent. The window must hold the project before a start |
 | `KubiqAgent` | host → UI | `project_id?`, `error?` | Nothing. One window, `To::Client`. It comes after the `ProjectAdded` of a new system project and the `ConversationStarted` of a start |
 | `AdoptProject` | UI → host | `project_id` | — |
 | `RefreshProject` | UI → host | `project_id` | `ProjectChanged` |
@@ -2240,7 +2240,7 @@ is refused for an empty plan. **`MissionTaskAction`** is `Start`, `Confirm`, `Re
 `Done`, `Fail { feedback }`, `Retry` and `AddReview { human }`. A **drag of the parent card to another
 column is refused** (`MoveTask`): the phase moves only through `MissionControl`.
 
-**The host starts the agents of a mission itself (`D320`).** The runner decides a `Launch` (role, task,
+**The host starts the agents of a mission itself (`D327`).** The runner decides a `Launch` (role, task,
 definition, MCP servers, prompt, the conversation to resume, the workspace), and the coordinator does it
 with the code that starts the agent of another agent (`start_agent` in `coordinator/crew.rs`). The host mints
 the `AgentId`. The agent belongs to **one** window, the one that created or last touched the mission.
@@ -2249,7 +2249,7 @@ A planner or a coordinator comes back when its record exists, and so does an ope
 assigned. A launch that failed is written as a `LaunchFailed` comment, and the task waits for **Start** or
 **Retry**.
 
-**A mission speaks to its agents through the inbox of `D319`.** The prompt of a launch, an update to the
+**A mission speaks to its agents through the inbox of `D326`.** The prompt of a launch, an update to the
 coordinator, a rejection and the guidance are each a message with the header `[Kubiq] Message from mission "…"`. The
 run loop delivers it between turns. Under the coordinator driver the coordinator is the parent of the workers
 and the reviewers, so `agent_send` and `agent_report` work between them with no card.
@@ -2311,11 +2311,11 @@ is what multiplexes several of them down one channel.
 | `ResumeConversation` | UI → host | `agent_id` | `ConvUpdate::Started`, or nothing if already live |
 | `SetConversationPersistent` | UI → host | `agent_id`, `persistent` | `AgentChanged` |
 | `SetConversationAcceptAll` | UI → host | `agent_id`, `accept_all` | `AgentChanged` |
-| `SetConversationBackground` | UI → host | `agent_id`, `background` | `AgentChanged`. `false` is **Take over**. No effect on an agent that no agent started (`D319`) |
+| `SetConversationBackground` | UI → host | `agent_id`, `background` | `AgentChanged`. `false` is **Take over**. No effect on an agent that no agent started (`D326`) |
 | `RevokeAgentLeases` | UI → host | `agent_id` | `AgentChanged` |
-| `AnswerAgentBudget` | UI → host | `agent_id`, `go_on` | `AgentChanged`. `true` adds one more budget. `false` stops the agent and each agent under it. No effect under the limit (`D323`) |
-| `StopAgentFamily` | UI → host | `agent_id` | `ConvUpdate` for each turn that it cancels. Each agent under this one stops too (`D327`) |
-| `InspectAgent` | UI → host | `agent_id` | `AgentInspected`, or nothing for an agent that the window does not drive or that the host still reads. Repeated while the Info panel is up (`D328`) |
+| `AnswerAgentBudget` | UI → host | `agent_id`, `go_on` | `AgentChanged`. `true` adds one more budget. `false` stops the agent and each agent under it. No effect under the limit (`D330`) |
+| `StopAgentFamily` | UI → host | `agent_id` | `ConvUpdate` for each turn that it cancels. Each agent under this one stops too (`D334`) |
+| `InspectAgent` | UI → host | `agent_id` | `AgentInspected`, or nothing for an agent that the window does not drive or that the host still reads. Repeated while the Info panel is up (`D335`) |
 | `AgentInspected` | host → UI | `agent_id`, `inspection` | Nothing. One window, `To::Client` |
 | `SetConversationDebugDump` | UI → host | `agent_id`, `debug_dump` | `AgentChanged` |
 | `RenameConversation` | UI → host | `agent_id`, `name` | `AgentChanged` |
@@ -3595,14 +3595,14 @@ a disabled definition is listed and editable, and offered nowhere a run is start
 `may_create_workspace` is off by default. It grants the `create_workspace` tool of `project-info`
 to the definition's runs (`D252`). The library records it on the profile and never reads it.
 `reach` is an `AgentReach`: `Family` (the default), `Project` or `Kubiq`. It says which agents the
-definition's runs see through the `kubiq-agents` server (`D318`). The host caps a definition that
+definition's runs see through the `kubiq-agents` server (`D325`). The host caps a definition that
 belongs to a project at `Project`, when it reads one and when it saves one.
 `delegates` holds the ids of the definitions whose agents the runs may ask to start. Empty is none.
-`token_budget` is what one run and the agents under it may spend together (`D323`). `None` is no limit.
+`token_budget` is what one run and the agents under it may spend together (`D330`). `None` is no limit.
 
-**`WorkAgent::control` is an `AgentControl`** (`D319`): `background`, `reach`, `waiting` (the messages of
+**`WorkAgent::control` is an `AgentControl`** (`D326`): `background`, `reach`, `waiting` (the messages of
 other agents that it has not got), `leases` and `budget`. An `AgentBudget` holds `step`, `limit`, `spent` and
-`stopped`, and only an agent with a token budget has one (`D323`). An `AgentLease` holds `what`, `to?` and `until`, in Unix
+`stopped`, and only an agent with a token budget has one (`D330`). An `AgentLease` holds `what`, `to?` and `until`, in Unix
 milliseconds on the host's clock. The window compares `until` with its own clock, because the host sends no
 message when a lease ends. A turn that another agent sent starts with `MAIL_PREFIX`, and `mail_sender` reads
 the name from it.

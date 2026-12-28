@@ -26,7 +26,7 @@ pub enum StatsTab {
     /// What runs now and what needs the user: tiles, the live agents, projects, activity.
     #[default]
     Overview,
-    /// The chat of the agent that coordinates every open project (`D322`).
+    /// The chat of the agent that coordinates every open project (`D329`).
     Kubiq,
     /// What the agents have spent, day by day, by project and by model.
     Tokens,

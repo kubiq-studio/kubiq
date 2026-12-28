@@ -25,7 +25,7 @@ pub const PROJECT_INFO: &str = "project-info";
 /// set — a definition names it, and its `reach` says which agents it covers.
 pub const KUBIQ_AGENTS: &str = "kubiq-agents";
 pub const KUBIQ_PROJECTS: &str = "kubiq-projects";
-/// The one that lets a run call its tools from a shell (`D326`). A run has it only by choice, because
+/// The one that lets a run call its tools from a shell (`D333`). A run has it only by choice, because
 /// it puts the token of the run in the environment.
 pub const KUBIQ_CLI: &str = "kubiq-cli";
 

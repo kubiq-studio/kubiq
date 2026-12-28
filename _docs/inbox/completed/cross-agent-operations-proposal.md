@@ -14,13 +14,13 @@ depends_on: [inbox-agent-graph-final, inbox-agents-definitions, inbox-agent-port
 > **Implementation status, 2026-12-28: implemented.** Phases 1 to 6 are built. What differs is below. Where the
 > text states another status, this block is correct.
 >
-> **Done** (`D318` to `D329`)
+> **Done** (`D325` to `D336`)
 > - `agent_list`, `agent_inspect`, the digest, the process tree and `AgentDefinition::reach`.
 > - `agent_start`, `agent_send`, `agent_report` and `agent_stop`. The inbox on disk, the automatic report, the
 >   limits and the lineage (`crew.rs`).
 > - The approval card, the leases and **Revoke approvals**.
 > - `AgentDefinition::delegates`, and **Take over**.
-> - A mission starts its agents and speaks to them with the same start and the same inbox (`D320`).
+> - A mission starts its agents and speaks to them with the same start and the same inbox (`D327`).
 > - The marks of §5.1 in the chat, the sidebar and Teams. The agent over all projects on top of All Teams.
 > - The `project` argument, and `kubiq-projects` with its four tools. The system project and the Kubiq agent.
 > - Phase 6: the token budget, SQL and stores, projects on a drone, and `kubiq mcp-tool`.
@@ -110,7 +110,7 @@ form is `<project>/<handle>`. The id is also accepted.
 **Why MCP and not the `kubiq` CLI.** [`agent-definition-portability.md`](../partial/agent-definition-portability.md)
 §3 recommends a CLI. Since then `D246` gave each run a token, and each harness already takes the
 injected servers. MCP needs no new binary path, socket or process check. The handlers do not depend
-on the transport, so the command of `D326` calls them too. Neither choice separates a harness's own subagent from its
+on the transport, so the command of `D333` calls them too. Neither choice separates a harness's own subagent from its
 parent, because both share one identity.
 
 ## 3. Messages and results
@@ -261,7 +261,7 @@ Four new fields on `AgentDefinition`. Each has a default that changes nothing.
 6. **Depth is 2**, and the host has a total limit (8) for agents that an agent started. Over a limit
    the tool refuses, and it says which limit.
 
-A token budget is optional, on the definition. It covers the agent and the agents under it (`D323`).
+A token budget is optional, on the definition. It covers the agent and the agents under it (`D330`).
 
 ### 6.1 Approvals with a time limit
 
@@ -303,7 +303,7 @@ table and the delivery at the end of the turn are the ones that exist.
 ## 7. The Kubiq agent
 
 One agent coordinates the agents of each open project. It is a **global definition with the reach
-`kubiq`**, and not a new kind of agent. Kubiq writes one at the first start of the agent (`D322`), with a
+`kubiq`**, and not a new kind of agent. Kubiq writes one at the first start of the agent (`D329`), with a
 prompt that says: delegate, do not edit code.
 
 ### 7.1 Where it lives
@@ -348,7 +348,7 @@ loop.
 | `kubiq-tests` | Read results. Start a run with an approval |
 | `kubiq-agents` | List and inspect. Start, and message an agent that is not its child, with an approval |
 | `kubiq-items` | A later phase. It resolves from a workspace |
-| SQL, stores | Read with an approval. Each change shows its **Apply** dialog (`D324`) |
+| SQL, stores | Read with an approval. Each change shows its **Apply** dialog (`D331`) |
 | API, browser, remote | **No**. The Kubiq agent asks an agent in that project |
 
 A mission stays the way to run structured work in a project. The Kubiq agent can write its tasks. The
@@ -378,7 +378,7 @@ The last two are proposals. Nothing happens until the user confirms.
 5. The answer arrives as the next turn, and the agent can spawn there.
 
 `project_open` never takes a project from another window. It never answers the trust prompt of `D230`. A missing
-folder is refused. The window connects a project on a drone (`D325`). There is no tool that closes a
+folder is refused. The window connects a project on a drone (`D332`). There is no tool that closes a
 project.
 
 **`project_create`** has the same dialog and one of three sources:
@@ -491,4 +491,4 @@ agents.
   function, which can refine `delegates` later
 - [`conversation-record.md`](../partial/conversation-record.md) — the durable transcript
 - [`../../tech/decisions.md`](../../tech/decisions.md) — `D102`, `D170`, `D175`, `D207`, `D210`,
-  `D217`, `D230`, `D234`, `D235`, `D246`, `D252`, `D262`, `D293`, `D320`
+  `D217`, `D230`, `D234`, `D235`, `D246`, `D252`, `D262`, `D293`, `D327`

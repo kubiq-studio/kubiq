@@ -281,7 +281,7 @@ runner does the rest — unless the driver is `coordinator`, the one mode with a
    the mission runs. Whenever a task changes column, becomes ready, loses its worker or cannot be
    started, or the phase moves, the coordinator gets a *Mission update* as its next turn. One that
    has stopped comes back for it. The coordinator is the parent of the workers and the reviewers
-   (`D320`): it can write to each one, and they report to it, with no approval. While Running without a live coordinator, Needs you shows **Coordinator stopped** with
+   (`D327`): it can write to each one, and they report to it, with no approval. While Running without a live coordinator, Needs you shows **Coordinator stopped** with
    **Start coordinator**, which carries the waiting updates too. A worker moves its task to `in review`: with
    `approve` off the task counts as satisfied, with it on the task waits for **Confirm** (`done`) or
    **Reject…** (the feedback is recorded as a comment and sent to the live worker as its next turn,
@@ -1156,7 +1156,7 @@ reaches only whoever asked. The window keeps what it is told in a per-project
 `MissionView::selected` pointed at the task that was removed. The full family and its payloads are in
 [`../tech/transport-contract.md`](../tech/transport-contract.md).
 
-**The host starts the mission's agents (`D320`).** The runner decides a `Launch`, and
+**The host starts the mission's agents (`D327`).** The runner decides a `Launch`, and
 `coordinator/crew.rs` starts it with the code that starts an agent for another agent. The window of the
 mission gets a `ConversationStarted` for each one, and `MissionPlannerStarted` for the planner.
 `Message::MissionSchedule` is the

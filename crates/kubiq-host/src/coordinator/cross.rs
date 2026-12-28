@@ -1,4 +1,4 @@
-//! What an agent does over several projects, as the coordinator runs it (`D321`): the way into
+//! What an agent does over several projects, as the coordinator runs it (`D328`): the way into
 //! another open project, the writes that the user accepted there, and the proposals to open or to
 //! create a project. The table of what crosses is [`crate::mcp::cross`], and the cards and the
 //! leases are the ones of [`crate::crew`].

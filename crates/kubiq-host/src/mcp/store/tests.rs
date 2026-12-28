@@ -98,7 +98,7 @@ fn the_read_server_refuses_a_write_tool_by_name() {
 }
 
 /// A change in a project that is not the agent's own is confirmed as any other, and the dialog says
-/// where it is (`D324`).
+/// where it is (`D331`).
 #[test]
 fn the_dialog_of_a_visiting_agent_names_the_project() {
     let rig = Rig::new();

@@ -1,5 +1,5 @@
 //! The `kubiq-cli` server and the command behind it: `kubiq mcp-tool`, which calls the tools of a
-//! run's own Kubiq servers from its shell (`D326`).
+//! run's own Kubiq servers from its shell (`D333`).
 //!
 //! A script, or a subagent of a harness, often has no MCP connection. A definition that names
 //! `kubiq-cli` gets four environment variables in each run ([`env`]), and the command reads them.

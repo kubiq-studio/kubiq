@@ -2629,7 +2629,7 @@ fn chat_find_capture() {
     fx.shot("chat-find-prev");
 }
 
-/// Agents that work with other agents (`D319`): All Teams with the agent over every project on top,
+/// Agents that work with other agents (`D326`): All Teams with the agent over every project on top,
 /// the sidebar with its marks, and the chat of a background agent.
 #[test]
 #[ignore]

@@ -144,7 +144,7 @@ impl AppState {
         }
     }
 
-    // ── agents that another agent started (`D319`) ────────────────────
+    // ── agents that another agent started (`D326`) ────────────────────
 
     /// Whether this agent works for another agent and not for the user, which closes its composer.
     pub fn in_background(&self, agent: AgentId, cx: &App) -> bool {

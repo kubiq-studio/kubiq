@@ -2837,7 +2837,7 @@ fn plan_facts(rig: &Rig, agent: kubiq_proto::work::AgentId) -> crate::mcp::Agent
 }
 
 /// An agent of another project gets the access that the user gave to the agents of this one, and its
-/// write waits for **Apply** in a dialog that names the project (`D324`).
+/// write waits for **Apply** in a dialog that names the project (`D331`).
 #[test]
 fn a_visiting_agent_reads_and_its_write_waits_for_the_user() {
     let rig = Rig::new();

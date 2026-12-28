@@ -2697,7 +2697,7 @@ impl AppState {
                 // else comes on the agents screen's field rather than onto the bench: unlike an
                 // agent that merely changed, this one was asked for.
                 //
-                // An agent that another agent started (`D319`) was not asked for by a click. It
+                // An agent that another agent started (`D326`) was not asked for by a click. It
                 // takes no claim, because the claim waits for the user's own start, and it is not
                 // revealed: the sidebar and the chat menu list it.
                 if self.is_kubiq_project(root, cx) {
@@ -2878,7 +2878,7 @@ impl AppState {
                 // Read before `open`'s borrow ends below — the bell, per `G198`. A permission ask
                 // is worth the interruption whoever it is for, a delegate included: it still
                 // blocks a turn somebody has to answer. A turn ending is news for the one the
-                // agent works for, so a background agent (`D319`) rings for its parent and not for
+                // agent works for, so a background agent (`D326`) rings for its parent and not for
                 // the user. After Take over it rings as any agent. It is the bell for the
                 // conversation nobody has on screen.
                 let agent_name = open.work.agent(agent_id).map(|a| {

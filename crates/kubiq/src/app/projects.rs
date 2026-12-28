@@ -235,7 +235,7 @@ impl AppState {
     }
 
     /// The host asks for a project behind the one on screen, because the user accepted the proposal
-    /// of an agent (`D321`). The menu, the active project and the watch stay as they are.
+    /// of an agent (`D328`). The menu, the active project and the watch stay as they are.
     pub(super) fn open_project_behind(&mut self, project: ProjectId, cx: &mut Context<Self>) {
         let id = self.window_id;
         let opened = cx.global_mut::<WindowRegistry>().hold_in(id, project);

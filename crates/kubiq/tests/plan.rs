@@ -377,7 +377,7 @@ fn open_plan_binds_the_planner(cx: &mut TestAppContext) {
     );
 }
 
-/// The host starts the planner of a mission for one window (`D320`), and that window opens the
+/// The host starts the planner of a mission for one window (`D327`), and that window opens the
 /// plan. Another window hears only the mission's change, and opens nothing.
 #[gpui::test]
 fn the_window_whose_planner_started_opens_the_plan(cx: &mut TestAppContext) {

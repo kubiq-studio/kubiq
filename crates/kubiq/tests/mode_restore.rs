@@ -1909,7 +1909,7 @@ fn a_closed_project_closes_its_extension_panels(cx: &mut TestAppContext) {
 }
 
 /// The user accepted the proposal of an agent: the project opens behind the one on screen, and the
-/// host hears that it is held before it hears the answer (`D321`).
+/// host hears that it is held before it hears the answer (`D328`).
 #[gpui::test]
 fn a_project_opens_behind_the_one_on_screen(cx: &mut TestAppContext) {
     let fixture = Fixture::open(cx);
@@ -1951,7 +1951,7 @@ fn a_project_opens_behind_the_one_on_screen(cx: &mut TestAppContext) {
     )));
 }
 
-/// One that runs on another machine is connected to it at once, although it stays behind (`D325`).
+/// One that runs on another machine is connected to it at once, although it stays behind (`D332`).
 /// This build has no such carrier, and the row says so.
 #[gpui::test]
 fn a_project_on_another_machine_is_connected_behind(cx: &mut TestAppContext) {
@@ -1977,7 +1977,7 @@ fn a_project_on_another_machine_is_connected_behind(cx: &mut TestAppContext) {
 }
 
 /// The host hears which projects the window holds, and not only the one on screen: an agent that
-/// coordinates several projects sees the open ones and no other (`D318`).
+/// coordinates several projects sees the open ones and no other (`D325`).
 #[gpui::test]
 fn the_host_hears_the_projects_a_window_holds(cx: &mut TestAppContext) {
     let fixture = Fixture::open(cx);

@@ -73,7 +73,7 @@ pub struct AgentFacts {
     /// ([`kubiq_proto::messages::AgentDefinition::reach`]). The narrowest for a pane and for a run
     /// with no definition.
     pub reach: AgentReach,
-    /// `project` is not the agent's own: it works there for one call (`D321`). A dialog about that
+    /// `project` is not the agent's own: it works there for one call (`D328`). A dialog about that
     /// call then names the project.
     pub visits: bool,
 }

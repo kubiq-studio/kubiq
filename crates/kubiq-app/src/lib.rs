@@ -483,7 +483,7 @@ pub fn run(boot: Boot) {
         std::process::exit(code);
     }
 
-    // And for the command that calls the tools of a run (`D326`): its output is the answer.
+    // And for the command that calls the tools of a run (`D333`): its output is the answer.
     if let Some(code) = mcp_tool() {
         std::process::exit(code);
     }

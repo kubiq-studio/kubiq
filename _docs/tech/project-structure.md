@@ -94,7 +94,7 @@ The tree goes on with the catalogue, the homes and the projects:
 ├── accounts/                one identity per record: credential references, never material
 ├── harness-homes/<account>/<harness>/   the config home that identity's harness signs into (D194)
 ├── agent-definitions/       agent definitions — the composition a conversation starts from
-├── kubiq-agent/             the folder of the system project, which the Kubiq agent runs in (`D322`)
+├── kubiq-agent/             the folder of the system project, which the Kubiq agent runs in (`D329`)
 ├── runs/                    one live workspace per run, deleted when the run ends
 ├── sessions/                what a finished run left behind: its meta, and the harness's transcript
 ├── isol8/                   the sandbox's own state, managed homes among it

@@ -3023,7 +3023,7 @@ fn fenced(text: &str) -> String {
     format!("{fence}text\n{text}\n{fence}")
 }
 
-/// The strip of an agent that used up its token budget (`D323`). It stays after **Stop**, because
+/// The strip of an agent that used up its token budget (`D330`). It stays after **Stop**, because
 /// nothing under the agent moves until the user allows more.
 fn budget_strip(
     agent: AgentId,

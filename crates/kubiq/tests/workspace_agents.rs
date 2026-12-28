@@ -651,7 +651,7 @@ fn the_sidebar_groups_by_workspace_once_a_linked_one_has_agents() {
     assert_eq!(groups[2].binding, Some(WorkspaceBinding::Task(task)));
 }
 
-/// The Kubiq agent has a page on the Dashboard and a project that no list shows (`D322`).
+/// The Kubiq agent has a page on the Dashboard and a project that no list shows (`D329`).
 #[gpui::test]
 fn the_kubiq_agent_lives_on_its_page_and_in_no_list(cx: &mut TestAppContext) {
     use kubiq::state::RailMode;
@@ -759,7 +759,7 @@ fn the_kubiq_agent_lives_on_its_page_and_in_no_list(cx: &mut TestAppContext) {
         assert_eq!(state.project(cx), before);
     });
 
-    // Its board and its wiki are screens of their own (`D329`). Another mode goes back to the
+    // Its board and its wiki are screens of their own (`D336`). Another mode goes back to the
     // project of the user, in that mode, and no list shows the system project meanwhile.
     for mode in [RailMode::TASKS, RailMode::KB] {
         fixture.state.update(cx, |state, cx| {

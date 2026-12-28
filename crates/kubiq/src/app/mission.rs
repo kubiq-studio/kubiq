@@ -7,7 +7,7 @@
 //! `MissionTask` for one subtask, `AddGuidance`, `SetMissionField` — and nothing is decided on this
 //! side: the window asks, the host acts and `MissionChanged` comes back.
 //!
-//! The host starts a mission's agents itself (`D320`). This window hears of the planner, because it
+//! The host starts a mission's agents itself (`D327`). This window hears of the planner, because it
 //! opens the mission's plan ([`AppState::own_mission`]).
 
 use gpui::{Context, Window};

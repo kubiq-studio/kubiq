@@ -1,4 +1,4 @@
-//! Agents that work with other agents, as the coordinator runs them (`D319`): the acts of the
+//! Agents that work with other agents, as the coordinator runs them (`D326`): the acts of the
 //! `kubiq-agents` tools, the approvals, the delivery of mail and the automatic reports. The state
 //! is in [`crate::crew`].
 
@@ -448,7 +448,7 @@ impl Coordinator {
                 .is_none_or(|it| !it.busy() && !it.ended())
     }
 
-    // ── budgets (`D323`) ────────────────────────────────────────────
+    // ── budgets (`D330`) ────────────────────────────────────────────
 
     /// Read the budget of the definition that this launch runs.
     pub(super) fn set_budget(&mut self, agent: AgentId, project: ProjectId, definition: Option<&str>) {
@@ -855,7 +855,7 @@ impl Coordinator {
         }))
     }
 
-    /// The one way the host starts an agent: for another agent (`D319`) and for a mission (`D320`).
+    /// The one way the host starts an agent: for another agent (`D326`) and for a mission (`D327`).
     /// Its first message goes to its inbox after this.
     fn start_agent(&mut self, new: NewAgent) -> Result<AgentId, String> {
         let agent = AgentId::generate();
@@ -914,7 +914,7 @@ impl Coordinator {
         Ok(agent)
     }
 
-    /// Answer the page of the Kubiq agent (`D322`).
+    /// Answer the page of the Kubiq agent (`D329`).
     pub(super) fn open_kubiq_agent(&mut self, client: ClientId, start: bool) {
         let (project_id, error) = match self.projects.system() {
             Ok((project, replies)) => {
@@ -992,7 +992,7 @@ impl Coordinator {
     }
 
     /// Start or bring back the agent that a mission's runner asked for, give it its prompt, and tell
-    /// the mission how it went (`D320`).
+    /// the mission how it went (`D327`).
     pub(super) fn launch_mission_agent(&mut self, client: ClientId, launch: Launch) {
         let (project, mission, id) = (launch.project, launch.mission, launch.id);
         let outcome = match self.start_mission_agent(client, &launch) {

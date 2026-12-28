@@ -368,7 +368,7 @@ fn handle(
     }
 
     // A call that names another project is resolved by the run loop, so it waits on a thread of its
-    // own. The handler then runs with the facts of that project (`D321`).
+    // own. The handler then runs with the facts of that project (`D328`).
     if method == "tools/call"
         && let Some(found) = super::cross::named(spec.name, &params, facts.reach)
     {
@@ -1362,7 +1362,7 @@ mod tests {
     }
 
     /// Only an agent over every project is offered `project`, and a narrower one that gives it is
-    /// refused: its own board never answers for another one (`D321`).
+    /// refused: its own board never answers for another one (`D328`).
     #[test]
     fn the_project_argument_is_for_an_agent_over_every_project() {
         let offered = |reach| {
@@ -1513,7 +1513,7 @@ mod tests {
     }
 
     /// `kubiq mcp-tool` against this listener: it lists, shows and calls, and it says why it cannot
-    /// (`D326`).
+    /// (`D333`).
     #[test]
     fn the_command_line_calls_the_tools_of_the_run() {
         let (serving, _hub, _host) = running_with_work();

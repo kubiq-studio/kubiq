@@ -42,7 +42,7 @@ only in someone's shell history does not exist.
 | `kubiq --serve=<addr>` | Same, on a chosen address — a bare port, an `ip:port`, or an ip on the default port |
 | `kubiq --bind <addr>` | The address to listen on, on its own or refining a `--serve` value |
 | `kubiq --port <n>` | The port to listen on, likewise |
-| `kubiq mcp-tool [<server>[.<tool>] ['<json>']]` | List, show or call the Kubiq tools of a run. Only an agent whose definition names `kubiq-cli` can use it, from its own shell (`D326`) |
+| `kubiq mcp-tool [<server>[.<tool>] ['<json>']]` | List, show or call the Kubiq tools of a run. Only an agent whose definition names `kubiq-cli` can use it, from its own shell (`D333`) |
 
 **A served run opens no window.** It is the machine's host, not a copy of the interface. It keeps
 its terminal, logs to standard error like `just dev`, and runs until stopped. It takes no part in

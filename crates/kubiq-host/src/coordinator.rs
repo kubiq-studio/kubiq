@@ -538,11 +538,11 @@ struct Coordinator {
     /// The projects each window holds, from [`Message::ProjectsHeld`].
     held_projects: HashMap<ClientId, Vec<ProjectId>>,
     /// The session of each window and the saved remotes that serve its projects, from the same
-    /// message. What the host needs to start an agent for the window (`D320`).
+    /// message. What the host needs to start an agent for the window (`D327`).
     window_facts: HashMap<ClientId, (SessionId, Vec<(ProjectId, String)>)>,
-    /// The projects that the user let an agent open or create, until the window has them (`D321`).
+    /// The projects that the user let an agent open or create, until the window has them (`D328`).
     proposed: Vec<cross::Proposed>,
-    /// The reads for the Info panel that run now, one for each agent (`D328`).
+    /// The reads for the Info panel that run now, one for each agent (`D335`).
     inspections: HashMap<AgentId, std::thread::JoinHandle<()>>,
     /// What runs the calls that the user accepted for another project.
     cross: crate::mcp::CrossReach,
@@ -5129,7 +5129,7 @@ impl Coordinator {
                 self.sql.writes.decide(ask_id, &outcome);
                 self.store_mcp.writes.decide(ask_id, &outcome);
                 // An agent's action is told to it as a result, so its card adds no answer to the
-                // batch's own prose (`D319`).
+                // batch's own prose (`D326`).
                 self.crew.edit(ask_id, &outcome);
                 let outcome = match self.crew.decide(ask_id, crate::crew::choice(&outcome)) {
                     true => kubiq_proto::ask::AskOutcome::Chat,
@@ -16008,7 +16008,7 @@ mod tests {
     }
 
     /// A parent and its child need no approval. The message is a turn of its own, names its sender,
-    /// and waits while the reader works (`D319`).
+    /// and waits while the reader works (`D326`).
     #[test]
     fn a_message_to_a_child_arrives_between_its_turns() {
         use crate::mcp::agents::Act;
@@ -16069,7 +16069,7 @@ mod tests {
     }
 
     /// At the limit of a budget the family gets no message and no new agent. The user allows one more
-    /// budget, or stops the family (`D323`).
+    /// budget, or stops the family (`D330`).
     #[test]
     fn a_used_up_budget_holds_the_family_until_the_user_decides() {
         use crate::mcp::agents::Act;
@@ -16441,7 +16441,7 @@ done
     }
 
     /// A mission's agents are started, prompted and connected by the code of the agents that work
-    /// with other agents (`D320`).
+    /// with other agents (`D327`).
     #[cfg(unix)]
     #[test]
     fn a_missions_agents_are_a_family_with_one_mailbox() {
@@ -16649,7 +16649,7 @@ done
     }
 
     /// A read of another open project runs at once. A write runs when the user accepts, and again
-    /// while the lease lasts. It ends with the project (`D321`).
+    /// while the lease lasts. It ends with the project (`D328`).
     #[test]
     fn a_call_in_another_project_reads_at_once_and_writes_with_a_card() {
         use crate::mcp::catalogue::MANAGE_KUBIQ_TASKS;
@@ -16704,7 +16704,7 @@ done
     }
 
     /// The first use makes the system project and the definition. No agent is offered the project,
-    /// nobody can forget it, and a start needs the window to hold it (`D322`).
+    /// nobody can forget it, and a start needs the window to hold it (`D329`).
     #[cfg(unix)]
     #[test]
     fn the_kubiq_agent_gets_a_project_and_a_definition_at_its_first_use() {
@@ -16805,7 +16805,7 @@ done
     }
 
     /// A proposal needs the user each time. The agent hears when the window has the project, and
-    /// the new project has its first tasks (`D321`).
+    /// the new project has its first tasks (`D328`).
     #[test]
     fn a_proposed_project_opens_behind_and_the_agent_hears_it() {
         use crate::mcp::agents::Act;
@@ -16876,7 +16876,7 @@ done
     }
 
     /// The data of another project needs the approval also for a read, and a change goes straight
-    /// to its own dialog (`D324`).
+    /// to its own dialog (`D331`).
     #[test]
     fn a_read_of_another_projects_database_waits_for_the_user() {
         use crate::mcp::catalogue::{KUBIQ_SQL_READ, KUBIQ_SQL_WRITE};
@@ -16907,7 +16907,7 @@ done
     }
 
     /// A project behind a drone answers with what is on this machine. Its files are not here, and
-    /// an agent starts there only while the window is connected (`D325`).
+    /// an agent starts there only while the window is connected (`D332`).
     #[test]
     fn a_project_on_another_machine_answers_what_is_here() {
         use crate::mcp::agents::Act;

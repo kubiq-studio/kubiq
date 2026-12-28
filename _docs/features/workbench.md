@@ -1839,22 +1839,22 @@ extending one that is ticked can un-mention it.
 through the `project-info` MCP server. The hint says so in one line. The flag is read forward from
 the opened definition, so a save never clears it.
 
-**An `Agents it can see` row sits under it** (`D318`): `Family`, `Project` or `Open projects`. It
+**An `Agents it can see` row sits under it** (`D325`): `Family`, `Project` or `Open projects`. It
 writes `AgentDefinition::reach`, which says what a run reads through the `kubiq-agents` MCP server.
 The server itself is a tick in the MCPs panel. A project definition is not offered `Open projects`.
 `Open projects` also gives the run `kubiq-projects`, and a `project` argument on the tasks, wiki, documents,
-`project-info` and tests servers that it has (`D321`). It reads each open project at once. The user approves each write
+`project-info` and tests servers that it has (`D328`). It reads each open project at once. The user approves each write
 there, and each proposal to open or to create a project. An accepted project opens behind the one on
 screen (`AppState::open_project_behind`, `app/projects.rs`), and connects to its machine if it runs on another one.
 The SQL and storage servers take the argument too. The user approves the reads there, and each change shows its
-**Apply** dialog with the name of the project (`D324`). A project on another machine answers with its board, wiki
-and connections, and not with its files (`D325`).
+**Apply** dialog with the name of the project (`D331`). A project on another machine answers with its board, wiki
+and connections, and not with its files (`D332`).
 
-**The `Command line` server is a tick in the MCPs panel** (`kubiq-cli`, `D326`). A script or a subagent of the run can
+**The `Command line` server is a tick in the MCPs panel** (`kubiq-cli`, `D333`). A script or a subagent of the run can
 then call the Kubiq tools with `"$KUBIQ_CLI" mcp-tool`. The tick puts an access token in the environment of the
 agent, and the description of the server says so. No definition has it by default.
 
-**An `Agents it can start` row sits under it** (`D319`). It is a checklist of the other definitions in
+**An `Agents it can start` row sits under it** (`D326`). It is a checklist of the other definitions in
 scope, and it writes `AgentDefinition::delegates`. A run may ask to start an agent of a ticked
 definition through the `kubiq-agents` MCP server. The user approves each start. The hint says to tick
 that server in the MCPs panel. A saved id that no definition in scope has keeps a ticked row that says
@@ -1862,7 +1862,7 @@ that server in the MCPs panel. A saved id that no definition in scope has keeps 
 (`state/new_agent.rs`) builds the rows, `AppState::toggle_new_agent_delegate` (`app/new_agent.rs`)
 writes a tick, and `delegates_button` (`ui/new_agent.rs`) draws the row.
 
-**A `Token budget` row sits under it** (`D323`). It writes `AgentDefinition::token_budget`. The list has
+**A `Token budget` row sits under it** (`D330`). It writes `AgentDefinition::token_budget`. The list has
 `No limit` and seven sizes from 1M to 100M. A definition file can hold another number, and the list then
 shows that one too.
 

@@ -108,7 +108,7 @@ Retry sends that prompt again. Otherwise the error came from another request, an
 
 **Quota rings show what each login has left.** The store holds one quota reading for each harness and identity pair, shared by every agent that runs as that identity. Four agents on one login are one entry and one `QueryQuota`. An agent row draws a small `kit::quota_ring` beside its harness icon. The right column starts with a *Limits* block: one ring, the entry's name as Settings writes it, and the readings of the two windows the ring draws, the outer one first. `AppState::control_logins` is the list: each harness entry on offer (installed, not hidden, signed in where it is a named one), then any other login a listed agent runs on. An entry whose harness reports no quota or that has no reading has no line, and the block is absent when no line is left. The poll asks the host for each of these logins that has no reading and no question in flight, and only for harnesses that can be probed. The first ask takes the host's cached reading. A reading or an error that is ten minutes old asks the provider again (`StatsState::quota_due`), so the ring of an idle login moves too. `ConversationStarted` asks the same way for named identities.
 
-**Kubiq agent is the chat of one agent over every open project (`D322`).** The first time that the
+**Kubiq agent is the chat of one agent over every open project (`D329`).** The first time that the
 page opens, the host makes a project for the agent, `Kubiq`, in `<config root>/kubiq-agent/`. No
 list shows that project: not the rail, the picker, *All projects* or the *Open projects* tile. With
 no agent, the page offers **Start the Kubiq agent**. The start writes the global definition `Kubiq`
@@ -118,7 +118,7 @@ conversation, so its menu, its approval cards and its restore after a restart ar
 Its row is in *Running agents*, under `Kubiq`, and a click on its name opens the page. One window at
 a time has the agent. In another window the page offers **Go to it**. **Its tasks** and **Its wiki**, at
 the end of the tab strip, open the board and the wiki that the agent writes for itself. Another mode
-shows the project of the user again (`D329`). With isolation off, only the
+shows the project of the user again (`D336`). With isolation off, only the
 prompt of the agent keeps it away from the files of other projects.
 
 **The right column shows the projects and the activity.** A project block has the colour dot, the

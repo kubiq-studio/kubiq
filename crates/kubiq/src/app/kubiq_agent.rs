@@ -1,10 +1,10 @@
-//! The Kubiq agent: one agent over every open project, on a page of the Dashboard (`D322`).
+//! The Kubiq agent: one agent over every open project, on a page of the Dashboard (`D329`).
 //!
 //! It is an ordinary conversation of the **system project**, which the host makes at the first use
 //! and which no list shows. The first chat tab of that project holds it, so a restart brings it back
 //! as it brings back any chat. The window holds the project beside the ones it lists
 //! ([`crate::state::windows::WindowSlot::system`]) and points at it only for its board and its wiki
-//! (`D329`).
+//! (`D336`).
 
 use super::*;
 use crate::state::windows::WindowSlot;

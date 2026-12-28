@@ -32,10 +32,10 @@ pub struct WindowSlot {
     pub projects: Vec<ProjectId>,
     /// Which of `projects` the window is currently pointed at.
     pub active: usize,
-    /// The project of the Kubiq agent, when this window holds it (`D322`). It is not one of
+    /// The project of the Kubiq agent, when this window holds it (`D329`). It is not one of
     /// `projects`, so no list draws it.
     pub system: Option<ProjectId>,
-    /// The window points at [`Self::system`], for its board or its wiki (`D329`). `active` keeps
+    /// The window points at [`Self::system`], for its board or its wiki (`D336`). `active` keeps
     /// the project to go back to.
     pub on_system: bool,
 }
