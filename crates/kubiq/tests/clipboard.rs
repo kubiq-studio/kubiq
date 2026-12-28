@@ -10,6 +10,9 @@
 //! order against a live focus tree, and it is compile-checked and exercised by hand rather than
 //! asserted — the state side of the gesture is what every one of these pins.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;

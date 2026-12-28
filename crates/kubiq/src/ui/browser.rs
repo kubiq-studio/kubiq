@@ -59,7 +59,7 @@ gpui::actions!(
 /// The address field's keys, bound for the bar and for the input inside it — the navigator's
 /// device, for its reason (the input binds the same keys one node deeper).
 pub fn key_bindings() -> Vec<KeyBinding> {
-    fn both<A: gpui::Action + Clone>(key: &str, action: A) -> [KeyBinding; 2] {
+    fn both<A: gpui::Action + Clone>(key: &'static str, action: A) -> [KeyBinding; 2] {
         [
             KeyBinding::new(key, action.clone(), Some(CONTEXT)),
             KeyBinding::new(key, action, Some(FIELD_CONTEXT)),
@@ -82,19 +82,19 @@ pub fn key_bindings() -> Vec<KeyBinding> {
 /// everywhere else. A shifted digit or sign arrives as the character it types (⇧⌘= as `cmd-+`
 /// on a US layout) or as the key with shift, depending on the layout, so both spellings are bound.
 fn tab_bindings() -> Vec<KeyBinding> {
-    fn bind<A: gpui::Action>(key: &str, action: A) -> KeyBinding {
-        KeyBinding::new(&format!("secondary-{key}"), action, Some(TAB_CONTEXT))
+    fn bind<A: gpui::Action>(key: &'static str, action: A) -> KeyBinding {
+        KeyBinding::new(key, action, Some(TAB_CONTEXT))
     }
     vec![
-        bind("shift-=", BrowserZoomIn),
-        bind("+", BrowserZoomIn),
-        bind("shift-+", BrowserZoomIn),
-        bind("shift--", BrowserZoomOut),
-        bind("_", BrowserZoomOut),
-        bind("shift-0", BrowserZoomReset),
-        bind(")", BrowserZoomReset),
-        bind("r", BrowserReload),
-        bind("shift-r", BrowserHardReload),
+        bind(crate::ui::secondary!("shift-="), BrowserZoomIn),
+        bind(crate::ui::secondary!("+"), BrowserZoomIn),
+        bind(crate::ui::secondary!("shift-+"), BrowserZoomIn),
+        bind(crate::ui::secondary!("shift--"), BrowserZoomOut),
+        bind(crate::ui::secondary!("_"), BrowserZoomOut),
+        bind(crate::ui::secondary!("shift-0"), BrowserZoomReset),
+        bind(crate::ui::secondary!(")"), BrowserZoomReset),
+        bind(crate::ui::secondary!("r"), BrowserReload),
+        bind(crate::ui::secondary!("shift-r"), BrowserHardReload),
     ]
 }
 

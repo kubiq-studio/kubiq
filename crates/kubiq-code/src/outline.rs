@@ -266,7 +266,7 @@ impl Source<'_> {
         let mut matches = cursor.matches(query, root, self.bytes);
         while let Some(m) = matches.next() {
             let capture = |wanted: fn(&str) -> bool| {
-                m.captures
+                m.captures()
                     .iter()
                     .find(|c| wanted(names[c.index as usize]))
                     .map(|c| (c.node, names[c.index as usize]))
@@ -918,7 +918,7 @@ fn constant_when(constant: bool) -> DefKind {
 }
 
 /// The kind of the declaration whose body holds a node directly.
-fn container(node: Node) -> Option<&'static str> {
+fn container<'a>(node: Node<'a>) -> Option<&'a str> {
     Some(node.parent()?.parent()?.kind())
 }
 

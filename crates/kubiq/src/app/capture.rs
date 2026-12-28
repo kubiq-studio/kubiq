@@ -21,15 +21,28 @@
 //! `Send` and RGBA bytes are. Where the platform has a prompt (macOS, Wayland),
 //! `screen_capture_sources()` is the prompt.
 //!
+//! **A build on GPUI Fast captures nothing** (feature `gpui-fast`, `D340`): that engine has no
+//! screen-capture API, and its `render_to_image` stays behind `test-support` because the vendored
+//! patch covers the stock engine only. [`AVAILABLE`] takes the control away there.
+//!
 //! Nothing crosses the bus. The pixels land in `open_untitled_image`, the tab the clipboard
 //! already shares, and are saved by the untitled path that exists.
 
+// A build on GPUI Fast keeps the decoders below and has no caller for them.
+#![cfg_attr(feature = "gpui-fast", allow(dead_code))]
+
+#[cfg(not(feature = "gpui-fast"))]
 use std::rc::Rc;
 use std::time::Instant;
 
 use image::RgbaImage;
 
 use super::*;
+
+/// Whether the engine of this build can render a window to a picture. The test platform of GPUI Fast
+/// can, and its release build cannot.
+pub(crate) const AVAILABLE: bool =
+    cfg!(any(not(feature = "gpui-fast"), feature = "gpui-fast-test"));
 
 /// How long a webview snapshot may take before the capture gives up on composing it and asks the
 /// operating system for the window instead.
@@ -39,11 +52,11 @@ const SNAPSHOT_WAIT: Duration = Duration::from_secs(3);
 type Then = fn(&mut AppState, Option<Vec<u8>>, &mut Context<AppState>);
 
 impl AppState {
-    /// Whether the capture control is offered in this window: the setting. Off removes the
+    /// Whether the capture control is offered in this window: the engine and the setting. Off removes the
     /// button, the tooltip and the keystroke together — the handler below is a no-op where this
     /// is false. The render route needs nothing of the platform, so nothing else is asked.
     pub fn capture_offered(&self, _cx: &App) -> bool {
-        self.workbench.settings.ui.capture_enabled
+        AVAILABLE && self.workbench.settings.ui.capture_enabled
     }
 
     /// Photograph this window into a dirty untitled tab.
@@ -154,6 +167,7 @@ impl AppState {
 
     /// The operating system's route: one frame of the window's display, cropped to the window.
     /// The fallback for [`Self::shoot_window`]; `then` is called exactly once, like there.
+    #[cfg(not(feature = "gpui-fast"))]
     fn shoot_display(&mut self, window: &mut Window, cx: &mut Context<Self>, then: Then) {
         if !cx.is_screen_capture_supported() {
             tracing::warn!("window capture failed: the platform offers no screen capture");
@@ -194,16 +208,29 @@ impl AppState {
         })
         .detach();
     }
+
+    /// GPUI Fast has no route to the display.
+    #[cfg(feature = "gpui-fast")]
+    fn shoot_display(&mut self, _window: &mut Window, cx: &mut Context<Self>, then: Then) {
+        tracing::warn!("window capture failed: GPUI Fast offers no screen capture");
+        then(self, None, cx);
+    }
 }
 
 /// The last frame of the window, rendered again off the screen at device pixels. It is
 /// premultiplied, and a webview is a hole in it.
+#[cfg(any(not(feature = "gpui-fast"), feature = "gpui-fast-test"))]
 pub(super) fn scene(window: &Window) -> Result<RgbaImage, String> {
     match window.render_to_image() {
         Ok(base) if base.width() > 0 && base.height() > 0 => Ok(base),
         Ok(_) => Err("the window has not been painted".into()),
         Err(error) => Err(format!("{error:#}")),
     }
+}
+
+#[cfg(all(feature = "gpui-fast", not(feature = "gpui-fast-test")))]
+pub(super) fn scene(_window: &Window) -> Result<RgbaImage, String> {
+    Err("GPUI Fast renders no window to a picture".into())
 }
 
 /// These parts of a [`scene`] in one picture, each where it stands, flattened onto `bg`. The
@@ -300,6 +327,7 @@ pub(super) fn encode_png(img: &RgbaImage) -> Option<Vec<u8>> {
 }
 
 /// The platform half: first frame off the window's display, cropped and encoded.
+#[cfg(not(feature = "gpui-fast"))]
 async fn decode_window_png(
     sources: &[Rc<dyn gpui::ScreenCaptureSource>],
     bounds: gpui::Bounds<gpui::Pixels>,
@@ -393,6 +421,7 @@ fn frame_rgba(frame: &objc2_core_video::CVImageBuffer) -> Option<(Vec<u8>, u32, 
 /// The window's display, by id — or the first source where the window names no display.
 /// A source id that matches nothing still captures: the crop clamps to the frame, so a
 /// wrong display reads as a cropped picture rather than a failure.
+#[cfg(not(feature = "gpui-fast"))]
 fn pick_display(
     sources: &[Rc<dyn gpui::ScreenCaptureSource>],
     display: Option<gpui::DisplayId>,

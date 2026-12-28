@@ -5,6 +5,9 @@
 //! platform's own folder dialog through `cx.prompt_for_paths` — nothing this suite can answer
 //! headless. The menu's own row order covers it instead.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use chrono::Utc;
 use gpui::{AppContext as _, Entity, TestAppContext, WindowHandle};
 use gpui_component::Root;

@@ -203,7 +203,7 @@ fn outline_capture() {
             buffer.range_to_bounds(&(at..at + 4)).map(|b| b.center())
         })
         .expect("the word is on screen");
-    let secondary = gpui::Modifiers::secondary_key();
+    let secondary = fx.cx.update(|cx| gpui::Modifiers::secondary_key(cx));
     for event in [
         gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
             position: point,

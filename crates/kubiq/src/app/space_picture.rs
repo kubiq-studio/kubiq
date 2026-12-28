@@ -105,6 +105,9 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Shot, String> {
+        if !super::CAPTURE_AVAILABLE {
+            return Err("This build of Kubiq runs on GPUI Fast, which has no window capture. No picture is possible.".into());
+        }
         if !self.capture_offered(cx) {
             return Err("The window capture is off in the settings of Kubiq. No picture is possible until the user turns it on.".into());
         }

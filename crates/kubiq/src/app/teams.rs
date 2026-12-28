@@ -181,14 +181,15 @@ impl AppState {
     /// instead (scroll up zooms in).
     pub fn wheel_teams(
         &mut self,
-        event: &gpui::ScrollWheelEvent,
+        event: &gpui::ScrollEvent,
         line_height: gpui::Pixels,
         cx: &mut Context<Self>,
     ) {
         let delta = event.delta.pixel_delta(line_height);
         let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
+        let zooms = event.modifiers.secondary(cx) || event.modifiers.control;
         if let Some(graph) = self.teams_mut(cx) {
-            if event.modifiers.secondary() || event.modifiers.control {
+            if zooms {
                 let at = graph.in_frame((f32::from(event.position.x), f32::from(event.position.y)));
                 graph.zoom_at((dy * 0.01).exp(), at);
             } else if event.modifiers.shift && dx == 0.0 {

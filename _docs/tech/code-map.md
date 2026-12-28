@@ -934,50 +934,51 @@ crates/kubiq/src/
 │   │   ├── overview.rs
 │   │   └── threads.rs
 │   ├── connect.rs
-│   └── spaces/
-│       ├── canvas/
-│       │   ├── draw.rs
-│       │   ├── edges.rs
-│       │   ├── mod.rs
-│       │   └── node.rs
-│       ├── kit/
-│       │   ├── cards.rs
-│       │   ├── diff.rs
-│       │   ├── meter.rs
-│       │   ├── mod.rs
-│       │   ├── parts.rs
-│       │   ├── steps.rs
-│       │   ├── tests.rs
-│       │   └── timeline.rs
-│       ├── agent.rs
-│       ├── code.rs
-│       ├── dev.rs
-│       ├── docks.rs
-│       ├── element.rs
-│       ├── html.rs
-│       ├── hub.rs
-│       ├── library.rs
-│       ├── limits.rs
-│       ├── manifest.rs
-│       ├── metrics.rs
-│       ├── mod.rs
-│       ├── overlay.rs
-│       ├── panels.rs
-│       ├── results.rs
-│       ├── running.rs
-│       ├── settings.rs
-│       ├── shell.rs
-│       ├── stats.rs
-│       ├── surface.rs
-│       ├── tone.rs
-│       ├── view.rs
-│       ├── checks.rs
-│       ├── tsx.rs
-│       ├── places.rs
-│       ├── pick.rs
-│       ├── setup.rs
-│       ├── step.rs
-│       └── front.rs
+│   ├── spaces/
+│   │   ├── canvas/
+│   │   │   ├── draw.rs
+│   │   │   ├── edges.rs
+│   │   │   ├── mod.rs
+│   │   │   └── node.rs
+│   │   ├── kit/
+│   │   │   ├── cards.rs
+│   │   │   ├── diff.rs
+│   │   │   ├── meter.rs
+│   │   │   ├── mod.rs
+│   │   │   ├── parts.rs
+│   │   │   ├── steps.rs
+│   │   │   ├── tests.rs
+│   │   │   └── timeline.rs
+│   │   ├── agent.rs
+│   │   ├── code.rs
+│   │   ├── dev.rs
+│   │   ├── docks.rs
+│   │   ├── element.rs
+│   │   ├── html.rs
+│   │   ├── hub.rs
+│   │   ├── library.rs
+│   │   ├── limits.rs
+│   │   ├── manifest.rs
+│   │   ├── metrics.rs
+│   │   ├── mod.rs
+│   │   ├── overlay.rs
+│   │   ├── panels.rs
+│   │   ├── results.rs
+│   │   ├── running.rs
+│   │   ├── settings.rs
+│   │   ├── shell.rs
+│   │   ├── stats.rs
+│   │   ├── surface.rs
+│   │   ├── tone.rs
+│   │   ├── view.rs
+│   │   ├── checks.rs
+│   │   ├── tsx.rs
+│   │   ├── places.rs
+│   │   ├── pick.rs
+│   │   ├── setup.rs
+│   │   ├── step.rs
+│   │   └── front.rs
+│   └── engine.rs
 ├── lib.rs
 ├── theme.rs
 ├── web_export/
@@ -1916,6 +1917,7 @@ the documents in its row.
 | `crates/kubiq/src/ui/document.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md) |
 | `crates/kubiq/src/ui/editor.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md), [`components.md`](./components.md) |
 | `crates/kubiq/src/ui/empty.rs` | [`features/workbench.md`](../features/workbench.md) |
+| `crates/kubiq/src/ui/engine.rs` | [`ui-and-design.md`](./ui-and-design.md) |
 | `crates/kubiq/src/ui/explorer.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md), [`ui-and-design.md`](./ui-and-design.md) |
 | `crates/kubiq/src/ui/feedback.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
 | `crates/kubiq/src/ui/file_dialog.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md), [`inbox/completed/web-panel-phase6.md`](../inbox/completed/web-panel-phase6.md), [`components.md`](./components.md), [`wip/kb.md`](../wip/kb.md) |

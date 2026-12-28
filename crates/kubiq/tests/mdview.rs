@@ -1,6 +1,9 @@
 //! The markdown view entity over a shared buffer: an edit to the buffer reaches the block table one
 //! debounce later, and a block commit writes the buffer, which the same debounce then reparses.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

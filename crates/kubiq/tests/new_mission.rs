@@ -3,6 +3,9 @@
 //! brief, the initial plan and the driver — then closes the dialog. The host does the rest
 //! (`crates/kubiq-host/tests/mission.rs`).
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

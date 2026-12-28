@@ -1,6 +1,9 @@
 //! API mode's interface state: the tab's key, the environments merged over the sources, the form and
 //! the text over `edit`, a late answer, and the wire of one tab in a real window.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

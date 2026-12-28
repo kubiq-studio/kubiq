@@ -6,6 +6,9 @@
 //! without drawing one. The module-level tests inside `state/a2ui/{value,eval,svg,path}.rs` cover
 //! each piece on its own; what is here is the seams between them, and the fixtures the page ships.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -1489,7 +1492,8 @@ struct Probed {
     measured: usize,
     /// How wide it came out, in whole pixels.
     width: usize,
-    /// The least address of the stack that its parts ran at.
+    /// The least address of the stack that its parts ran at. [`probed`] makes it the depth below
+    /// the start of the thread.
     stack: usize,
 }
 
@@ -1516,13 +1520,6 @@ fn probe(measured: usize) {
 /// A leaf that counts how many times it is measured, and marks how deep the stack is in each phase
 /// of a frame.
 struct Probe;
-
-impl gpui::IntoElement for Probe {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 
 impl gpui::Element for Probe {
     type RequestLayoutState = ();
@@ -1616,16 +1613,24 @@ fn probed(surface: Value) -> Probed {
     })]);
     let run = std::thread::Builder::new().stack_size(256 << 20);
     let run = run.spawn(move || {
+        let top = 0u8;
         let mut cx = TestAppContext::single();
         let drawn = Drawn::open(&mut cx);
         drawn.show(&mut cx, &surface);
         PROBED.set(NOTHING);
         drawn
             .window
-            .update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+            .update(&mut cx, |_, window, cx| {
+                // The cost of a whole frame. GPUI Fast skips what did not change.
+                window.refresh();
+                window.draw(cx).clear(cx)
+            })
             .expect("the window is open");
         cx.quit();
-        PROBED.get()
+        // Each surface runs on a thread of its own, so an address says something only within it.
+        let mut seen = PROBED.get();
+        seen.stack = (&raw const top as usize).saturating_sub(seen.stack);
+        seen
     });
     run.expect("a thread").join().expect("no panic")
 }
@@ -1667,7 +1672,7 @@ fn nested_containers_cost_a_step_each() {
 fn the_deepest_surface_fits_the_stack() {
     for kinds in NESTS {
         let (few, many) = (kinds.len() * 2, kinds.len() * 4);
-        let used = probed(nest(kinds, few)).stack - probed(nest(kinds, many)).stack;
+        let used = probed(nest(kinds, many)).stack - probed(nest(kinds, few)).stack;
         let level = used / (many - few);
         assert!(level < 48 << 10, "{kinds:?}: {level} bytes for a level");
     }
@@ -1723,7 +1728,7 @@ fn the_marks_of_a_chart_are_one_layer(cx: &mut TestAppContext) {
     registry::register(&[("TestBoxes", |_| {
         let ink =
             |bounds: gpui::Bounds<gpui::Pixels>, _, window: &mut Window, _: &mut gpui::App| {
-                window.paint_layer(bounds, |window| {
+                kubiq::ui::engine::paint_layer(window, bounds, |window| {
                     // A dot is two boxes.
                     for at in 0..MARKS * 2 {
                         let place = gpui::point(gpui::px((at * 7 % 300) as f32), gpui::px(9.));

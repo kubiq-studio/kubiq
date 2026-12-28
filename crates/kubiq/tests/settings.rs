@@ -5,6 +5,9 @@
 //! trip is asserted over the bus rather than over `decode`/`encode`: a toggle writes `SetSettings`
 //! on the Host layer, and the checkbox shows whatever the host answers, not a local default.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

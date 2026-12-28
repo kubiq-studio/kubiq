@@ -1,6 +1,9 @@
 //! The pull requests of the project providers in a window: the head that a write is about, the
 //! confirmations, and the review draft.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 #[path = "work_demo/desk.rs"]
 mod desk;
 #[path = "work_demo/mod.rs"]

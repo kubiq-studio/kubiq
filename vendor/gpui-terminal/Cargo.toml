@@ -8,9 +8,14 @@ repository = "https://github.com/zortax/gpui-terminal"
 authors = ["Leonard Seibold <git[@]zrtx.de"]
 publish = false
 
+[features]
+# Build on GPUI Fast instead of GPUI. `crates/kubiq` turns it on with its own feature.
+gpui-fast = ["dep:gpui-fast"]
+
 [dependencies]
 # The same source Kubiq builds against, so the two share one gpui.
-gpui = { package = "gpui-pre", version = "=0.3.8" }
+gpui = "=0.3.0"
+gpui-fast = { package = "gpui-fast", version = "=0.1.25", optional = true }
 alacritty_terminal = "0.26"
 anyhow = "1"
 parking_lot = "0.12"

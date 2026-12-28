@@ -2,6 +2,9 @@
 //! connection, its pages as subtabs. An Admin row opens the tab on its page and reuses the tab
 //! that is open. A tab restored without its state opens on the page a saved layout named.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

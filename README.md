@@ -65,7 +65,7 @@ just verify   # check, clippy, test, docs-lint
 just          # list every recipe
 ```
 
-GPUI is pulled from git, so the first build compiles Zed's rendering stack from source. Expect it to
+GPUI comes from crates.io, and the first build compiles Zed's rendering stack from source. Expect it to
 take a while.
 
 ## Documentation

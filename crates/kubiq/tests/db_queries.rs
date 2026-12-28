@@ -2,6 +2,9 @@
 //! tab on the query facet, the connection picker updates the cache, a file with no cached
 //! connection asks on its first Run, and the old `DbSql` drafts move into the store once.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;

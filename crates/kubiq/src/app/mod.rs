@@ -1676,6 +1676,7 @@ mod boot;
 pub mod browser;
 pub mod canvas;
 mod capture;
+pub(crate) use capture::AVAILABLE as CAPTURE_AVAILABLE;
 mod catalog;
 mod chat;
 mod clipboard;
@@ -1929,7 +1930,7 @@ pub fn install_key_bindings(cx: &mut App) {
         gpui::KeyBinding::new("cmd-alt-k", ToggleBookmark, Some("Workbench")),
         gpui::KeyBinding::new("cmd-k", OpenNavigator, Some("Workbench")),
         gpui::KeyBinding::new("cmd-enter", SubmitSearch, Some("Workbench")),
-        gpui::KeyBinding::new("secondary-r", RefreshScreen, Some("Workbench")),
+        gpui::KeyBinding::new(crate::ui::secondary!("r"), RefreshScreen, Some("Workbench")),
         // Ctrl+R in a terminal is the shell's history search, so the terminal keeps it.
         gpui::KeyBinding::new("ctrl-r", gpui::NoAction, Some(gpui_terminal::KEY_CONTEXT)),
         // Focus mode for a chat panel. Not bound by the library or the terminal at this depth.
@@ -2128,22 +2129,21 @@ pub fn boot_theme() -> ThemeId {
 /// The project comes with it: a project is open in one window at a time, so the new window takes it
 /// from whichever window held it, and that window is left showing nothing.
 ///
-/// Deferred a turn, and that is not a nicety. Every caller is a click inside the window that holds
-/// the project — the project menu's "open in a new window", the all-projects screen's — so that
-/// window's `AppState` is leased for the duration of the listener, and the hand-off in
-/// [`open_window`] updates the very same entity: `cannot update kubiq::app::AppState while it is
-/// already being updated`, which is a panic, not a warning. The defer runs once the update that
-/// asked has finished and the lease is back.
+/// Every caller is a click inside the window that holds the project, whose `AppState` is leased for
+/// the duration of the listener. The hand-off updates that same entity, so it runs while the new
+/// window is built, which GPUI does in a later turn. See [`open_window`].
 pub fn open_project_window(project: Option<ProjectId>, cx: &mut App) {
-    cx.defer(move |cx| open_window(project, false, Vec::new(), cx));
+    open_window(project, false, Vec::new(), cx);
 }
 
 /// The first window, which takes a project from the first catalogue that arrives.
 ///
 /// The binary cannot name one: it has not asked the host what exists yet, and the interface may
-/// not look for itself.
+/// not look for itself. A window that is still opening is that window already.
 pub fn open_first_window(cx: &mut App) {
-    open_window(None, true, Vec::new(), cx)
+    if cx.default_global::<Opening>().windows == 0 {
+        open_window(None, true, Vec::new(), cx)
+    }
 }
 
 /// Hand paths from outside the window — the command line, a Finder open, a dock-icon drop — to a
@@ -2173,28 +2173,30 @@ pub fn deliver_paths_to_a_window(paths: Vec<PathBuf>, cx: &mut App) {
         Some(view) => {
             view.update(cx, |state, cx| state.deliver_paths(&paths, cx));
         }
+        None if cx.default_global::<Opening>().windows > 0 => {
+            cx.global_mut::<Opening>().paths.extend(paths);
+        }
         None => open_window(None, true, paths, cx),
     }
 }
 
+/// The windows that GPUI has not built yet, and the paths that wait for one of them.
+///
+/// GPUI builds a window in a later turn. Paths that arrive before that turn find no window, and
+/// without this count each arrival would open one more.
+#[derive(Default)]
+struct Opening {
+    windows: usize,
+    paths: Vec<PathBuf>,
+}
+
+impl Global for Opening {}
+
 fn open_window(project: Option<ProjectId>, adopt: bool, paths: Vec<PathBuf>, cx: &mut App) {
     WindowRegistry::install(cx);
-    // The letter is allocated before the window exists, because the title carries it. Nothing can
-    // register in between — `open_window` builds the `AppState`, which is what registers.
-    let label = WindowRegistry::read(cx).next_label();
-
-    // "Open in a new window" is a move like any other: the window that holds this project lets go
-    // of what is running in it — the panes and the conversations, still running — and the new one
-    // installs them. Taken here rather than in `AppState::for_project`, because the window that
-    // has to let go must do so before `register` takes the row away from it, and the state that
-    // comes back needs the new `AppState` to exist. See `AppState::hand_off_project`.
-    let handed = project
-        .and_then(|project| WindowRegistry::read(cx).holder(project).map(|slot| slot.id))
-        .and_then(|holder| OpenWindows::get(cx, holder))
-        .and_then(|view| {
-            let project = project?;
-            view.update(cx, |state, cx| state.hand_off_project(project, cx))
-        });
+    let opening = cx.default_global::<Opening>();
+    opening.windows += 1;
+    opening.paths.extend(paths);
 
     // Step successive windows down and across, so a new one does not land exactly on its parent.
     let offset = (cx.windows().len() as f32) * 28.0;
@@ -2212,7 +2214,27 @@ fn open_window(project: Option<ProjectId>, adopt: bool, paths: Vec<PathBuf>, cx:
             }),
             ..Default::default()
         },
-        |window, cx| {
+        move |window, cx| {
+            // The letter, the hand-off and the paths are taken here and not where the window is
+            // asked for, so nothing can come between them and the window that receives them.
+            let label = WindowRegistry::read(cx).next_label();
+            tracing::info!("window {label} opened on project {project:?}");
+
+            // "Open in a new window" is a move like any other: the window that holds this project
+            // lets go of what is running in it — the panes and the conversations, still running —
+            // and the new one installs them. Taken before `AppState::for_project`, because the
+            // window that has to let go must do so before `register` takes the row away from it,
+            // and the state that comes back needs the new `AppState` to exist. See
+            // `AppState::hand_off_project`.
+            let handed = project
+                .and_then(|project| WindowRegistry::read(cx).holder(project).map(|slot| slot.id))
+                .and_then(|holder| OpenWindows::get(cx, holder))
+                .and_then(|view| {
+                    let project = project?;
+                    view.update(cx, |state, cx| state.hand_off_project(project, cx))
+                });
+            let paths = std::mem::take(&mut cx.global_mut::<Opening>().paths);
+
             let view = cx.new(|cx| {
                 let mut state = AppState::for_project(project, label, window, cx);
                 state.adopt_on_list = adopt;
@@ -2238,13 +2260,21 @@ fn open_window(project: Option<ProjectId>, adopt: bool, paths: Vec<PathBuf>, cx:
         },
     );
 
-    tracing::info!("window {label} opened on project {project:?}");
-
-    if let Ok(handle) = opened {
-        handle
-            .update(cx, |_, window, _| window.activate_window())
-            .ok();
-    }
+    cx.spawn(async move |cx| {
+        let opened = opened.await;
+        cx.update(|cx| {
+            cx.global_mut::<Opening>().windows -= 1;
+            match opened {
+                Ok(handle) => {
+                    handle
+                        .update(cx, |_, window, _| window.activate_window())
+                        .ok();
+                }
+                Err(error) => tracing::error!("a window did not open: {error:#}"),
+            }
+        })
+    })
+    .detach();
 }
 
 /// ⌘Q, asked before it is obeyed.

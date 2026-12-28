@@ -1000,7 +1000,7 @@ impl Render for MdView {
                     this.close_find(window, cx);
                     cx.stop_propagation();
                 } else if key == "c"
-                    && event.keystroke.modifiers.secondary()
+                    && event.keystroke.modifiers.secondary(cx)
                     && this.selection.copy(cx)
                 {
                     cx.stop_propagation();

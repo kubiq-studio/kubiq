@@ -11,6 +11,9 @@
 //! 4. **The file stays the IDE's**: `reload_file_if_clean` re-reads a clean tab and leaves a dirty
 //!    one, and a viewer that asked for `live_reload` has its on-screen tab re-read on a disk change.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Once;

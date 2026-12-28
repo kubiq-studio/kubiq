@@ -1,6 +1,9 @@
 //! The connect page and the settings of the project providers, against a host end that the test
 //! holds: what each press sends, and where each answer lands.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

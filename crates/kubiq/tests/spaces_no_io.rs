@@ -1,5 +1,8 @@
 //! The interface of spaces does no I/O of its own. The host does it, behind `kubiq_spaces::proto`.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::path::Path;
 
 fn sources(dir: &Path, out: &mut Vec<(String, String)>) {

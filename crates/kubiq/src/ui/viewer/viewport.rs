@@ -10,7 +10,7 @@
 
 use gpui::{
     AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, PinchEvent, Rgba, ScrollDelta, ScrollWheelEvent,
+    MouseMoveEvent, ParentElement, PinchEvent, Rgba, ScrollDelta, ScrollEvent,
     StatefulInteractiveElement, Styled, canvas, div,
 };
 
@@ -71,7 +71,7 @@ pub fn surface(
                 .inset_0()
                 .size_full()
                 .cursor_grab()
-                .on_scroll_wheel(cx.listener(move |this, event: &ScrollWheelEvent, _, cx| {
+                .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
                     cx.stop_propagation();
                     this.zoom_viewport(&key_wheel, wheel_factor(event.delta), event.position, cx);
                 }))
@@ -110,6 +110,8 @@ fn wheel_factor(delta: ScrollDelta) -> f32 {
     let y = match delta {
         ScrollDelta::Pixels(p) => f32::from(p.y),
         ScrollDelta::Lines(p) => p.y * 32.0,
+        #[cfg(feature = "gpui-fast")]
+        ScrollDelta::Pages(p) => p.y * 32.0,
     };
     1.0 + (y / 400.0).clamp(-0.5, 0.5)
 }

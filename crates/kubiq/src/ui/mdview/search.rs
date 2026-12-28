@@ -48,13 +48,13 @@ const KEY_PREDICATE: &str = "MdFind > Input";
 pub fn key_bindings() -> Vec<KeyBinding> {
     vec![
         // `secondary` is Cmd on macOS and Ctrl elsewhere.
-        KeyBinding::new("secondary-f", MdFindOpen, Some("MdView")),
+        KeyBinding::new(crate::ui::secondary!("f"), MdFindOpen, Some("MdView")),
         KeyBinding::new("ctrl-f", MdFindOpen, Some("MdView")),
-        KeyBinding::new("secondary-g", MdFindNext, Some("MdView")),
-        KeyBinding::new("secondary-shift-g", MdFindPrev, Some("MdView")),
+        KeyBinding::new(crate::ui::secondary!("g"), MdFindNext, Some("MdView")),
+        KeyBinding::new(crate::ui::secondary!("shift-g"), MdFindPrev, Some("MdView")),
         KeyBinding::new("f3", MdFindNext, Some("MdView")),
         KeyBinding::new("shift-f3", MdFindPrev, Some("MdView")),
-        KeyBinding::new("secondary-f", MdFindOpen, Some(KEY_PREDICATE)),
+        KeyBinding::new(crate::ui::secondary!("f"), MdFindOpen, Some(KEY_PREDICATE)),
         KeyBinding::new("enter", MdFindNext, Some(KEY_PREDICATE)),
         KeyBinding::new("shift-enter", MdFindPrev, Some(KEY_PREDICATE)),
         KeyBinding::new("escape", MdFindClose, Some(KEY_PREDICATE)),

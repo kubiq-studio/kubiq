@@ -3,6 +3,9 @@
 //! this asserts is that the whole panel draws over every kind of *Needs you* item without
 //! tripping, and that the window holds the snapshot the panel reads.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

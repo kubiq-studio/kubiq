@@ -64,10 +64,10 @@ gpui::actions!(
 /// component library binds at the deepest node and a binding on the panel alone would never be
 /// reached while the caret is in it.
 pub fn key_bindings() -> Vec<KeyBinding> {
-    fn panel<A: gpui::Action>(key: &str, action: A) -> KeyBinding {
+    fn panel<A: gpui::Action>(key: &'static str, action: A) -> KeyBinding {
         KeyBinding::new(key, action, Some(CONTEXT))
     }
-    fn field<A: gpui::Action>(key: &str, action: A) -> KeyBinding {
+    fn field<A: gpui::Action>(key: &'static str, action: A) -> KeyBinding {
         KeyBinding::new(key, action, Some(FIELD_CONTEXT))
     }
     vec![

@@ -72,7 +72,7 @@ gpui::actions!(
 /// **Backspace and Delete are bound too**, because the list needs them when the field is empty. The
 /// handler hands the key back to the field whenever it holds text — see [`remove`].
 pub fn key_bindings() -> Vec<KeyBinding> {
-    fn both<A: gpui::Action + Clone>(key: &str, action: A) -> [KeyBinding; 2] {
+    fn both<A: gpui::Action + Clone>(key: &'static str, action: A) -> [KeyBinding; 2] {
         [
             KeyBinding::new(key, action.clone(), Some(CONTEXT)),
             KeyBinding::new(key, action, Some(FIELD_CONTEXT)),
@@ -83,7 +83,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         both("down", PickerDown),
         both("enter", PickerEnter),
         // Cmd on macOS, Ctrl elsewhere.
-        both("secondary-enter", PickerNewWindow),
+        both(crate::ui::secondary!("enter"), PickerNewWindow),
         both("escape", PickerDismiss),
         both("backspace", PickerBackspace),
         both("delete", PickerDelete),

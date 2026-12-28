@@ -2,6 +2,9 @@
 //! update of one does, what the window answers when the host asks it to draw, and the questions a
 //! figure puts into the composer.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

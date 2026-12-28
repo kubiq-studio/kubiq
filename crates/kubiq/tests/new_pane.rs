@@ -5,6 +5,9 @@
 //! rows, that a shell row spawns a pane running that shell, and that the row past the last shell
 //! reveals the console instead of starting anything.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

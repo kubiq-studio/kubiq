@@ -6,6 +6,19 @@
 //! Screen areas are free functions over the root view rather than views of their own, which keeps
 //! one place — `AppState` — responsible for state and redraws.
 
+/// The keystroke of a key binding with ⌘ on macOS and Ctrl elsewhere: `secondary!("shift-g")`.
+/// GPUI resolves its own `secondary-` only with an `App`, which a table of bindings does not have.
+macro_rules! secondary {
+    ($keys:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $keys)
+        } else {
+            concat!("ctrl-", $keys)
+        }
+    };
+}
+pub(crate) use secondary;
+
 pub mod a2ui;
 pub mod about;
 pub mod acp_capabilities;
@@ -33,6 +46,7 @@ pub mod document;
 pub mod drone_modes;
 pub mod editor;
 pub mod empty;
+pub mod engine;
 pub mod exec;
 pub mod explorer;
 pub mod feedback;

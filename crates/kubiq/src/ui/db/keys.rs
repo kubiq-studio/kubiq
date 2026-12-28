@@ -47,15 +47,15 @@ gpui::actions!(
 
 /// The keys the tabs answer to.
 pub fn key_bindings() -> Vec<KeyBinding> {
-    /// ⌘ on macOS and Ctrl elsewhere, on the table tab and in every field inside it.
-    fn table<A: gpui::Action + Clone>(key: &str, action: A) -> [KeyBinding; 2] {
-        let key = format!("secondary-{key}");
+    /// One key, on the table tab and in every field inside it. `secondary` is ⌘ on macOS and Ctrl
+    /// elsewhere.
+    fn table<A: gpui::Action + Clone>(key: &'static str, action: A) -> [KeyBinding; 2] {
         [
-            KeyBinding::new(&key, action.clone(), Some(TABLE_CONTEXT)),
-            KeyBinding::new(&key, action, Some("DbTable > Input")),
+            KeyBinding::new(key, action.clone(), Some(TABLE_CONTEXT)),
+            KeyBinding::new(key, action, Some("DbTable > Input")),
         ]
     }
-    fn sql<A: gpui::Action + Clone>(key: &str, action: A) -> [KeyBinding; 2] {
+    fn sql<A: gpui::Action + Clone>(key: &'static str, action: A) -> [KeyBinding; 2] {
         [
             KeyBinding::new(key, action.clone(), Some(SQL_CONTEXT)),
             KeyBinding::new(key, action, Some("DbSql > Input")),
@@ -68,9 +68,9 @@ pub fn key_bindings() -> Vec<KeyBinding> {
     binds.extend(sql("ctrl-shift-enter", DbRunAll));
     binds.extend(sql("cmd-.", DbStop));
     binds.extend(sql("ctrl-.", DbStop));
-    binds.extend(table("r", DbTableReload));
-    binds.extend(table("enter", DbTableApply));
-    binds.extend(table("d", DbTableDuplicate));
+    binds.extend(table(crate::ui::secondary!("r"), DbTableReload));
+    binds.extend(table(crate::ui::secondary!("enter"), DbTableApply));
+    binds.extend(table(crate::ui::secondary!("d"), DbTableDuplicate));
     // The grid binds Escape one node deeper than the window does, to clear its selection. A row
     // menu that is up is closed first.
     binds.push(KeyBinding::new(

@@ -88,7 +88,7 @@ pub fn pan_grid(
                 frame.set((f32::from(bounds.origin.x), f32::from(bounds.origin.y), w, h));
                 // No dot is over another one, so all of them are one layer. Without it the scene looks
                 // for the place of each dot among all the others.
-                window.paint_layer(bounds, |window| {
+                crate::ui::engine::paint_layer(window, bounds, |window| {
                     let mut y = pan.1.rem_euclid(step);
                     while y < h {
                         let mut x = pan.0.rem_euclid(step);

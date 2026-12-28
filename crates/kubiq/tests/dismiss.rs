@@ -10,6 +10,9 @@
 //! own surfaces raise, and where it is *mounted* is the other half of what makes a rung in that
 //! list mean anything.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use kubiq::app::{AppState, BusHub, DialogCancel};
 use kubiq::state::new_agent::OpenList;
 use kubiq::state::sink::{ColourField, DroneField};

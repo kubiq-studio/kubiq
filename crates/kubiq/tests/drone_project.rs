@@ -6,6 +6,9 @@
 //! name, colour and origin on it. The bus half of that rule is unit-tested beside `Bus` itself;
 //! what is here is the projection the picker draws from, and the form that writes the origin.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::time::Duration;
 
 use gpui_component::input::InputEvent;

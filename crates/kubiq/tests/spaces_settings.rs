@@ -1,5 +1,8 @@
 //! The switches of spaces in the settings, and the form over `space.toml`: what each one writes.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -7,7 +10,7 @@ use std::time::Duration;
 use chrono::Utc;
 use gpui::{
     AppContext as _, Bounds, Context, Entity, IntoElement, Modifiers, Pixels, Render, ScrollDelta,
-    ScrollWheelEvent, TestAppContext, VisualTestContext, Window, WindowHandle, point, px, size,
+    ScrollEvent, TestAppContext, VisualTestContext, Window, WindowHandle, point, px, size,
 };
 use gpui_component::Root;
 use gpui_component::input::{EditorState, InputEvent};
@@ -406,7 +409,8 @@ impl Shown {
                 break;
             }
             let down = !bounds.is_some_and(|b| b.top() <= px(60.));
-            view.simulate_event(ScrollWheelEvent {
+            view.simulate_event(ScrollEvent {
+                source: Default::default(),
                 position: point(px(300.), px(200.)),
                 delta: ScrollDelta::Pixels(point(px(0.), px(if down { -120. } else { 60. }))),
                 ..Default::default()

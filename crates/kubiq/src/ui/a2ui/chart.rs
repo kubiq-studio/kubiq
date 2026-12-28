@@ -869,11 +869,15 @@ fn axes(
     // still over the one before it.
     let marks = plot.reach();
     match chart.form {
-        Form::Bar => window.paint_layer(marks, |window| bars(chart, &plot, window)),
-        Form::Stacked => window.paint_layer(marks, |window| stack(chart, &plot, window)),
-        Form::Scatter => {
-            window.paint_layer(marks, |window| points(chart, &plot, across, hit, window))
+        Form::Bar => {
+            crate::ui::engine::paint_layer(window, marks, |window| bars(chart, &plot, window))
         }
+        Form::Stacked => {
+            crate::ui::engine::paint_layer(window, marks, |window| stack(chart, &plot, window))
+        }
+        Form::Scatter => crate::ui::engine::paint_layer(window, marks, |window| {
+            points(chart, &plot, across, hit, window)
+        }),
         _ => lines(chart, &plot, hit, window),
     }
 
@@ -1192,7 +1196,7 @@ fn heatmap(
         let at = point(px(left - 8.0), px(y + h / 2.0));
         label(&names[row], at, 1.0, 0.5, window, cx);
         // No cell is over another one, so a row of them is one layer.
-        window.paint_layer(box_at(left, y, width, h), |window| {
+        crate::ui::engine::paint_layer(window, box_at(left, y, width, h), |window| {
             for (index, value) in one.values.iter().enumerate() {
                 let over = box_at(left + index as f32 * w, y, w - gap, h - gap);
                 let ink = match value {

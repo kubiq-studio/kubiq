@@ -147,7 +147,7 @@ pub fn wrap(
         .capture_any_mouse_down(
             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                 if event.button == MouseButton::Left
-                    && event.modifiers.secondary()
+                    && event.modifiers.secondary(cx)
                     && event.modifiers.shift
                     && !event.modifiers.alt
                     && this.code_nav_click(&tab, event.position, window, cx)

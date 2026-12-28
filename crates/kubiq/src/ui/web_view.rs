@@ -19,7 +19,7 @@
 //! anyway. Slots are keyed by window as well as by tab, so one window's frame never hides
 //! another's panels.
 //!
-//! **macOS and Windows only.** `gpui-wry`'s Unix path is unfinished upstream, so everywhere else
+//! **macOS and Windows only.** On Linux `gpui-webview` needs GTK and X11, so everywhere else
 //! [`SUPPORTED`] is `false`, nothing here is compiled, and `app/web_panel.rs` keeps the external
 //! browser that phase 5 shipped.
 
@@ -41,7 +41,7 @@ mod platform {
     use std::collections::HashMap;
 
     use gpui::{App, AppContext as _, Entity, Window, WindowId};
-    use gpui_wry::WebView;
+    use gpui_webview::WebView;
 
     /// One open webview: the entity that lays it out, the window it belongs to, whether a panel
     /// asked for it this frame, and whether it is currently on screen.
@@ -163,7 +163,7 @@ mod platform {
             view.update(cx, |view, cx| {
                 if wanted {
                     view.show();
-                    // A webview that was hidden was never given bounds — `gpui-wry` skips that in
+                    // A webview that was hidden was never given bounds — `gpui-webview` skips that in
                     // prepaint while it is invisible — so it needs one more frame to be laid out,
                     // and this is what asks for it. Showing is what notifies, never staying
                     // shown, so there is no loop.
@@ -1988,7 +1988,7 @@ mod presentation {
 //
 // Windows needs none of this: WebView2 is a window of its own that takes the keyboard natively, so
 // gpui never hears a key the page has, and a click back in gpui's area gives gpui's window the
-// keyboard back (`gpui-wry`'s `focus_parent`).
+// keyboard back (`gpui-webview` calls `focus_parent`).
 
 /// The `inputContext` gpui's view class inherited, for [`host_input_context`] to fall back on.
 #[cfg(target_os = "macos")]
@@ -2078,7 +2078,7 @@ fn keyboard_page(
     window: &Window,
     cx: &App,
 ) -> Option<(
-    gpui::Entity<gpui_wry::WebView>,
+    gpui::Entity<gpui_webview::WebView>,
     objc2::rc::Retained<objc2_app_kit::NSResponder>,
 )> {
     use objc2_app_kit::NSView;

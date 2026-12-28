@@ -2,6 +2,9 @@
 //! see `crates/kubiq/src/state/remote.rs`'s module doc for why this is the layer that can be
 //! tested this way at all.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use kubiq::app::ssh_connect::DeployStep;
 use kubiq::app::{AppState, BusHub};
 use kubiq::state::remote::{AttemptId, parse_connection_string, with_default_port};

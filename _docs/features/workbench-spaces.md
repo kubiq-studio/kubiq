@@ -285,7 +285,8 @@ events of a space that runs ([below](#an-agent-and-a-space-that-runs)).
 - **`space_screenshot` gives a picture of the space, or of one panel or surface.** The space and the view come
   to the front first. The picture holds the space alone, because the rest of the window can show another
   project. There is no picture while a card, a dialog or a menu covers the window, while the user looks at
-  another project, or while the window capture is off in the settings. The text of the answer names each part
+  another project, or while the window capture is off in the settings. A build on GPUI Fast gives no
+  picture (`G684`). The text of the answer names each part
   that is blank, as a live page is.
 - **`space_run` starts a space that runs again**, and `space_stop` closes it with its tab.
 - **`space_logs` reads the console** from a cursor, so an agent gets each line one time. It says how many lines

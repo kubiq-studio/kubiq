@@ -7,6 +7,9 @@
 //! would see. `run` applies the effects the way `app/vim.rs` does: a `Replace` sets the selection
 //! and then overwrites it, and the caret lands at the end of what was written.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use kubiq::state::vim::{Doc, Effect, Key, VimMode, VimState, step};
 
 /// Split `a|bc` into the buffer and the cursor offset.

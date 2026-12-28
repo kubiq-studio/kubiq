@@ -5,6 +5,9 @@
 //! it is what these assert — the kind changes, the layout re-settles onto one the new kind offers,
 //! and a tab closed and reopened is back on `ViewerKind::of`.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

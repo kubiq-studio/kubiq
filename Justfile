@@ -18,6 +18,10 @@ default:
 dev: help-bundle
     cargo run -p kubiq-app --features assist-apple
 
+# Run Kubiq on GPUI Fast (D340). Never beside a stock Kubiq on the same config root
+dev-fast: help-bundle
+    cargo run -p kubiq-app --features assist-apple,gpui-fast
+
 # Run Kubiq with debug logging
 verbose: help-bundle
     RUST_LOG=debug cargo run -p kubiq-app --features assist-apple
@@ -25,6 +29,10 @@ verbose: help-bundle
 # Build the whole workspace for release
 build: help-bundle licenses
     cargo build --workspace --release --features kubiq-app/assist-apple
+
+# Build the whole workspace for release on GPUI Fast (D340)
+build-fast: help-bundle licenses
+    cargo build --workspace --release --features kubiq-app/assist-apple,kubiq-app/gpui-fast
 
 # Build the macOS application icon from the logo in assets/
 icns:
@@ -116,6 +124,12 @@ ui:
     @! grep -rqE '(with_size\(px\(|Size::Size\(px\()[0-9]' crates/kubiq/src \
         || { echo "a literal icon size outside theme.rs — use theme::icon_sm/icon_md/icon_lg"; exit 1; }
 
+# The interface and the application also compile on GPUI Fast (D340). The first line checks the tests
+# too. The second checks the branches that exist only without the test platform.
+ui-fast:
+    cargo check -p kubiq --features gpui-fast-test --all-targets
+    cargo check -p kubiq-app --features gpui-fast
+
 # ── checks ─────────────────────────────────────────────────────────
 
 # The app compiles with no `ui` feature — no `use` escapes `#[cfg(feature = "ui")]` into a headless
@@ -171,6 +185,10 @@ fmt:
 test:
     cargo test --workspace < /dev/null
 
+# Test the interface on GPUI Fast (D340)
+test-fast:
+    cargo test -p kubiq --features gpui-fast-test < /dev/null
+
 # The live PostgreSQL suite on 13 to 18 in Docker: `just pg-matrix 13 18`, `--keep`, `--cmd '…'`
 pg-matrix *ARGS:
     _devops/scripts/pg-matrix.sh {{ARGS}}
@@ -186,7 +204,7 @@ settings-lint:
     bash _tools/settings-lint.sh
 
 # check + clippy + test + the crate boundary + docs-lint + help-check + the id registry lint + the settings lint
-verify: check clippy test host relay ui apple docs-lint help-check slots-check settings-lint
+verify: check clippy test host relay ui ui-fast apple docs-lint help-check slots-check settings-lint
 
 # Can a confined agent build? Run unconfined for a baseline, then under
 # `am run <harness> --isolate -- bash _tools/toolchain-smoke.sh` and diff.

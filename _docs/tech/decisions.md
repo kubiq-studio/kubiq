@@ -2243,7 +2243,7 @@ shown.
 This reverses `D108`'s "`Edit` is an action, not a fourth `ViewLayout`" — for the reason `D108` gave,
 because the premise behind it changed. `D108` reasoned from a browser window beside Kubiq's own: with
 that container, a fourth `ViewLayout` would have named a layout that rendered the same pixels as
-Preview, since there was nothing left for the panel itself to draw differently. `gpui-wry` puts a
+Preview, since there was nothing left for the panel itself to draw differently. `gpui-webview` puts a
 child webview inside the panel on macOS and Windows, so the panel has something to draw, and
 `Edit` — renamed `ViewLayout::Edit`, labelled `Editor` — takes the position `D108` declined to give
 it.
@@ -2255,7 +2255,7 @@ so Source and Split are withdrawn rather than added to. `ViewerKind::offers(layo
 an arrangement saved by an older build from reopening a tab in a position its viewer no longer
 offers.
 
-**Cost.** Every platform without `gpui-wry`'s finished Unix binding still has no fourth thing to
+**Cost.** Every platform where Kubiq does not compile `gpui-webview` has no fourth thing to
 draw, and keeps the external browser `D108` shipped — so the layout exists everywhere the saved
 arrangement can name it, but only two platforms can draw it. The mark-and-sweep that clips a native
 child view to its own dock tab (`crates/kubiq/src/ui/web_view.rs`) is a second piece of window-root
@@ -3670,7 +3670,7 @@ because similarity is judged block by block and not across the document.
 Three surfaces were weighed for the plan editor. A web-panel tenant — riding the phase-6 machinery
 Excalidraw and draw.io use, an embedded webview, a chrome page, a bridge — turns a mature editor
 with comment threads and slash commands into a component rather than something to write, but
-forfeits Linux (`gpui-wry` builds on macOS and Windows only) and needs its own annotation frames
+forfeits Linux (Kubiq compiles `gpui-webview` on macOS and Windows only) and needs its own annotation frames
 and in-page block-id assignment, since the bridge carries only `document: String`. Web first, then
 native throws away six of the eight pieces the web route builds — the vendor mirror, the chrome
 page and its CSP, the annotation bridge, the in-page block-id assignment and its Rust twin, the
@@ -6067,11 +6067,13 @@ events; an ssh target's cwd is the far home directory.
 
 ### D244 — GPUI is vendored and patched; the window capture renders the window's own scene
 
-The six `gpui-pre*` crates (`=0.3.8`) are copied into `vendor/gpui-pre*/` and compiled through
+Seven crates of GPUI `0.3.0` are copied into `vendor/gpui/` and `vendor/gpui_*/` and compiled through
 `[patch.crates-io]`, with `Window::render_to_image` ungated and given a Linux (wgpu) implementation
-(`vendor/README.md` lists every change). The window capture (`app/capture.rs`) renders the last
-painted scene offscreen rather than asking the operating system for a display frame; the OS route
-stays only as its fallback.
+(`vendor/README.md` lists every change). The kit on top is GPUI Kit `1.2.0` from crates.io
+(`gpui-component`, `gpui-kit-assets`, `gpui-webview`, `gpui-kit`), which is not patched. The window
+capture (`app/capture.rs`) renders the last painted scene offscreen rather than asking the operating
+system for a display frame. The OS route stays only as its fallback. The patches cover GPUI only,
+not GPUI Fast (`D340`).
 
 **Why:** the OS route needs screen-recording permission, photographs whatever sits over the window,
 and depends on a capturer per platform. Rendering our own scene needs no permission and is exact at
@@ -7833,6 +7835,23 @@ types there. An event that starts a harness, because a script then spends the mo
 **Cost:** the names of the functions are not in the tool list of the agent, so it needs one more call to see
 them. A push starts a turn, so it has limits: 20 events wait, and 60 in 10 minutes end the subscription. An
 event during a call of the same agent is not sent to that agent.
+
+### D340 — GPUI Fast is a second engine behind a feature, and GPUI is the default
+
+The feature `gpui-fast` on `kubiq`, `kubiq-app` and `gpui-terminal` compiles the same source against
+GPUI Fast `0.1.25` from crates.io. It is off by default, and GPUI is the engine that ships. Each crate
+root renames the engine with `extern crate gpui_fast as gpui`, so every `gpui::` path stays. A call
+that the two engines spell differently goes in `crates/kubiq/src/ui/engine.rs`. A match on
+`ScrollDelta` has an extra `Pages` arm. The tests run on GPUI Fast with the feature `gpui-fast-test`,
+because a dev-dependency cannot be optional.
+
+**Why:** the flag lets a person test GPUI Fast beside GPUI for a long period. One release of GPUI Kit
+names both engine versions, so the two engines move together at a Kit release.
+
+**Cost:** two engines must keep compiling, and a CI check of both costs time. A Fast build also
+compiles GPUI, although it does not link it. Layout or drawing can differ between the engines. A Fast
+build captures no window (`G684`). A stock binary and a Fast binary must not run at the same time on
+one config root, because two hosts on one root corrupt `projects.toml`.
 
 ## Related docs
 

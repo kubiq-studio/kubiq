@@ -7,6 +7,9 @@
 //! made on one surface is not invisible to the others. Nothing here renders a frame — the claim is
 //! about state, and `chat.rs`'s `Fixture` is the pattern this one borrows.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

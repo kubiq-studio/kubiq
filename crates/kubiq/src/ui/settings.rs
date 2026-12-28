@@ -805,8 +805,12 @@ fn appearance(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
         ),
         setting_row(
             "Capture the window",
-            "Shows the capture button in the titlebar. On Windows and X11, turn it off to block \
-             screenshots of Kubiq.",
+            if crate::app::CAPTURE_AVAILABLE {
+                "Shows the capture button in the titlebar. On Windows and X11, turn it off to block \
+                 screenshots of Kubiq."
+            } else {
+                "This build runs on GPUI Fast, which has no window capture."
+            },
             check_box(
                 "app-settings-capture",
                 app.workbench.settings.ui.capture_enabled,

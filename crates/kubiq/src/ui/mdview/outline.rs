@@ -17,7 +17,7 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, InteractiveElement as _,
-    IntoElement as _, KeyBinding, MouseButton, ParentElement as _, ScrollHandle, ScrollWheelEvent,
+    IntoElement as _, KeyBinding, MouseButton, ParentElement as _, ScrollEvent, ScrollHandle,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, actions,
     anchored, deferred, div, point, px,
 };
@@ -416,7 +416,7 @@ impl<T: 'static> JumpHooks<T> {
                 cx.stop_propagation();
             }))
             .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_scroll_wheel(|_: &ScrollWheelEvent, _, cx| cx.stop_propagation())
+            .on_scroll(|_: &ScrollEvent, _, cx| cx.stop_propagation())
             .child(panel);
 
         crate::ui::kit::overlay::raise();

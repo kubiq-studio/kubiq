@@ -1,6 +1,9 @@
 //! The Checks panel of a space: when it asks for a check, what it lists, the tests, and the pin of the
 //! libraries. The test plays the host at the channel of the hub.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

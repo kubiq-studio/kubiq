@@ -1306,7 +1306,8 @@ stylesheet paints, ahead of `script.js`'s own `DOMContentLoaded` handler.
 
 **The capture button photographs this window into a dirty untitled tab.** It wears
 `IconName::Frame`, carries the tooltip every icon-only control in the cluster does, and is drawn
-only with a project open and where the capture is offered — the Appearance switch is on.
+only with a project open and where the capture is offered — the Appearance switch is on, and the
+build is not on GPUI Fast (`G684`).
 `⌘⇧2` / `⌃⇧2` is the same act from the keyboard, and the switch removes the button, the tooltip and
 the keystroke together. The window draws its own last frame again, offscreen, at device pixels —
 no screen-recording consent is asked, and nothing over the window (another application, a

@@ -101,14 +101,6 @@ impl Framed {
     }
 }
 
-impl IntoElement for Framed {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Framed {
     type RequestLayoutState = ();
     type PrepaintState = Option<AnyElement>;
@@ -197,14 +189,6 @@ pub fn flat(inner: impl IntoElement) -> Flat {
 
 pub struct Flat(AnyElement);
 
-impl IntoElement for Flat {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Flat {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -249,6 +233,6 @@ impl Element for Flat {
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.paint_layer(bounds, |window| self.0.paint(window, cx));
+        crate::ui::engine::paint_layer(window, bounds, |window| self.0.paint(window, cx));
     }
 }

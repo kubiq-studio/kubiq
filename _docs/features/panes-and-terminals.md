@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: What a pane shows, how exactly one of them holds focus, how a resize reaches the harness, and how a pane is moved around the window's dock.
 read_when: you are changing where a pane sits, pane focus, resize, pane chrome, or how terminal bytes reach the screen
-updated: 2026-12-24
+updated: 2026-12-28
 verified: 2026-12-15
 code_anchors: [crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/settings.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/editor.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/new_pane_menu.rs, crates/kubiq/src/ui/menus.rs, crates/kubiq/src/ui/hidden_agents_menu.rs, crates/kubiq/src/ui/tab_menu.rs, crates/kubiq/src/ui/tools.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-host/tests/coordinator.rs, crates/kubiq-host/src/pty/mod.rs, crates/kubiq-host/src/shells.rs, vendor/gpui-terminal/src/view.rs, vendor/gpui-terminal/src/render.rs, vendor/gpui-terminal/src/input.rs, vendor/gpui-terminal/src/mouse.rs, vendor/gpui-terminal/src/clipboard.rs, vendor/gpui-terminal/src/event.rs, vendor/gpui-terminal/src/terminal.rs, crates/kubiq-host/src/runners/mod.rs, crates/kubiq-host/src/pty/stop.rs]
 depends_on: [tech-transport]
@@ -121,10 +121,10 @@ reader and reaper hold — `HostEnd::moving_mailbox`, because those two run on t
 and hold one destination for the life of the harness. What the move costs is the scrollback: the
 emulator is rebuilt on the taking window's bus, since the old one's keystroke writer, resize sender
 and state handle all point at a window that no longer owns the pane. The harness is untouched and
-redraws into the new screen (`G280`). "Open in a new window" waits a turn before it opens one
-(`cx.defer` in `open_project_window`): the menu item is drawn by the window that holds the project,
-so its `AppState` is leased for the length of the click, and the hand-off has to reach that same
-entity.
+redraws into the new screen (`G280`). GPUI builds a new
+window in a later turn. The menu item of "Open in a new window" is drawn by the window that holds the
+project, so its `AppState` is leased for the length of the click. The hand-off reaches that same
+entity, so `open_window` does it while GPUI builds the new window.
 
 **A pane exists because the coordinator says it does.** Asking for one is a request; the panel and
 its emulator are drawn on the answer. A harness that fails to start produces an error against a pane

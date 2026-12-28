@@ -4,6 +4,9 @@
 //! The hit-test is deliberately plain arithmetic over `MarkRect`, so everything here runs with no
 //! window, no GPUI and no rendering — which is the point of keeping the registry in `state/`.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use kubiq::state::RailMode;
 use kubiq::state::ui_id::{
     self, MarkRect, MarkRegistry, UiId, UiIdError, UiMark, deepest_hit, validate,

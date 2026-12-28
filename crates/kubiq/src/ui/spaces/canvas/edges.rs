@@ -285,7 +285,7 @@ fn paint(line: &Line, view: &View, origin: Point<Pixels>, window: &mut Window) {
     let all = line.marks.iter().map(&mark);
     // One layer for the marks of a line, because each quad outside a layer looks for its place.
     if let Some(round) = all.reduce(|a, b| a.union(&b)) {
-        window.paint_layer(round, |window| {
+        crate::ui::engine::paint_layer(window, round, |window| {
             for p in &line.marks {
                 window.paint_quad(fill(mark(p), line.ink));
             }

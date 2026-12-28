@@ -1,6 +1,9 @@
 //! The DB explorer's DBML export (T-293): the scope each node asks for, the menu entries that
 //! carry it, and where the host's answer goes.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

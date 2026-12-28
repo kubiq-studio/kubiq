@@ -484,14 +484,14 @@ impl DefinitionProvider for LocalDefinitions {
         text: &Rope,
         offset: usize,
         window: &mut gpui::Window,
-        _cx: &mut gpui::App,
+        cx: &mut gpui::App,
     ) -> Task<Result<Vec<LocationLink>>> {
         let none = || Task::ready(Ok(Vec::new()));
         // Checked before the text is copied: a buffer past the limit is never parsed.
         if text.len() > kubiq_code::MAX_BYTES {
             return none();
         }
-        let caret = !window.modifiers().secondary();
+        let caret = !window.modifiers().secondary(cx);
         let Some(offset) = probe(text, offset, caret) else {
             return none();
         };

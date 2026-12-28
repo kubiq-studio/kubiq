@@ -9,7 +9,7 @@ publish = false
 # Versions are the ones `crates/kubiq` declares and gpui-component already resolves to — a skew
 # would put two `tree-sitter` crates in the tree and fail at runtime with `LanguageError`, not at
 # compile time. Each grammar carries its own `TAGS_QUERY`, which is what names the definitions.
-tree-sitter = "0.26"
+tree-sitter = "0.27"
 tree-sitter-swift = "0.7"
 tree-sitter-c-sharp = "0.23"
 tree-sitter-rust = "0.24"

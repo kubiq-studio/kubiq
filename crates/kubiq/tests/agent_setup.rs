@@ -2,6 +2,9 @@
 //! only while no default agent is configured, picking from what is installed, taking the picked
 //! harness's catalogue and no other, and confirming with `SetDefaultAgent` when the run is passed.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

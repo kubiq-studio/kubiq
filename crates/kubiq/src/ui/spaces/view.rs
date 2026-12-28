@@ -1455,12 +1455,12 @@ impl SpaceView {
     pub fn command_key(&mut self, key: &gpui::Keystroke, cx: &mut Context<Self>) -> bool {
         let m = key.modifiers;
         // A plain letter belongs to whoever types it.
-        if !(m.secondary() || m.control || m.alt) && key.key.len() == 1 {
+        if !(m.secondary(cx) || m.control || m.alt) && key.key.len() == 1 {
             return false;
         }
         let mut name = String::new();
         for (on, word) in [
-            (m.secondary() || m.control, "mod+"),
+            (m.secondary(cx) || m.control, "mod+"),
             (m.alt, "alt+"),
             (m.shift, "shift+"),
         ] {

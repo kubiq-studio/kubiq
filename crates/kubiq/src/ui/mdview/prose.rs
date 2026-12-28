@@ -49,9 +49,9 @@ use std::rc::Rc;
 
 use gpui::{
     App, AvailableSpace, BorderStyle, Bounds, CursorStyle, DispatchPhase, Element, ElementId,
-    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
-    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, ShapedLine, SharedString, Size, Style,
-    TextAlign, TextRun, Window, WindowTextSystem, fill, point, px, quad, size,
+    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, LayoutId, MouseButton,
+    MouseDownEvent, MouseUpEvent, Pixels, ShapedLine, SharedString, Size, Style, TextAlign,
+    TextRun, Window, WindowTextSystem, fill, point, px, quad, size,
 };
 
 use super::selection::{Key, Locate, Selection};
@@ -894,14 +894,6 @@ impl Element for Prose {
 
             top += line.height;
         }
-    }
-}
-
-impl IntoElement for Prose {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

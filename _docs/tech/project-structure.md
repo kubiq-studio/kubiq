@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Every folder in the workspace, what belongs in it, what must never go in it, and the two crates' division of labour.
 read_when: you are adding a file and are not certain where it goes, or you are new to the repository
-updated: 2026-12-24
+updated: 2026-12-28
 verified: 2026-11-01
 code_anchors: [crates/kubiq-host/src/trust.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq/src/app/browser.rs, Cargo.toml, crates/kubiq-host/src/store/usage.rs, crates/kubiq-host/src/store/project_dir.rs, crates/kubiq-host/src/kb/mod.rs, crates/kubiq-host/src/lib.rs, crates/kubiq/Cargo.toml, crates/kubiq-proto/Cargo.toml, crates/kubiq-host/Cargo.toml, crates/kubiq-app/Cargo.toml, crates/kubiq-drone/Cargo.toml, crates/kubiq-tunnel/Cargo.toml, vendor/gpui-terminal/Cargo.toml, _tools/icns.py]
 depends_on: [tech-architecture]
@@ -47,7 +47,7 @@ vendored third-party crates, and everything else is documentation or tooling.
 | `crates/kubiq-drone/` | the windowless binary that serves one machine over a byte stream |
 | `crates/agent-manager/` | the harness-management library and its `am` CLI |
 | `vendor/gpui-terminal/` | the terminal emulator component, vendored |
-| `vendor/gpui-pre*/` | the pinned GPUI crates, patched (`vendor/README.md`) |
+| `vendor/gpui/`, `vendor/gpui_*/` | the pinned GPUI crates, patched (`vendor/README.md`) |
 | `assets/` | the logos the application icon is built from |
 | `_docs/` | this library |
 | `_tools/` | dev-only scripts, run through `just` |
@@ -325,7 +325,7 @@ the `.kubiq/` it belongs in.
 Third-party crates the workspace compiles from source because depending on them as published is not
 possible. `vendor/README.md` lists them.
 
-`vendor/gpui-pre*/` are the six pinned GPUI crates (`=0.3.8`), patched so
+`vendor/gpui/` and `vendor/gpui_*/` are seven pinned GPUI crates (`0.3.0`), patched so
 `Window::render_to_image` exists in normal builds on every platform (`D244`). They are **not**
 workspace members: they replace the registry crates through `[patch.crates-io]` in the root
 `Cargo.toml`, a table the Studio workspace repeats. The same rules as below apply — every change
@@ -339,8 +339,7 @@ and the rules that follow from that are the whole point of the folder:
 
 - **Keep it close to upstream.** A change here is either a rebase onto a newer upstream revision, or
   a minimal patch that upstream's version cannot carry — the crate is vendored because upstream
-  builds against the `gpui` published on crates.io while Kubiq builds against the `gpui-pre`
-  snapshot of Zed's crates that gpui-component pins (`=0.3.8`).
+  is written against an older `gpui` release than the one Kubiq names (`=0.3.0`).
 - **Record every divergence.** `vendor/gpui-terminal/README.md` names the upstream revision, the
   licence, and each file that differs and why. A rebase reapplies exactly that list, so a patch
   missing from it is a patch the next rebase drops.
@@ -524,20 +523,23 @@ the hot path a single `bin` blob apiece instead of one MessagePack integer per b
 [`transport-contract.md`](./transport-contract.md)'s framing section says why this format and not
 postcard or bincode.
 
-`kubiq/Cargo.toml` carries three dependencies for the embedded web panel, all gated to
-`[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]`: `gpui-wry`
-(gpui-component's own wry binding, so a child webview is laid out by a GPUI element rather than a
-second window), `wry` itself (published as `lb-wry` 0.53.3) and `raw-window-handle`. Every other
-platform compiles none of the three and keeps the external browser a web panel falls back to —
-`gpui-wry`'s Unix path is unfinished upstream. Every dependency drawn from
-`github.com/longbridge/gpui-component` is pinned by `rev`: `gpui-component` and `gpui-kit-assets`
-in both `crates/kubiq/Cargo.toml` and `crates/kubiq-app/Cargo.toml` at one revision, and `gpui-wry`
-at `dc00da18`, the last revision before upstream renamed it `gpui-webview` and made it require
-GPUI Fast — a fork of GPUI that, through feature unification, would move gpui-component onto a
-GPUI other than the one Kubiq names. GPUI itself is the `gpui-pre` crates.io snapshot
-(`gpui = { package = "gpui-pre", version = "=0.3.8" }`, likewise `gpui_platform`) that
-gpui-component pins exactly, compiled from the patched copies in `vendor/gpui-pre*/`; every crate
-naming `gpui` names that same requirement, and `zed-scap` is the crates.io release it resolves to.
+`kubiq/Cargo.toml` carries four dependencies for the embedded web panel, all gated to
+`[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]`: `gpui-webview`
+(the wry binding of GPUI Kit, so a child webview is laid out by a GPUI element rather than a
+second window), `gpui-kit` (named for its features alone, which select the engine that
+`gpui-webview` draws on), `wry` 0.57 and `raw-window-handle`. Every other platform compiles none of
+the four and keeps the external browser a web panel falls back to. On Linux `gpui-webview` needs GTK
+and X11.
+
+GPUI is `gpui` and `gpui_platform` `=0.3.0` from crates.io, compiled from the patched copies in
+`vendor/`. Every crate naming `gpui` names that same requirement, and `zed-scap` is the crates.io
+release it resolves to. The kit is GPUI Kit `=1.2.0` from crates.io: `gpui-component` and
+`gpui-kit-assets` in `crates/kubiq/Cargo.toml` and `crates/kubiq-app/Cargo.toml`, with
+`gpui-webview` and `gpui-kit`. `tree-sitter` is 0.27.
+
+The feature `gpui-fast` on `kubiq`, `kubiq-app` and `gpui-terminal` swaps in GPUI Fast `=0.1.25`
+(`D340`), which is neither vendored nor patched. It moves together with `gpui-component`, because one
+release of GPUI Kit names both engine versions.
 
 ## Where a new file goes
 

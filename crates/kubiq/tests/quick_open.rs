@@ -4,6 +4,9 @@
 //! searches the sources the lens on screen draws, a prefix widens or narrows that, and a pick
 //! opens the hit in a lens that shows it.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

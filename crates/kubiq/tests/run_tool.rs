@@ -6,6 +6,9 @@
 //! region on screen — moving the window to the IDE when the mode it is in has none — and that a
 //! stopped tool pane can be run again with the two values the first run was addressed with.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

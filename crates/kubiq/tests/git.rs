@@ -11,6 +11,9 @@
 //! — what a `GitRefs`/`GitLogPage` reply would already have been turned into by `ref_rows` and
 //! `commit_rows`, which have their own tests further down.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

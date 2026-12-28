@@ -1,6 +1,9 @@
 //! Agents' canvases, from the bus to the tab: the card and its records, what an open tab asks of the
 //! host, what each frame of the untrusted page becomes, and what happens when something is missing.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;

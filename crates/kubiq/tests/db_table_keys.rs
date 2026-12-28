@@ -1,6 +1,9 @@
 //! The table tab's keys and its row menu: ⌘R reads the page again, ⌘⏎ applies, ⌘D duplicates the
 //! selected row, and a right-click raises the row menu. ⌘R on the Git screen refreshes it.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

@@ -1,0 +1,46 @@
+diff -ruN -x .cargo-ok a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml	2006-07-24 01:21:28.000000000 +0000
++++ b/Cargo.toml	2026-12-28 18:04:28.014924586 +0000
+@@ -746,3 +746,9 @@
+ [lints.rust.unexpected_cfgs]
+ level = "allow"
+ priority = 0
++
++# kubiq-vendor: as a path dependency this crate no longer gets cargo's `--cap-lints allow` for
++# registry crates; restore that so its upstream warnings stay out of our builds.
++[lints.rust.warnings]
++level = "allow"
++priority = -2
+diff -ruN -x .cargo-ok a/src/platform.rs b/src/platform.rs
+--- a/src/platform.rs	2006-07-24 01:21:28.000000000 +0000
++++ b/src/platform.rs	2026-12-28 18:05:00.282466634 +0000
+@@ -53,7 +53,7 @@
+ use gpui_scheduler::Instant;
+ pub use gpui_scheduler::RunnableMeta;
+ use gpui_util::collections::FxHashMap;
+-#[cfg(any(test, feature = "test-support", feature = "bench-support"))]
++// kubiq-vendor: ungated, `PlatformWindow::render_to_image` needs it in normal builds.
+ use image::RgbaImage;
+ use image::codecs::{gif::GifDecoder, webp::WebPDecoder};
+ use image::{DynamicImage, Frame, Rgba};
+@@ -1548,7 +1548,7 @@
+     /// Renders the given scene to a texture and returns the pixel data as an RGBA image.
+     /// This does not present the frame to screen - useful for visual testing where we want
+     /// to capture what would be rendered without displaying it or requiring the window to be visible.
+-    #[cfg(any(test, feature = "test-support"))]
++    // kubiq-vendor: ungated (was `#[cfg(any(test, feature = "test-support"))]`).
+     fn render_to_image(&self, _scene: &Scene) -> Result<RgbaImage> {
+         anyhow::bail!("render_to_image not implemented for this platform")
+     }
+diff -ruN -x .cargo-ok a/src/window.rs b/src/window.rs
+--- a/src/window.rs	2006-07-24 01:21:28.000000000 +0000
++++ b/src/window.rs	2026-12-28 18:04:28.017434070 +0000
+@@ -3550,7 +3550,7 @@
+     /// Renders the current frame's scene to a texture and returns the pixel data as an RGBA image.
+     /// This does not present the frame to screen - useful for visual testing where we want
+     /// to capture what would be rendered without displaying it or requiring the window to be visible.
+-    #[cfg(any(test, feature = "test-support"))]
++    // kubiq-vendor: ungated (was `#[cfg(any(test, feature = "test-support"))]`).
+     pub fn render_to_image(&self) -> anyhow::Result<image::RgbaImage> {
+         self.platform_window
+             .render_to_image(&self.rendered_frame.scene)

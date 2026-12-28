@@ -18,7 +18,7 @@
 
 use std::fmt;
 use std::ops::Range;
-use std::sync::Arc;
+use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -107,7 +107,7 @@ pub struct Metrics {
     /// A table's column widths are measured from the glyphs the cells actually draw, and [`row`]
     /// runs inside `list()`'s closure where there is no `Window` to ask — so the one thing that
     /// measures text travels with the metrics rather than through the signature.
-    text: Arc<WindowTextSystem>,
+    text: Rc<WindowTextSystem>,
 }
 
 /// Hand-written because [`WindowTextSystem`] is not `Debug`, and the geometry is the part worth

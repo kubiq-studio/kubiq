@@ -70,7 +70,7 @@ gpui::actions!(
 /// list, where there is no tree to walk.
 pub fn key_bindings() -> Vec<KeyBinding> {
     /// One key, for the dialog and for the field inside it.
-    fn both<A: gpui::Action + Clone>(key: &str, action: A) -> [KeyBinding; 2] {
+    fn both<A: gpui::Action + Clone>(key: &'static str, action: A) -> [KeyBinding; 2] {
         [
             KeyBinding::new(key, action.clone(), Some(CONTEXT)),
             KeyBinding::new(key, action, Some(FIELD_CONTEXT)),
@@ -84,7 +84,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         both("right", PickerInto),
         both("enter", PickerEnter),
         // What the platform calls confirm: cmd on macOS, ctrl everywhere else.
-        both("secondary-enter", PickerConfirm),
+        both(crate::ui::secondary!("enter"), PickerConfirm),
         both("escape", PickerDismiss),
     ]
     .into_iter()
