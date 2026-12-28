@@ -1952,6 +1952,7 @@ impl AppState {
                 self.workbench.work_error = None;
                 let open = self.projects.get_mut(&project_id)?;
                 open.work.replace_all(sessions, agents, tasks);
+                open.sync_budgets();
                 // A restored filter naming a session, label or mission this project no longer has
                 // would hide every card with nothing in the toolbar to say why (`T-169`). This is
                 // the first moment there is anything to check it against, and the check is cheap
@@ -2069,6 +2070,7 @@ impl AppState {
                     |agent: &kubiq_proto::work::WorkAgent| (agent.persistent, agent.restorable);
                 let rekept = open.work.agent(agent.id).map(kept) != Some(kept(&agent));
                 open.work.apply_agent(*agent);
+                open.sync_budgets();
                 open.teams
                     .absorb_new(&live_work(&open.work, &open.agents.live));
                 if rekept {
@@ -2676,6 +2678,7 @@ impl AppState {
                     .entry(id)
                     .or_insert_with(|| Conversation::new(id, harness, account));
                 conversation.accepts_input = accepts_input;
+                open.sync_budgets();
                 // The agents screen draws only what this window can talk to, and this is the one
                 // place a conversation comes into being — see `AgentsView::live`.
                 open.agents.live = open.conversations.keys().copied().collect();

@@ -1855,6 +1855,10 @@ that server in the MCPs panel. A saved id that no definition in scope has keeps 
 (`state/new_agent.rs`) builds the rows, `AppState::toggle_new_agent_delegate` (`app/new_agent.rs`)
 writes a tick, and `delegates_button` (`ui/new_agent.rs`) draws the row.
 
+**A `Token budget` row sits under it** (`D323`). It writes `AgentDefinition::token_budget`. The list has
+`No limit` and seven sizes from 1M to 100M. A definition file can hold another number, and the list then
+shows that one too.
+
 **A `Tags` block and a `Disabled` checkbox sit under it, and they are the record's own answers.**
 The block draws the standard tags (`coordinator`, `planner`, `worker`) as toggle pills, any custom
 tag as a removable chip, and a free-text `Add`; the settings rows of the definitions list show a

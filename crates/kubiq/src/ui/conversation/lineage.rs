@@ -13,6 +13,7 @@ use kubiq_proto::work::{AgentId, WorkAgent};
 
 use super::ConversationView;
 use crate::app::AppState;
+use crate::state::work::format_tokens;
 use crate::theme;
 use crate::ui::kit::{ContextItem, KubiqIcon, elided_with, ghost_button, mono};
 
@@ -60,7 +61,7 @@ impl LineageRow {
 }
 
 /// The rows, under a rule of their own: take over or give back, then each approval that still has
-/// time, then **Revoke approvals**. Empty for an agent with none of them. `controller` is the handle
+/// time, then **Revoke approvals**, then what is spent of a token budget. Empty for an agent with none of them. `controller` is the handle
 /// of the agent that started this one, where the window holds it.
 pub fn menu_rows(agent: &WorkAgent, controller: Option<&str>, now_ms: i64) -> Vec<LineageRow> {
     let row = |label: String, detail, verb| LineageRow {
@@ -100,6 +101,17 @@ pub fn menu_rows(agent: &WorkAgent, controller: Option<&str>, now_ms: i64) -> Ve
             "Revoke approvals".to_string(),
             None,
             Some(LineageVerb::Revoke),
+        ));
+    }
+    if let Some(budget) = agent.control.budget {
+        rows.push(row(
+            "Token budget".to_string(),
+            Some(format!(
+                "{} of {}",
+                format_tokens(budget.spent),
+                format_tokens(budget.limit)
+            )),
+            None,
         ));
     }
     if !rows.is_empty() {
@@ -430,6 +442,18 @@ mod tests {
         assert_eq!(rows[1].verb, None, "a line to read");
         assert_eq!(rows[2].verb, Some(LineageVerb::Revoke));
         assert!(menu_rows(&held, None, 7_000_000).is_empty());
+
+        let limited = agent(AgentControl {
+            budget: Some(kubiq_proto::work::AgentBudget {
+                step: 5_000_000,
+                limit: 5_000_000,
+                spent: 1_200_000,
+                stopped: false,
+            }),
+            ..Default::default()
+        });
+        let rows = menu_rows(&limited, None, 0);
+        assert_eq!(rows[1].detail.as_deref(), Some("1.2M of 5.0M"));
     }
 
     /// Take over does not need the parent, because it opens a composer. Give back names it.

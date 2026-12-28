@@ -11,11 +11,11 @@ depends_on: [inbox-agent-graph-final, inbox-agents-definitions, inbox-agent-port
 
 # Proposal — cross-agent operations, and one Kubiq agent over every project
 
-> **Implementation status, 2026-12-28: partially implemented.** Phases 1 to 5 are built. Phase 6
-> is not. Where the text below states another status, this block is
-> correct.
+> **Implementation status, 2026-12-28: partially implemented.** Phases 1 to 5 are built, and the token
+> budget of phase 6 (`D323`). The rest of phase 6 is not. Where the text below states another status, this
+> block is correct.
 >
-> **Done** (`D318` to `D322`)
+> **Done** (`D318` to `D323`)
 > - `agent_list`, `agent_inspect`, the digest, the process tree and `AgentDefinition::reach`.
 > - `agent_start`, `agent_send`, `agent_report` and `agent_stop`. The inbox on disk, the automatic report, the
 >   limits and the lineage (`crew.rs`).
@@ -264,8 +264,7 @@ Four new fields on `AgentDefinition`. Each has a default that changes nothing.
 6. **Depth is 2**, and the host has a total limit (8) for agents that an agent started. Over a limit
    the tool refuses, and it says which limit.
 
-A token budget is not in the first version. The spend is visible for each family, and **Stop family**
-ends it.
+A token budget is optional, on the definition. It covers the agent and the agents under it (`D323`).
 
 ### 6.1 Approvals with a time limit
 

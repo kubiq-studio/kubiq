@@ -148,6 +148,11 @@ controlled by `boss`", or only "Controlled by `boss`" when the agent is not in t
 the handle goes to that agent, in another open project too. The line also says how many messages from
 other agents wait. An agent with none of these has no line.
 
+**A strip over the composer says that a token budget is used up** (`D323`). It names what the agent and
+the agents that it started spent, and the limit. **Allow more** adds one more budget. **Stop** ends their
+turns, and the strip stays without the warning colour. The agent counts as **Needs you** until the user
+decides (`Conversation::needs_you`). `budget_strip` (`ui/conversation/mod.rs`) draws it.
+
 **The composer of a background agent is closed.** A sentence takes its place and says to take over. The
 window sends no prompt to that agent, from the keyboard also. **Take over** on the line sends
 `SetConversationBackground`, and the composer opens when the host's record says so. The agent's menu can

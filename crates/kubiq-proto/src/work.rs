@@ -900,6 +900,31 @@ pub struct AgentControl {
     /// What the user accepted for a time. An entry past its [`AgentLease::until`] allows nothing.
     #[serde(default)]
     pub leases: Vec<AgentLease>,
+    /// What it may spend, when its definition has a token budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget: Option<AgentBudget>,
+}
+
+/// The token budget of an agent and every agent under it (`D323`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentBudget {
+    /// The budget of the definition, which is also what the user adds with one answer.
+    pub step: u64,
+    pub limit: u64,
+    pub spent: u64,
+    /// The user chose to stop at the limit.
+    pub stopped: bool,
+}
+
+impl AgentBudget {
+    pub fn over(&self) -> bool {
+        self.spent >= self.limit
+    }
+
+    /// Whether it waits for the user's decision.
+    pub fn asks(&self) -> bool {
+        self.over() && !self.stopped
+    }
 }
 
 /// One approval with a time limit. It is in memory only, on the host.

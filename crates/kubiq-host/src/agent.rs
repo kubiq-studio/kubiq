@@ -1096,6 +1096,7 @@ impl Agents {
                     may_create_workspace: record.may_create_workspace.unwrap_or(false),
                     reach: capped_reach(record.reach.as_deref(), project.is_some()),
                     delegates: record.delegates.clone().unwrap_or_default(),
+                    token_budget: record.token_budget,
                     override_system_prompt: record.override_system_prompt.unwrap_or(false),
                     grants: record
                         .extra_rw
@@ -1386,6 +1387,7 @@ impl Agents {
                 .filter(|reach| !reach.is_default())
                 .map(|reach| reach.as_str().to_string()),
                 delegates: Some(definition.delegates.clone()).filter(|ids| !ids.is_empty()),
+                token_budget: definition.token_budget,
                 override_system_prompt: definition.override_system_prompt.then_some(true),
                 extra_rw: definition
                     .grants
@@ -1582,6 +1584,7 @@ impl Agents {
                 may_create_workspace: false,
                 reach: Default::default(),
                 delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 id: id.to_string(),
                 description: Some(description.to_string()),
@@ -1677,6 +1680,7 @@ impl Agents {
             may_create_workspace: false,
             reach: AgentReach::Kubiq,
             delegates: workers.map(|it| it.id.clone()).collect(),
+            token_budget: None,
             override_system_prompt: false,
         };
         self.save_definition(definition.clone())
@@ -3571,6 +3575,7 @@ mod tests {
                 may_create_workspace: false,
                 reach: Default::default(),
                 delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 project: Some(project),
                 ..a_definition("taken2")
@@ -3630,6 +3635,7 @@ mod tests {
             may_create_workspace: false,
             reach: Default::default(),
             delegates: Default::default(),
+            token_budget: None,
             override_system_prompt: false,
             project,
             ..a_definition(id)
@@ -3703,6 +3709,7 @@ mod tests {
             may_create_workspace: false,
             reach: Default::default(),
             delegates: Default::default(),
+            token_budget: None,
             override_system_prompt: false,
             mcps: mcps.iter().map(|it| it.to_string()).collect(),
             project,
@@ -3748,6 +3755,7 @@ mod tests {
             may_create_workspace: false,
             reach: Default::default(),
             delegates: Default::default(),
+            token_budget: None,
             override_system_prompt: false,
             grants: paths.iter().map(|path| grant(path)).collect(),
             project,
@@ -3795,6 +3803,7 @@ mod tests {
                 may_create_workspace: false,
                 reach: Default::default(),
                 delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 project: Some(project),
                 ..a_definition("review")
@@ -3835,6 +3844,7 @@ mod tests {
             may_create_workspace: false,
             reach: Default::default(),
             delegates: Default::default(),
+            token_budget: None,
             override_system_prompt: false,
             grants: ["/work/demo/target", "/data/a"]
                 .iter()
@@ -3880,6 +3890,7 @@ mod tests {
                 may_create_workspace: false,
                 reach: Default::default(),
                 delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 skills: vec!["pdf".to_string(), "review".to_string()],
                 ..a_definition("wrote")
@@ -3890,6 +3901,7 @@ mod tests {
                 may_create_workspace: false,
                 reach: Default::default(),
                 delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 skills: vec!["local".to_string()],
                 project: Some(project),
@@ -3952,6 +3964,7 @@ mod tests {
                 may_create_workspace: false,
                 reach: Default::default(),
                 delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 skills: vec!["review".to_string()],
                 ..a_definition("setup")
@@ -4094,6 +4107,7 @@ mod tests {
                 may_create_workspace: false,
                 reach: Default::default(),
                 delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 skills: vec!["x".to_string()],
                 ..a_definition("parent")
@@ -4193,6 +4207,7 @@ mod tests {
                 may_create_workspace: false,
                 reach: Default::default(),
                 delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 tags: vec![
                     TAG_COORDINATOR.to_string(),
@@ -4232,6 +4247,7 @@ mod tests {
                 may_create_workspace: false,
                 reach: Default::default(),
                 delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 tags: vec![TAG_DOC.to_string()],
                 mcps: vec!["kubiq-help".to_string()],
@@ -4255,6 +4271,7 @@ mod tests {
                 may_create_workspace: false,
                 reach: Default::default(),
                 delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 description: Some("Reviews pull requests against the style guide.".to_string()),
                 ..a_definition("reviewer")
@@ -4288,6 +4305,7 @@ mod tests {
                 may_create_workspace: false,
                 reach: Default::default(),
                 delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 disabled: true,
                 ..a_definition("retired")
@@ -4343,6 +4361,7 @@ mod tests {
                 may_create_workspace: true,
                 reach: Default::default(),
                 delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 ..a_definition("builder")
             })
@@ -4375,6 +4394,7 @@ mod tests {
                 may_create_workspace: false,
                 reach: Default::default(),
                 delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 mcps: vec!["kubiq-kb".to_string()],
                 tags: vec![TAG_WORKER.to_string()],
@@ -4529,6 +4549,7 @@ mod tests {
                 may_create_workspace: false,
                 reach: Default::default(),
                 delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 mode: Some("plan".to_string()),
                 ..worker
@@ -4632,6 +4653,7 @@ mod tests {
                 may_create_workspace: false,
                 reach: Default::default(),
                 delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 disabled: true,
                 ..scoped[0].clone()
@@ -4670,6 +4692,7 @@ mod tests {
                 may_create_workspace: false,
                 reach: Default::default(),
                 delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 project: Some(project),
                 prompt: Some("be brief".to_string()),
@@ -4689,6 +4712,7 @@ mod tests {
                 may_create_workspace: false,
                 reach: Default::default(),
                 delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 project: Some(project),
                 agent_type: "codex".to_string(),
@@ -4712,6 +4736,7 @@ mod tests {
             may_create_workspace: false,
             reach: Default::default(),
             delegates: Default::default(),
+            token_budget: None,
             override_system_prompt: false,
             id: id.to_string(),
             description: None,
@@ -4892,6 +4917,7 @@ mod tests {
                 may_create_workspace: false,
                 reach: Default::default(),
                 delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 grants: vec![Grant {
                     path: at("from-definition"),

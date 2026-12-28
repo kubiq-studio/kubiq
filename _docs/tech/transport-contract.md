@@ -2313,6 +2313,7 @@ is what multiplexes several of them down one channel.
 | `SetConversationAcceptAll` | UI → host | `agent_id`, `accept_all` | `AgentChanged` |
 | `SetConversationBackground` | UI → host | `agent_id`, `background` | `AgentChanged`. `false` is **Take over**. No effect on an agent that no agent started (`D319`) |
 | `RevokeAgentLeases` | UI → host | `agent_id` | `AgentChanged` |
+| `AnswerAgentBudget` | UI → host | `agent_id`, `go_on` | `AgentChanged`. `true` adds one more budget. `false` stops the agent and each agent under it. No effect under the limit (`D323`) |
 | `SetConversationDebugDump` | UI → host | `agent_id`, `debug_dump` | `AgentChanged` |
 | `RenameConversation` | UI → host | `agent_id`, `name` | `AgentChanged` |
 | `ReviveConversation` | UI → host | `source`, `agent_id`, `project_id`, `session_id`, `remote` (`serde(default)`: the drone serving the project; `None` keeps the live recipe's binding) | `ConversationStarted` or `ConversationError` |
@@ -3593,9 +3594,11 @@ to the definition's runs (`D252`). The library records it on the profile and nev
 definition's runs see through the `kubiq-agents` server (`D318`). The host caps a definition that
 belongs to a project at `Project`, when it reads one and when it saves one.
 `delegates` holds the ids of the definitions whose agents the runs may ask to start. Empty is none.
+`token_budget` is what one run and the agents under it may spend together (`D323`). `None` is no limit.
 
 **`WorkAgent::control` is an `AgentControl`** (`D319`): `background`, `reach`, `waiting` (the messages of
-other agents that it has not got) and `leases`. An `AgentLease` holds `what`, `to?` and `until`, in Unix
+other agents that it has not got), `leases` and `budget`. An `AgentBudget` holds `step`, `limit`, `spent` and
+`stopped`, and only an agent with a token budget has one (`D323`). An `AgentLease` holds `what`, `to?` and `until`, in Unix
 milliseconds on the host's clock. The window compares `until` with its own clock, because the host sends no
 message when a lease ends. A turn that another agent sent starts with `MAIL_PREFIX`, and `mail_sender` reads
 the name from it.

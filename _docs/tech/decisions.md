@@ -7497,7 +7497,7 @@ in `crates/kubiq-host/src/crew.rs` and the acts are in `crates/kubiq-host/src/co
 - **A background child reports without a request.** When its turn ends with no `agent_report`, the host sends its last
   message to the parent. **Take over** ends this.
 - **Limits:** 3 loaded children for each agent, 8 for the host, 2 levels, and 20 deliveries in a row with no word from the
-  user. The reach of a child is never wider than the reach of its parent.
+  user. `D323` adds an optional token budget. The reach of a child is never wider than the reach of its parent.
 - **The user stops everything.** A stopped agent gets no message until the user prompts it.
 - **An assignment keeps `WorkAgent::parent`.** The parent gets the reports, whatever task the child works on. An
   earlier rule cleared it.
@@ -7574,6 +7574,28 @@ A conversation belongs to a project, and the agent over every project belongs to
 board, wiki and history with no new code. A separate field on the slot cannot leak into a list that somebody adds.
 
 **Cost:** the agent comes back after a restart only when its page opens. No screen shows its own board or wiki.
+
+### D323 — A token budget covers an agent and every agent under it
+
+`AgentDefinition::token_budget` is optional, and there is no budget by default. The count and the answer are in
+`crew.rs` and `coordinator/crew.rs`.
+
+- **It counts what the chat counts.** That is each token of `TokenSpend::total`, with the re-used context and the
+  subagents of the harness. The spend of an agent goes to each budget over it, and stays there when the agent closes.
+- **The spend is in `crew.json`**, so a restart does not reset it. The budget itself is read from the definition at
+  each launch.
+- **At the limit nothing is cut.** A turn that runs finishes. No agent starts under the budget and no message is
+  delivered. This includes the agents and the messages of a mission. A prompt that the user types still goes.
+- **The user decides in the chat of the agent with the budget.** **Allow more** adds one more budget to what is
+  spent. **Stop** also ends the turns that run, and holds the family until the user allows more.
+- **The decision is a strip and not an armed dialog.** `AgentControl::budget` carries it, so it stays on screen until
+  the user decides, and a closed turn or a restart does not lose it.
+
+**Why:** the limits of `D319` count agents and deliveries, and one agent can spend a lot inside both. A cut in the
+middle of a turn loses work that the user paid for.
+
+**Cost:** a family can pass its limit by what the running turns still spend. A harness that reports no tokens is never
+stopped. The budget is not a limit on money.
 
 ## Related docs
 

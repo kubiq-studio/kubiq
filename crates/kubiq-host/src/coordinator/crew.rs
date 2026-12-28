@@ -296,7 +296,10 @@ impl Coordinator {
         }
         self.publish_control(to);
         let member = self.crew.member(to).clone();
-        let note = if member.held {
+        let note = if self.crew.over_budget(to).is_some() {
+            "The token budget is used up. That agent gets the message when the user allows more. \
+             Tell the user, and stop."
+        } else if member.held {
             "The user stopped that agent. It gets the message when the user prompts it."
         } else if !Crew::deliverable(&member) {
             "Agents sent too many messages in a row without the user. That agent gets this one \
@@ -363,10 +366,9 @@ impl Coordinator {
             .members()
             .filter(|(_, member)| Crew::deliverable(member))
             .map(|(id, _)| id)
-            .filter(|id| self.takes_mail(*id))
             .collect();
         for agent in ready {
-            if !self.deliver_mail(agent) {
+            if self.takes_mail(agent) && !self.deliver_mail(agent) {
                 self.wake_runner_after(agent);
             }
         }
@@ -407,14 +409,90 @@ impl Coordinator {
 
     /// Whether a turn can open now on this conversation. A message never goes into a running turn,
     /// and it never closes a question that the user must answer.
-    fn takes_mail(&self, agent: AgentId) -> bool {
-        self.pending_conversations.contains_key(&agent)
+    fn takes_mail(&mut self, agent: AgentId) -> bool {
+        self.crew.over_budget(agent).is_none()
+            && self.pending_conversations.contains_key(&agent)
             && !self.armed.waits_for(agent)
             && !self.held_answers.contains_key(&agent)
             && self
                 .conversations
                 .get(&agent)
                 .is_none_or(|it| !it.busy() && !it.ended())
+    }
+
+    // ── budgets (`D323`) ────────────────────────────────────────────
+
+    /// Read the budget of the definition that this launch runs.
+    pub(super) fn set_budget(&mut self, agent: AgentId, project: ProjectId, definition: Option<&str>) {
+        let budget = definition
+            .and_then(|id| self.definition_for(project, id))
+            .and_then(|definition| definition.token_budget)
+            .filter(|budget| *budget > 0);
+        if self.crew.change(agent, |member| member.budget = budget) {
+            self.publish_control(agent);
+        }
+    }
+
+    /// Give the new spend of each agent to the budgets that cover it. Run on every pass of the loop,
+    /// before the mail goes out.
+    pub(super) fn count_spend(&mut self) {
+        let totals: Vec<(AgentId, u64)> = self
+            .digests
+            .iter()
+            .filter_map(|(id, digest)| Some((*id, digest.lock().spend?.total())))
+            .collect();
+        for (agent, total) in totals {
+            for holder in self.crew.count(agent, total) {
+                self.publish_control(holder);
+            }
+        }
+    }
+
+    /// The refusal for an agent that wants more agents while a budget over it is used up.
+    fn within_budget(&mut self, agent: AgentId) -> Result<(), String> {
+        match self.crew.over_budget(agent) {
+            Some(holder) => Err(format!(
+                "the token budget of {} is used up, so no agent starts until the user allows more. \
+                 Tell the user, and end your turn.",
+                self.handle_of(holder)
+            )),
+            None => Ok(()),
+        }
+    }
+
+    pub(super) fn answer_budget(&mut self, client: ClientId, agent: AgentId, go_on: bool) {
+        let member = self.crew.member(agent).clone();
+        if !self.drives(client, agent) || !member.budget().is_some_and(|it| it.over()) {
+            return;
+        }
+        self.crew.change(agent, |member| {
+            member.stopped = !go_on;
+            if go_on {
+                member.added = member.spent;
+            }
+        });
+        let family = match go_on && !member.stopped {
+            // Nothing was stopped.
+            true => Vec::new(),
+            false => self.crew.family(agent),
+        };
+        for id in family {
+            if go_on {
+                self.user_spoke_to(id);
+                continue;
+            }
+            self.crew.change(id, |member| {
+                member.held = true;
+                member.owes = false;
+            });
+            let owner = self.conversation_owners.get(&id).map(|(client, _)| *client);
+            if let Some(client) = owner
+                && self.conversations.get(&id).is_some_and(Conversation::busy)
+            {
+                self.drive(client, id, |conversation| conversation.cancel());
+            }
+        }
+        self.publish_control(agent);
     }
 
     /// Write the report of each background agent that ended its turn without one.
@@ -555,6 +633,7 @@ impl Coordinator {
                     .to_string(),
             );
         }
+        self.within_budget(caller)?;
         let allowed = self.delegates_of(caller);
         if !allowed.contains(&start.definition) {
             return Err(match allowed.is_empty() {
@@ -861,6 +940,9 @@ impl Coordinator {
         let parent = launch
             .parent
             .filter(|parent| self.pending_conversations.contains_key(parent));
+        if let Some(agent) = launch.resume.or(parent) {
+            self.within_budget(agent)?;
+        }
         let back = launch
             .resume
             .filter(|agent| self.bring_back(client, *agent, launch.project, root));
@@ -1066,6 +1148,7 @@ impl Coordinator {
             background: member.background,
             reach,
             waiting: member.inbox.len() as u32,
+            budget: member.budget(),
             leases: self.crew.leases(agent, now_ms()),
         }
     }

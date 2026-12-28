@@ -655,6 +655,7 @@ mod tests {
             may_create_workspace: false,
             reach: Default::default(),
             delegates: Default::default(),
+            token_budget: None,
             override_system_prompt: false,
             id: id.to_string(),
             description: None,

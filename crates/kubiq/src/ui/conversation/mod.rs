@@ -46,7 +46,7 @@ use kubiq_proto::conversation::{
 };
 use kubiq_proto::figure::FigureState;
 use kubiq_proto::quota::QuotaSnapshot;
-use kubiq_proto::work::{Activity, AgentId, mail_sender};
+use kubiq_proto::work::{Activity, AgentBudget, AgentId, mail_sender};
 
 use crate::app::AppState;
 use crate::state::conversation::{
@@ -167,6 +167,9 @@ pub fn render(
             &view,
             cx,
         ));
+    }
+    if let Some(budget) = conversation.budget.filter(AgentBudget::over) {
+        root = root.child(budget_strip(id, &budget, &view, cx));
     }
     if let Some(error) = &conversation.error {
         // The sentence wraps rather than running off the edge (`T-326`): a launch failure is an
@@ -3013,6 +3016,73 @@ fn fenced(text: &str) -> String {
     let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     let fence = "`".repeat(longest.max(2) + 1);
     format!("{fence}text\n{text}\n{fence}")
+}
+
+/// The strip of an agent that used up its token budget (`D323`). It stays after **Stop**, because
+/// nothing under the agent moves until the user allows more.
+fn budget_strip(
+    agent: AgentId,
+    budget: &AgentBudget,
+    view: &ConversationView,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let (soft, edge) = match budget.asks() {
+        true => (theme::warning_soft(), theme::warning()),
+        false => (theme::pane_bg(), theme::border()),
+    };
+    div()
+        .id(view.eid("budget"))
+        .px_3()
+        .py_1p5()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .bg(soft)
+        .border_l(px(theme::accent_edge()))
+        .border_color(edge)
+        .child(
+            mono(budget_line(budget), theme::text())
+                .flex_1()
+                .min_w(px(0.))
+                .whitespace_normal()
+                .text_size(theme::font(theme::Family::Conversation, theme::Role::Label)),
+        )
+        .children(budget.asks().then(|| {
+            div()
+                .flex_none()
+                .debug_selector(|| "budget-stop".to_string())
+                .child(ghost_button(
+                    view.eid("budget-stop"),
+                    None,
+                    "Stop",
+                    cx.listener(move |this, _, _, cx| this.answer_agent_budget(agent, false, cx)),
+                ))
+        }))
+        .child(
+            div()
+                .flex_none()
+                .debug_selector(|| "budget-more".to_string())
+                .child(primary_button(
+                    view.eid("budget-more"),
+                    None,
+                    format!("Allow {} more", format_tokens(budget.step)),
+                    cx.listener(move |this, _, _, cx| this.answer_agent_budget(agent, true, cx)),
+                )),
+        )
+        .into_any_element()
+}
+
+fn budget_line(budget: &AgentBudget) -> String {
+    let spent = format!(
+        "This agent and the agents it started spent {} of {} tokens.",
+        format_tokens(budget.spent),
+        format_tokens(budget.limit)
+    );
+    match budget.asks() {
+        true => format!("{spent} No more of them start, and their messages wait for you."),
+        false => format!("{spent} You stopped them."),
+    }
 }
 
 /// That something is waiting, kept in view above the footer while the prompt itself is anywhere in

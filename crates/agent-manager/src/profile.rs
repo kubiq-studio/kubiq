@@ -120,6 +120,10 @@ pub struct Profile {
     /// `reach` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegates: Option<Vec<String>>,
+    /// The tokens that a run of this profile may spend, with the agents it starts. Recorded only, as
+    /// `reach` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_budget: Option<u64>,
     /// Whether the agent prompt replaces the harness system prompt (`true`) or is appended to
     /// it. Never read by the library: the embedder composes the prompt and picks the mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -740,6 +744,9 @@ pub fn flatten(chain: &[Profile]) -> Profile {
         }
         if profile.delegates.is_some() {
             acc.delegates = profile.delegates.clone();
+        }
+        if profile.token_budget.is_some() {
+            acc.token_budget = profile.token_budget;
         }
         if profile.override_system_prompt.is_some() {
             acc.override_system_prompt = profile.override_system_prompt;

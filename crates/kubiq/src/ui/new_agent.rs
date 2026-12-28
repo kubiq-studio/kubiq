@@ -29,6 +29,7 @@ use crate::state::navigator::subsequence;
 use crate::state::new_agent::{
     NewAgentForm, NewAgentTab, OpenList, Purpose, Target, WorkspaceChoices, WorkspacePick,
 };
+use crate::state::work::format_tokens;
 use crate::state::workbench::HarnessChoice;
 use crate::state::workspace::next_branch_name;
 use crate::theme;
@@ -41,6 +42,18 @@ use crate::ui::kit::{
 use crate::ui::project_face::project_face;
 use crate::ui::{eid, handler, indexed};
 use kubiq_proto::workspace::WorkspaceRefusal;
+
+/// The token budgets that a definition is offered. With re-used context counted, one long run of a
+/// single agent is some millions.
+const TOKEN_BUDGETS: [u64; 7] = [
+    1_000_000,
+    2_000_000,
+    5_000_000,
+    10_000_000,
+    25_000_000,
+    50_000_000,
+    100_000_000,
+];
 
 /// How wide every control in the right-hand column is drawn. One width for all of them, so the
 /// column of pickers reads as a column rather than as a ragged edge.
@@ -1322,6 +1335,36 @@ pub fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
                     .into_any_element(),
             )),
         );
+
+        let mut budgets = TOKEN_BUDGETS.to_vec();
+        // A definition file can hold any number.
+        budgets.extend(form.token_budget.filter(|it| !TOKEN_BUDGETS.contains(it)));
+        budgets.sort_unstable();
+        let mut budget_rows: Vec<(String, Option<Option<u64>>)> =
+            vec![("No limit".to_string(), Some(None))];
+        budget_rows.extend(
+            budgets
+                .into_iter()
+                .map(|it| (format_tokens(it), Some(Some(it)))),
+        );
+        let view = cx.entity();
+        rows = rows.child(picker_row(
+            app,
+            &view,
+            &form,
+            "new-agent-token-budget",
+            "Token budget",
+            "What a run and the agents it starts may spend together, counted as the chat counts it. \
+             At the limit, no more of them start and their messages wait until you decide.",
+            "No limit",
+            budget_rows,
+            Some(form.token_budget),
+            OpenList::TokenBudget,
+            live,
+            window,
+            cx,
+            |this, budget, window, cx| this.pick_new_agent_token_budget(budget, window, cx),
+        ));
 
         // 5c ─ the tags, then the off switch. Two tags are not only labels: `coordinator` and
         // `worker` each imply MCP servers the host re-adds on every save, so the checklist below

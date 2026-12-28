@@ -665,6 +665,18 @@ impl AppState {
         self.close_new_agent_list(window, cx);
     }
 
+    pub fn pick_new_agent_token_budget(
+        &mut self,
+        budget: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(form) = self.new_agent_form_mut() {
+            form.token_budget = budget;
+        }
+        self.close_new_agent_list(window, cx);
+    }
+
     /// Bind this start to an attached remote (`Some(save_id)`), or back to local (`None`).
     pub fn pick_new_agent_remote(
         &mut self,

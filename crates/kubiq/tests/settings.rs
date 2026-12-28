@@ -996,6 +996,7 @@ fn a_definition(id: &str, project: Option<ProjectId>) -> kubiq_proto::messages::
         may_create_workspace: false,
         reach: Default::default(),
         delegates: Default::default(),
+        token_budget: None,
         override_system_prompt: false,
         id: id.to_string(),
         description: None,
@@ -1145,6 +1146,7 @@ fn a_tagged_definition(
         may_create_workspace: false,
         reach: Default::default(),
         delegates: Default::default(),
+        token_budget: None,
         override_system_prompt: false,
         tags: tags.iter().map(|it| it.to_string()).collect(),
         ..a_definition(id, project)
@@ -3067,6 +3069,7 @@ fn the_definition_form_keeps_its_delegates(cx: &mut TestAppContext) {
     let fixture = Fixture::open(cx);
     let mut boss = a_definition("boss", None);
     boss.delegates = vec!["gone".to_string()];
+    boss.token_budget = Some(7_000);
     fixture.with(cx, |state, window, cx| {
         state.workbench.settings.definitions = vec![boss.clone(), a_definition("reviewer", None)];
         state.open_definition_form(Some(boss), None, window, cx);
@@ -3075,6 +3078,7 @@ fn the_definition_form_keeps_its_delegates(cx: &mut TestAppContext) {
     let (rows, saved) = fixture.with(cx, |state, _, cx| {
         state.toggle_new_agent_delegate("reviewer".to_string(), cx);
         let form = state.workbench.settings.definition_form.as_ref().unwrap();
+        assert_eq!(form.as_definition("boss".to_string()).token_budget, Some(7_000));
         let rows: Vec<(String, bool)> = form
             .delegate_rows(state.workbench.settings.definitions_in(None))
             .into_iter()

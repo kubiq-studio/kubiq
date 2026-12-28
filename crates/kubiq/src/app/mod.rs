@@ -488,6 +488,13 @@ pub struct OpenProject {
 }
 
 impl OpenProject {
+    /// Copy the token budget of each agent's record to its conversation.
+    fn sync_budgets(&mut self) {
+        for (id, conversation) in &mut self.conversations {
+            conversation.budget = self.work.agent(*id).and_then(|it| it.control.budget);
+        }
+    }
+
     /// The overview of the repository the Git screen is showing.
     pub fn git_overview(&self) -> Option<&RepoOverview> {
         if self.git_repo.is_empty() {

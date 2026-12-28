@@ -3148,6 +3148,69 @@ fn the_resume_tab_lists_history_and_resumes_one(cx: &mut TestAppContext) {
 /// The chat of a background agent says who controls it, and its composer is closed until the user
 /// takes over. After that only the second mark stays.
 #[gpui::test]
+fn a_used_up_token_budget_asks_in_the_chat(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let id = AgentId::generate();
+    let mut record = an_agent(id);
+    let budget = |spent, stopped| {
+        Some(kubiq_proto::work::AgentBudget {
+            step: 1_000,
+            limit: 1_000,
+            spent,
+            stopped,
+        })
+    };
+    record.control.budget = budget(10, false);
+    fixture.started(record.clone(), cx);
+    let window = cx.add_window(|_, _cx| ConversationHarness {
+        state: fixture.state.clone(),
+        agent: id,
+        header: false,
+        footer: false,
+        composer: true,
+    });
+    cx.run_until_parked();
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    assert!(vcx.debug_bounds("budget-more").is_none());
+    let changed = |record: &WorkAgent| {
+        fixture.host.send(
+            To::Everyone,
+            Message::AgentChanged {
+                project_id: fixture.project,
+                agent: Box::new(record.clone()),
+            },
+        )
+    };
+    let needs = |vcx: &mut VisualTestContext| {
+        fixture
+            .state
+            .read_with(vcx, |state, cx| state.conversation(id, cx).unwrap().needs_you())
+    };
+
+    record.control.budget = budget(1_200, false);
+    changed(&record);
+    vcx.run_until_parked();
+    assert!(needs(&mut vcx));
+    fixture.said();
+    for (button, answer) in [("budget-stop", false), ("budget-more", true)] {
+        let at = vcx.debug_bounds(button).expect("both answers are there");
+        vcx.simulate_click(at.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert!(fixture.said().iter().any(|message| matches!(
+            message,
+            Message::AnswerAgentBudget { agent_id, go_on } if *agent_id == id && *go_on == answer
+        )));
+    }
+
+    record.control.budget = budget(1_200, true);
+    changed(&record);
+    vcx.run_until_parked();
+    assert!(!needs(&mut vcx));
+    assert!(vcx.debug_bounds("budget-more").is_some());
+    assert!(vcx.debug_bounds("budget-stop").is_none());
+}
+
+#[gpui::test]
 fn a_background_agents_composer_is_closed_until_take_over(cx: &mut TestAppContext) {
     let fixture = Fixture::open(cx);
     let boss = AgentId::generate();

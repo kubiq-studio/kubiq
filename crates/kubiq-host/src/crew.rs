@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use kubiq_proto::ask::{AskOption, AskOutcome, AskQuestion};
 use kubiq_proto::ids::{AskId, ProjectId, TaskId};
 use kubiq_proto::messages::AgentReach;
-use kubiq_proto::work::{AgentId, AgentLease, MAIL_PREFIX, MISSION_PREFIX};
+use kubiq_proto::work::{AgentBudget, AgentId, AgentLease, MAIL_PREFIX, MISSION_PREFIX};
 use serde::{Deserialize, Serialize};
 
 use crate::mcp::cross::Call;
@@ -79,6 +79,29 @@ pub struct Member {
     /// The user stopped it, so mail does not start it again. A prompt from the user ends this.
     #[serde(default)]
     pub held: bool,
+    /// The token budget of its definition, read at each launch (`D323`).
+    #[serde(default)]
+    pub budget: Option<u64>,
+    /// What it and the agents under it spent since it has a budget.
+    #[serde(default)]
+    pub spent: u64,
+    /// What the user added to the budget.
+    #[serde(default)]
+    pub added: u64,
+    /// The user chose to stop at the limit.
+    #[serde(default)]
+    pub stopped: bool,
+}
+
+impl Member {
+    pub fn budget(&self) -> Option<AgentBudget> {
+        self.budget.map(|step| AgentBudget {
+            step,
+            limit: step.saturating_add(self.added),
+            spent: self.spent,
+            stopped: self.stopped,
+        })
+    }
 }
 
 /// What a lease lets an agent do again without a card.
@@ -248,6 +271,8 @@ pub struct Crew {
     read: HashSet<AgentId>,
     pending: HashMap<AskId, Pending>,
     leases: HashMap<AgentId, Vec<Lease>>,
+    /// The spend of each open agent that the budgets already have.
+    counted: HashMap<AgentId, u64>,
 }
 
 impl Crew {
@@ -412,6 +437,51 @@ impl Crew {
     pub fn closed(&mut self, agent: AgentId) {
         self.forget_pending(agent);
         self.leases.remove(&agent);
+        self.counted.remove(&agent);
+    }
+
+    // ── budgets ─────────────────────────────────────────────────────
+
+    /// `agent`, and then the agents that started it.
+    fn chain(&mut self, agent: AgentId) -> Vec<AgentId> {
+        let mut chain = vec![agent];
+        chain.extend(self.ancestors(agent));
+        chain
+    }
+
+    /// An agent spent `total` tokens since its conversation opened. What is new goes to every budget
+    /// that covers it. Answers the agents with those budgets.
+    pub fn count(&mut self, agent: AgentId, total: u64) -> Vec<AgentId> {
+        let before = self.counted.insert(agent, total).unwrap_or(0);
+        // A lower total is a new count.
+        let new = total.checked_sub(before).unwrap_or(total);
+        if new == 0 {
+            return Vec::new();
+        }
+        let mut chain = self.chain(agent);
+        chain.retain(|id| {
+            self.change(*id, |member| {
+                if member.budget.is_some() {
+                    member.spent = member.spent.saturating_add(new);
+                }
+            })
+        });
+        chain
+    }
+
+    /// The agent whose budget is used up, when one covers `agent`.
+    pub fn over_budget(&mut self, agent: AgentId) -> Option<AgentId> {
+        self.chain(agent)
+            .into_iter()
+            .find(|id| self.member(*id).budget().is_some_and(|it| it.over()))
+    }
+
+    /// `agent` and every agent under it that this run of Kubiq holds.
+    pub fn family(&mut self, agent: AgentId) -> Vec<AgentId> {
+        let all: Vec<AgentId> = self.members.keys().copied().collect();
+        all.into_iter()
+            .filter(|id| *id == agent || self.ancestors(*id).contains(&agent))
+            .collect()
     }
 
     // ── approvals ───────────────────────────────────────────────────

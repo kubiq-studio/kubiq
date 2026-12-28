@@ -251,6 +251,7 @@ fn skills_default_to_empty_on_records_written_before_they_existed() {
         may_create_workspace: false,
         reach: Default::default(),
         delegates: Default::default(),
+        token_budget: None,
         override_system_prompt: false,
         id: "a".to_string(),
         agent_type: "claude-code".to_string(),

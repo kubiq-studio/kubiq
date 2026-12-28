@@ -4605,6 +4605,14 @@ pub enum Message {
     RevokeAgentLeases {
         agent_id: AgentId,
     },
+    /// The user's answer for an agent that used up its token budget
+    /// ([`AgentControl::budget`](crate::work::AgentControl::budget)). `true` adds one more budget
+    /// from what is spent now. `false` stops the agent and every agent under it. No effect on an
+    /// agent under its budget. The answer is an `AgentChanged`.
+    AnswerAgentBudget {
+        agent_id: AgentId,
+        go_on: bool,
+    },
     /// Give a conversation a new name, from a window that asked to. Written onto
     /// [`WorkAgent::title`](crate::work::WorkAgent::title) on the host's live record and broadcast
     /// as `AgentChanged`, so a rename shows up on every surface rather than only the one it was
@@ -6268,6 +6276,10 @@ pub struct AgentDefinition {
     /// is none. The user approves each start.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub delegates: Vec<String>,
+    /// The tokens that one of its runs and every agent under it may spend together. Over it, the host
+    /// starts no more of them and delivers no message until the user decides (`D323`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_budget: Option<u64>,
     /// When true, the agent prompt replaces the harness system prompt where the harness allows
     /// it (see [`AgentTypeInfo::system_prompt`]), and is appended to it otherwise. Default off:
     /// the prompt is appended.

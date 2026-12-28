@@ -951,6 +951,7 @@ fn picking_a_harness_on_a_definition_form_keeps_its_scope_and_words(cx: &mut Tes
         may_create_workspace: false,
         reach: Default::default(),
         delegates: Default::default(),
+        token_budget: None,
         override_system_prompt: false,
         id: "mine".to_string(),
         description: Some("for reviews".to_string()),

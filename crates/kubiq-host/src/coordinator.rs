@@ -2054,6 +2054,7 @@ impl Coordinator {
             self.flush_doc_queue();
             self.collect_settled_writes();
             self.flush_held_answers();
+            self.count_spend();
             self.report_ended_turns();
             self.flush_mail();
             // After every delivery above, so an agent that something waits for has it by now.
@@ -5334,6 +5335,9 @@ impl Coordinator {
                 background,
             } => self.set_background(client, agent_id, background),
             Message::RevokeAgentLeases { agent_id } => self.revoke_leases(client, agent_id),
+            Message::AnswerAgentBudget { agent_id, go_on } => {
+                self.answer_budget(client, agent_id, go_on)
+            }
             Message::RenameConversation { agent_id, name } => {
                 self.rename_conversation(client, agent_id, name);
             }
@@ -6807,6 +6811,7 @@ impl Coordinator {
         // for the first call.
         let mission = self.settle_mission(pending.project_id, agent_id);
         let local_agents = self.local_agents(pending.project_id);
+        self.set_budget(agent_id, pending.project_id, pending.definition.as_deref());
         let reach = self.run_reach(
             agent_id,
             pending.project_id,
@@ -8790,6 +8795,8 @@ impl Coordinator {
         // A pending agent has no `Conversation` and no run directory yet — closed here, this
         // already covers "closed before it ever launched" without a second path.
         self.pending_conversations.remove(&agent_id);
+        // What it spent last still counts for the agents over it.
+        self.count_spend();
         self.digests.remove(&agent_id);
         self.crew.closed(agent_id);
         self.close_asks(agent_id, AskClosed::Gone);
@@ -16016,6 +16023,89 @@ mod tests {
         assert_eq!(told(&boss_got).matches("with no report").count(), 1);
     }
 
+    /// At the limit of a budget the family gets no message and no new agent. The user allows one more
+    /// budget, or stops the family (`D323`).
+    #[test]
+    fn a_used_up_budget_holds_the_family_until_the_user_decides() {
+        use crate::mcp::agents::Act;
+        let (mut coordinator, client) = test_coordinator();
+        let (boss, _, boss_got) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let (child, _, child_got) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        coordinator.crew.change(boss, |it| it.budget = Some(100));
+        coordinator.crew.change(child, |it| it.parent = Some(boss));
+        let spend = |coordinator: &mut Coordinator, agent, input| {
+            let usage = kubiq_proto::conversation::UsageRecord {
+                used: 0,
+                size: 0,
+                cost_usd: None,
+                model: None,
+                spend: Some(kubiq_proto::conversation::TokenSpend {
+                    input,
+                    ..Default::default()
+                }),
+                subagent: None,
+                subagent_id: None,
+            };
+            let digest = coordinator.digests.entry(agent).or_default();
+            digest.lock().see(&ConvUpdate::Usage(usage));
+            coordinator.count_spend();
+            coordinator.count_spend();
+        };
+        let send = |to, text: &str| Act::Send {
+            to,
+            text: text.to_string(),
+        };
+        let budget = |coordinator: &mut Coordinator| coordinator.control_of(boss).budget.unwrap();
+
+        spend(&mut coordinator, boss, 40);
+        act(&mut coordinator, boss, send(child, "first")).unwrap();
+        coordinator.flush_mail();
+        assert!(told(&child_got).contains("first"));
+        coordinator.conversations[&child].end_turn_for_test();
+
+        spend(&mut coordinator, child, 70);
+        assert_eq!(budget(&mut coordinator).spent, 110, "the family, each token once");
+        assert!(budget(&mut coordinator).asks());
+        let sent = act(&mut coordinator, boss, send(child, "second")).unwrap();
+        assert!(sent["note"].as_str().unwrap().contains("budget"));
+        coordinator.flush_mail();
+        assert!(!told(&child_got).contains("second"));
+        let start = Act::Start {
+            definition: "worker".to_string(),
+            project: None,
+            prompt: "go".to_string(),
+            title: None,
+            background: true,
+            task: None,
+        };
+        let refused = act(&mut coordinator, child, start).unwrap_err();
+        assert!(refused.contains("token budget"), "{refused}");
+
+        let answer = |coordinator: &mut Coordinator, go_on| {
+            let agent_id = boss;
+            coordinator.dispatch(client.id(), Message::AnswerAgentBudget { agent_id, go_on });
+            coordinator.flush_mail();
+        };
+        answer(&mut coordinator, true);
+        assert_eq!(budget(&mut coordinator).limit, 210);
+        assert!(told(&child_got).contains("second"));
+        coordinator.conversations[&child].end_turn_for_test();
+
+        spend(&mut coordinator, child, 100);
+        act(&mut coordinator, child, send(boss, "third")).unwrap();
+        answer(&mut coordinator, false);
+        let stopped = budget(&mut coordinator);
+        assert!(stopped.over() && !stopped.asks());
+        assert!(coordinator.crew.member(child).held && coordinator.crew.member(boss).held);
+        assert!(!told(&boss_got).contains("third"));
+
+        answer(&mut coordinator, true);
+        assert!(!coordinator.crew.member(child).held);
+        assert!(told(&boss_got).contains("third"));
+        answer(&mut coordinator, false);
+        assert!(!coordinator.crew.member(boss).held, "under the limit it has no effect");
+    }
+
     /// An agent outside the family gets a message only after the user accepts, and a choice with a
     /// time covers the next one.
     #[test]
@@ -16136,7 +16226,8 @@ done
         let mut boss_definition = a_blank_definition("boss");
         boss_definition.delegates = vec!["worker".to_string()];
         coordinator.agents.save_definition(boss_definition).unwrap();
-        let worker = a_blank_definition("worker");
+        let mut worker = a_blank_definition("worker");
+        worker.token_budget = Some(5_000);
         coordinator.agents.save_definition(worker).unwrap();
 
         let (boss, _, boss_got) = seed_live_conversation_writing(&mut coordinator, &client, 0);
@@ -16182,6 +16273,12 @@ done
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(told(&boss_got).contains("an agent that you started"));
+        let budgets: Vec<_> = coordinator
+            .crew
+            .members()
+            .filter_map(|(_, member)| member.budget)
+            .collect();
+        assert_eq!(budgets, [5_000], "the launch reads it from the definition");
         for agent in coordinator.conversations.keys().copied().collect::<Vec<_>>() {
             coordinator.end_conversation(agent, StopReason::Cancelled);
         }
@@ -16631,6 +16728,7 @@ done
             agent.control.reach,
             kubiq_proto::messages::AgentReach::Kubiq
         );
+        assert_eq!(agent.control.budget, None, "no budget unless the user sets one");
         let prompt = coordinator.pending_conversations[&agent.id].system_prompt.clone();
         assert!(prompt.unwrap().text.starts_with("You are the Kubiq agent."));
         let definitions = coordinator.agents.definitions().unwrap();

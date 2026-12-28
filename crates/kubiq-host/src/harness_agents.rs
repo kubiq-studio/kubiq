@@ -31,6 +31,7 @@ const DISABLED: &str = "disabled";
 const MAY_CREATE_WORKSPACE: &str = "may-create-workspace";
 const REACH: &str = "reach";
 const DELEGATES: &str = "delegates";
+const TOKEN_BUDGET: &str = "token-budget";
 const OVERRIDE_SYSTEM_PROMPT: &str = "override-system-prompt";
 
 fn list_of(value: Option<&String>) -> Vec<String> {
@@ -86,6 +87,10 @@ pub fn to_content(definition: &AgentDefinition) -> AgentContent {
         (!definition.delegates.is_empty()).then(|| definition.delegates.join(", ")),
     );
     put(
+        TOKEN_BUDGET,
+        definition.token_budget.map(|it| it.to_string()),
+    );
+    put(
         OVERRIDE_SYSTEM_PROMPT,
         definition.override_system_prompt.then(|| "true".to_string()),
     );
@@ -121,6 +126,7 @@ pub fn to_definition(agent: &Found, project: ProjectId, fallback: &str) -> Agent
             .unwrap_or_default()
             .min(AgentReach::Project),
         delegates: list_of(kubiq.get(DELEGATES)),
+        token_budget: text(TOKEN_BUDGET).and_then(|it| it.parse().ok()),
         override_system_prompt: text(OVERRIDE_SYSTEM_PROMPT).as_deref() == Some("true"),
         id: agent.content.name.clone(),
         agent_type: harness,
@@ -178,6 +184,7 @@ fn record_of(content: &AgentContent, folder_harness: Option<&str>) -> Profile {
             .then_some(true),
         reach: text(REACH),
         delegates: Some(list_of(kubiq.get(DELEGATES))).filter(|ids| !ids.is_empty()),
+        token_budget: text(TOKEN_BUDGET).and_then(|it| it.parse().ok()),
         override_system_prompt: (text(OVERRIDE_SYSTEM_PROMPT).as_deref() == Some("true"))
             .then_some(true),
         defaults: ProfileDefaults {
@@ -285,6 +292,7 @@ mod tests {
             may_create_workspace: false,
             reach: Default::default(),
             delegates: Default::default(),
+            token_budget: None,
             override_system_prompt: false,
             id: id.to_string(),
             agent_type: "codex".into(),
@@ -328,6 +336,7 @@ mod tests {
             may_create_workspace: true,
             reach: AgentReach::Kubiq,
             delegates: Default::default(),
+            token_budget: None,
             ..definition("maker", project)
         };
         assert_eq!(
@@ -352,6 +361,7 @@ mod tests {
         let project = ProjectId::generate();
         let replacing = AgentDefinition {
             override_system_prompt: true,
+            token_budget: Some(5_000_000),
             ..definition("replacer", project)
         };
         assert_eq!(
@@ -365,6 +375,7 @@ mod tests {
         save(dir.path(), &replacing, None, false).unwrap();
         let listed = definitions(dir.path(), project, "claude-code");
         assert!(listed[0].override_system_prompt);
+        assert_eq!(listed[0].token_budget, Some(5_000_000));
         assert_eq!(records(dir.path())[0].override_system_prompt, Some(true));
         assert!(!to_content(&definition("plain", project))
             .kubiq

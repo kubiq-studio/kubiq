@@ -478,7 +478,8 @@ Kubiq writes, and no harness has to support either.
 **An agent that works with other agents gets rows of its own above the closing pair** (`D319`). An agent
 in the background gets **Take over**. An agent that the user took over gets **Give back to** and the
 handle of the agent that started it. Each approval with a time limit that still has time gets a row
-with the time left, and **Revoke approvals** ends all of them. These rows come and go, so they are not
+with the time left, and **Revoke approvals** ends all of them. An agent with a token budget gets a row
+with what is spent and the limit (`D323`). These rows come and go, so they are not
 in `lifecycle_menu_rows`. `ui::conversation::lineage::menu_rows` lists them, and the menu puts them at
 `LIFECYCLE_CLOSING_RULE`. The pick answers them from the same list and hands every other row on at its
 own index.

@@ -198,6 +198,13 @@ impl AppState {
         cx.notify();
     }
 
+    /// Decide for an agent that used up its token budget: allow one more budget, or stop it and the
+    /// agents under it.
+    pub fn answer_agent_budget(&mut self, agent_id: AgentId, go_on: bool, cx: &mut Context<Self>) {
+        self.bus.send(Message::AnswerAgentBudget { agent_id, go_on });
+        cx.notify();
+    }
+
     /// Add an agent to one column's strip. What a column's `+` does — grouping it with whatever is
     /// already there rather than widening the row.
     pub fn group_agent_into(&mut self, column: usize, agent: AgentId, cx: &mut Context<Self>) {

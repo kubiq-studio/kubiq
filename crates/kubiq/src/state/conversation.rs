@@ -379,6 +379,9 @@ pub struct Conversation {
     /// an entry stays after it is confirmed and reads as what was chosen. Keyed by `ask_id`: a
     /// second `AskUser` under an id already here replaces it rather than queueing a duplicate.
     pub asks: Vec<crate::state::ask::AskRecord>,
+    /// The token budget on the agent's record, copied here because a used-up one waits for the user
+    /// as an ask does.
+    pub budget: Option<kubiq_proto::work::AgentBudget>,
     /// The last thing that went wrong, until the next thing happens.
     pub error: Option<String>,
     /// Whether this harness takes a second turn at all.
@@ -561,6 +564,7 @@ impl Conversation {
             plan: Vec::new(),
             pending: Vec::new(),
             asks: Vec::new(),
+            budget: None,
             error: None,
             accepts_input: true,
             draft: String::new(),
@@ -1041,10 +1045,11 @@ impl Conversation {
         Arc::clone(&self.index().visible)
     }
 
-    /// Whether something here waits for the user: a permission prompt, or a question with no
-    /// answer. A question can open after the turn ended, so the run state does not say it.
+    /// Whether something here waits for the user: a permission prompt, a used-up token budget, or a
+    /// question with no answer. A question can open after the turn ended, so the run state does not say it.
     pub fn needs_you(&self) -> bool {
         !self.pending.is_empty()
+            || self.budget.is_some_and(|budget| budget.asks())
             || (self.run != Run::Ended && self.asks.iter().any(|ask| ask.live()))
     }
 

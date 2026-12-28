@@ -92,6 +92,7 @@ pub enum OpenList {
     Thinking,
     Mode,
     Subagents,
+    TokenBudget,
     /// The saved remote a start is bound to (`StartConversation::remote`).
     Remote,
     /// The one list here that is not a picker: several servers may be ticked at once, so it is a
@@ -168,6 +169,8 @@ pub struct NewAgentForm {
     pub reach: AgentReach,
     /// The definitions whose agents its runs may ask to start: [`AgentDefinition::delegates`].
     pub delegates: Vec<String>,
+    /// [`AgentDefinition::token_budget`].
+    pub token_budget: Option<u64>,
     /// Whether the agent prompt replaces the harness system prompt —
     /// [`AgentDefinition::override_system_prompt`]. Drawn only under [`Purpose::AgentDefinition`];
     /// a start carries the definition's answer.
@@ -507,6 +510,7 @@ impl NewAgentForm {
             may_create_workspace: false,
             reach: Default::default(),
             delegates: Default::default(),
+            token_budget: None,
             override_system_prompt: false,
             tags: Vec::new(),
             disabled: false,
@@ -581,6 +585,7 @@ impl NewAgentForm {
             may_create_workspace: definition.may_create_workspace,
             reach: definition.reach,
             delegates: definition.delegates.clone(),
+            token_budget: definition.token_budget,
             override_system_prompt: definition.override_system_prompt,
             tags: definition.tags.clone(),
             disabled: definition.disabled,
@@ -602,6 +607,7 @@ impl NewAgentForm {
             may_create_workspace: self.may_create_workspace,
             reach: self.reach,
             delegates: self.delegates.clone(),
+            token_budget: self.token_budget,
             override_system_prompt: self.override_system_prompt,
             id,
             description: (!self.description.trim().is_empty())
@@ -1138,6 +1144,7 @@ mod tests {
             may_create_workspace: false,
             reach: Default::default(),
             delegates: Default::default(),
+            token_budget: None,
             override_system_prompt: false,
             id: "reviewer".to_string(),
             description: None,
