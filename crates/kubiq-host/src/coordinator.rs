@@ -17203,7 +17203,7 @@ done
         assert!(matches!(enter(KUBIQ_SQL_READ, "query"), Ok(Entry::Filed(_))));
         let raised = coordinator.armed.fire(agent);
         let asked = &raised[0].questions[0].question;
-        assert!(asked.contains("read the databases of project api"), "{asked}");
+        assert!(asked.contains("read the databases of the other project api"), "{asked}");
         assert!(asked.contains("\u{201c}main\u{201d}"), "{asked}");
     }
 

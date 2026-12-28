@@ -1274,6 +1274,11 @@ fn a_controlled_card_fits_its_marks_and_its_mark_goes_to_the_parent(cx: &mut Tes
         teams.place(&work, other, (1_000.0, 1_000.0));
     });
 
+    // One view has one canvas. Two windows of different sizes that draw it redraw without an end.
+    fixture
+        ._window
+        .update(cx, |_, window, _| window.remove_window())
+        .expect("the window is open");
     let state = fixture.state.clone();
     let window = cx.add_window(move |_, _| Canvas(state));
     let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
