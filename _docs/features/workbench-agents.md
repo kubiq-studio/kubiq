@@ -464,13 +464,15 @@ mode, the extra folders, the policies, the MCP servers and the skills. The harne
 are read only, because the session belongs to them. The definition's prompt, the subagent ceiling
 and the remote binding are not in it. The lists open with what the definition adds already ticked,
 and a save makes them exact: a server that the user takes off stays off, whatever the definition
-says. Default policies always apply.
+says. The mode is exact too: *The harness's own* never means the definition's mode. Default policies
+always apply. Enter and ⌘⏎ save, and then answer the confirm.
 A save does nothing while no answer changed. For a running agent the button reads *Save and
 restart*, and a confirm says that the change requires a restart. `Restart` sends
 `UpdateConversationSetup`: the host stops the process, replaces the setup and resumes the same
 harness session under the same `agent_id`, so the transcript stays. The turn in progress is lost.
-A harness that gave no session id cannot continue its session, and the confirm says that the agent
-starts without its memory. An agent that does not run takes the setup with no confirm and stays
+The subscriptions of the agent to space events stay with the session. A harness that gave no
+session id, or an ACP agent that cannot load one, cannot continue its session, and the confirm says
+that the agent starts without its memory. An agent that does not run takes the setup with no confirm and stays
 stopped until its next launch. An agent that a space started is refused, because the user consented
 to that setup in the space's own dialog.
 

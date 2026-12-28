@@ -537,9 +537,9 @@ pub struct ConverseOptions {
     /// The sandbox policies this launch picked, by layer name, on top of the definition's own
     /// and the defaults. Resolved in `compose_run`; only a confined run has a policy to join.
     pub policies: Vec<String>,
-    /// The four lists above are all of it: the definition's own servers, skills, folders and
-    /// policies are not added. Set once the user edited a conversation's setup, so that a server
-    /// they took off stays off.
+    /// The four lists, the model and the mode above are all of it: the definition's own are not
+    /// added, and a `None` is the harness's own choice. Set once the user edited a conversation's
+    /// setup, so that a server they took off stays off and a wider mode does not come back.
     pub exact: bool,
     /// Always-on instructions Kubiq adds to whatever the definition resolved — appended to the
     /// spec's `initial.instructions`, which the library writes wherever this harness reads them.
@@ -2939,6 +2939,7 @@ impl Agents {
             model: options.model,
             thinking: options.thinking,
             permission_mode: options.mode,
+            own_picks: options.exact,
             // The saved setup the picks sit on top of. `None` is a bare start, and the
             // library then falls back to whatever definition it resolves on its own.
             profile: options.definition,

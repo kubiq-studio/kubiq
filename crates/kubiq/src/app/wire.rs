@@ -4516,6 +4516,11 @@ impl AppState {
     /// Only a pane is ever owed it here. Every other panel takes the keyboard from the dock, which
     /// focuses whatever panel it has just displayed.
     pub(super) fn take_focus(&mut self, window: &mut Window, cx: &mut App) {
+        // The answer that opens *Update agent settings* comes with no window. The dialog has no
+        // field, so the root takes its keys, and the composer behind it gets none of them.
+        if std::mem::take(&mut self.workbench.agent_settings_opened) {
+            self.workbench_focus.focus(window, cx);
+        }
         let Some(pane_id) = self.pending_focus.take() else {
             return;
         };

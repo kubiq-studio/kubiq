@@ -5016,6 +5016,7 @@ impl Coordinator {
                     policies,
                     remote,
                     system_prompt,
+                    false,
                 );
             }
             Message::PromptAgent { agent_id, text } => {
@@ -6438,6 +6439,7 @@ impl Coordinator {
         policies: Vec<String>,
         remote: Option<String>,
         system_prompt: Option<kubiq_proto::messages::SystemPromptPick>,
+        exact: bool,
     ) {
         // A drone-served project's folder is on the far machine, so there is no local folder to
         // resolve — the harness still runs here, bound to the drone (`R7`), or not at all.
@@ -6650,7 +6652,9 @@ impl Coordinator {
         // A definition run on another harness than the one it names lends no model, level or mode:
         // those ids are the pinned harness's words, and the library's `resolve` drops its account
         // for the same reason.
-        let record = record.filter(|record| record.agent_type == agent_type);
+        //
+        // A setup that the user edited takes none of them either: there, "none" is an answer.
+        let record = record.filter(|record| !exact && record.agent_type == agent_type);
         // An explicit pick outranks the definition's, the way a pick always does: a flag was the
         // user overriding what the definition set, and the definition's own record is only the
         // fallback when there was no pick.
@@ -6696,8 +6700,7 @@ impl Coordinator {
                 skills,
                 extra_rw,
                 policies,
-                // A revive and a resume from the history set it, for a setup that was edited.
-                exact: false,
+                exact,
                 remote,
                 system_prompt,
                 opening: None,
@@ -7521,7 +7524,7 @@ impl Coordinator {
                 .collect(),
             policies: union(brings.policies, pending.policies.clone()),
         };
-        let resumes = pending.resume.is_some()
+        let resumes = self.session_returns(&pending)
             || conversation_record::prompts(&self.sessions(), agent_id).is_empty();
         self.host.send(
             To::Client(client),
@@ -7559,11 +7562,19 @@ impl Coordinator {
         self.remember_sessions();
         let running = self.conversations.contains_key(&agent_id);
         if running {
-            self.unload_conversation(client, agent_id);
+            self.stop_harness(client, agent_id);
         }
+        let returns = self
+            .pending_conversations
+            .get(&agent_id)
+            .is_some_and(|pending| self.session_returns(pending));
         let Some(pending) = self.pending_conversations.get_mut(&agent_id) else {
             return;
         };
+        // A session id that the harness cannot load makes each launch fail.
+        if running && !returns {
+            pending.resume = None;
+        }
         pending.chosen_model = setup.model;
         pending.chosen_thinking = setup.thinking;
         pending.chosen_mode = setup.mode;
@@ -7615,6 +7626,12 @@ impl Coordinator {
         self.track_conversation(agent_id);
         if running {
             self.resume_conversation(client, agent_id);
+        }
+        // The same session comes back knowing its subscriptions, so they stay. A run that did not
+        // come back, or came back with no memory, has none.
+        if !returns || !self.conversations.contains_key(&agent_id) {
+            self.forget_doc_delivery(agent_id);
+            self.end_space_events(agent_id);
         }
     }
 
@@ -8054,6 +8071,7 @@ impl Coordinator {
             remote,
             // The live recipe's, else the row's: the run keeps the prompt it started with.
             system_prompt,
+            exact,
         );
         // `start_conversation` refuses on its own terms — an unknown harness, an unreadable folder
         // — and says so; there is nothing here to add if it did.
@@ -8115,7 +8133,6 @@ impl Coordinator {
             // directory ignores it.
             pending.fork = forking;
             pending.bare = bare;
-            pending.exact = exact;
             // A revived conversation's window holds no transcript, re-attach or fork: the history
             // a bridge replays on loading the session is what draws it.
             pending.redraw = true;
@@ -8210,6 +8227,12 @@ impl Coordinator {
         }
         self.forget_doc_delivery(agent_id);
         self.end_space_events(agent_id);
+        self.stop_harness(client, agent_id);
+    }
+
+    /// The part of an unload that a restart shares: the process goes, and what waits for the
+    /// agent stays.
+    fn stop_harness(&mut self, client: ClientId, agent_id: AgentId) {
         let Some(conversation) = self.conversations.remove(&agent_id) else {
             return;
         };
@@ -8270,17 +8293,22 @@ impl Coordinator {
         self.unload_conversation(client, agent_id);
     }
 
+    /// Whether the next launch continues the harness's own session. An ACP agent says whether it
+    /// can load one. A harness with its own bridge can.
+    fn session_returns(&self, pending: &PendingConversation) -> bool {
+        pending.resume.is_some()
+            && (!self.agents.speaks_acp(&pending.agent_type)
+                || self.loads_sessions(&pending.agent_type))
+    }
+
     /// Whether an idle conversation can go and lose nothing: its harness can load the session
     /// again, and nothing outside the harness waits on it.
     fn can_unload_idle(&self, agent_id: AgentId) -> bool {
         let Some(pending) = self.pending_conversations.get(&agent_id) else {
             return false;
         };
-        // An ACP agent says whether it can load a session. A harness with its own bridge can.
-        let returns = pending.resume.is_some()
-            && self.agents.multi_turn(&pending.agent_type)
-            && (!self.agents.speaks_acp(&pending.agent_type)
-                || self.loads_sessions(&pending.agent_type));
+        let returns =
+            self.session_returns(pending) && self.agents.multi_turn(&pending.agent_type);
         returns
             && !self.armed.waits_for(agent_id)
             && !self.held_answers.contains_key(&agent_id)
@@ -8571,6 +8599,7 @@ impl Coordinator {
             policies,
             None,
             system_prompt,
+            tracked.as_ref().is_some_and(|row| row.track.exact),
         );
         // `start_conversation` refuses on its own terms and says so.
         if !self.pending_conversations.contains_key(&agent_id) {
@@ -8579,7 +8608,6 @@ impl Coordinator {
         if let Some(pending) = self.pending_conversations.get_mut(&agent_id) {
             pending.resume = Some(harness_session_id);
             pending.fork = false;
-            pending.exact = tracked.as_ref().is_some_and(|row| row.track.exact);
             // The window holds none of this transcript: the history the harness replays draws it.
             pending.redraw = true;
         }
@@ -14762,6 +14790,29 @@ mod tests {
         assert!(pending.exact);
     }
 
+    /// An ACP agent that never said it can load a session starts a new one. Its old id would make
+    /// each launch fail, and the question says that the memory goes.
+    #[test]
+    fn an_update_of_an_agent_that_cannot_load_a_session_drops_the_session_id() {
+        let (mut coordinator, client) = test_coordinator();
+        let missing = "/nonexistent/claude-code-acp".to_string();
+        coordinator
+            .agents
+            .set_commands([("claude-code-acp".to_string(), missing)].into());
+        let (agent_id, _) = seed_resumable(&mut coordinator, &client);
+        let pending = coordinator
+            .pending_conversations
+            .get_mut(&agent_id)
+            .unwrap();
+        pending.agent_type = "claude-code-acp".to_string();
+        let pending = pending.clone();
+        assert!(coordinator.agents.speaks_acp("claude-code-acp"));
+        assert!(!coordinator.session_returns(&pending));
+
+        coordinator.update_conversation_setup(client.id(), agent_id, a_setup());
+        assert_eq!(coordinator.pending_conversations[&agent_id].resume, None);
+    }
+
     /// An agent that does not run takes the new setup and stays stopped. The row keeps it, so a
     /// restart of the host launches with it.
     #[test]
@@ -14814,6 +14865,66 @@ mod tests {
         assert_eq!(pending.extra_rw, vec!["/shared".to_string()]);
         assert_eq!(pending.policies, vec!["offline".to_string()]);
         assert!(pending.exact);
+    }
+
+    /// "The harness's own" mode stays the answer through a revive: the wider mode of the definition
+    /// does not come back.
+    #[test]
+    fn an_edited_mode_of_none_does_not_take_the_definitions() {
+        let (mut coordinator, client) = test_coordinator();
+        coordinator.agents.set_commands(no_claude());
+        coordinator
+            .agents
+            .save_definition(kubiq_proto::messages::AgentDefinition {
+                agent_type: "claude-code".to_string(),
+                mode: Some("bypassPermissions".to_string()),
+                ..a_blank_definition("wide")
+            })
+            .unwrap();
+        let (agent_id, _) = seed_resumable(&mut coordinator, &client);
+        let held = tempfile::TempDir::new().unwrap();
+        let folder = held.path().canonicalize().unwrap();
+        let project_id = add_test_project(&mut coordinator, &folder);
+        {
+            let pending = coordinator
+                .pending_conversations
+                .get_mut(&agent_id)
+                .unwrap();
+            pending.project_id = project_id;
+            pending.cwd = folder;
+            pending.definition = Some("wide".to_string());
+        }
+        coordinator.unload_conversation(client.id(), agent_id);
+        let setup = RunSetup {
+            mode: None,
+            ..a_setup()
+        };
+        coordinator.update_conversation_setup(client.id(), agent_id, setup);
+
+        let revive = |coordinator: &mut Coordinator| {
+            coordinator.revive_conversation(
+                client.id(),
+                agent_id,
+                agent_id,
+                project_id,
+                SessionId::generate(),
+                None,
+            );
+            coordinator.pending_conversations[&agent_id]
+                .chosen_mode
+                .clone()
+        };
+        assert_eq!(revive(&mut coordinator), None);
+        // The same row with no edit takes it.
+        coordinator
+            .pending_conversations
+            .get_mut(&agent_id)
+            .unwrap()
+            .exact = false;
+        assert_eq!(
+            revive(&mut coordinator).as_deref(),
+            Some("bypassPermissions")
+        );
     }
 
     /// The question answers with the recipe, says whether a save restarts, and answers only the

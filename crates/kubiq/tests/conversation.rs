@@ -1047,7 +1047,9 @@ fn the_permission_dialog_reads_the_call_and_escape_closes_it_unanswered(cx: &mut
 /// be caught.
 #[test]
 fn the_lifecycle_menu_disables_resume_while_launched_and_unload_once_it_is_not() {
-    use kubiq::ui::conversation::lifecycle_menu_rows;
+    use kubiq::ui::conversation::{
+        LIFECYCLE_CLOSING_RULE, LIFECYCLE_DUMP_ROW, lifecycle_menu_rows,
+    };
 
     let mut conversation = Conversation::new(
         AgentId::generate(),
@@ -1082,6 +1084,8 @@ fn the_lifecycle_menu_disables_resume_while_launched_and_unload_once_it_is_not()
     assert_eq!(rows[9].0, "Accept all", "not overriding yet");
     assert_eq!(rows[10].0, "Dump messages", "nothing is being written yet");
     assert_eq!(rows[11].0, "", "the hairline above the closing pair");
+    // The menu puts the rows of the other agents in front of this rule, by this index.
+    assert_eq!((LIFECYCLE_DUMP_ROW, LIFECYCLE_CLOSING_RULE), (10, 11));
     assert_eq!(rows[12].0, "Hide", "putting the view away ends nothing");
     assert!(rows[12].1, "a chat tab is attached to hide");
     assert_eq!(rows[13].0, "Close", "the destructive verb stays last");
@@ -3193,6 +3197,31 @@ fn updating_a_running_agents_settings_asks_before_it_restarts(cx: &mut TestAppCo
         vec!["offline".to_string()],
         "kept as it was"
     );
+}
+
+/// Enter and ⌘⏎ save the dialog and answer its question, with the keyboard in the composer when the
+/// dialog opened.
+#[gpui::test]
+fn the_keyboard_saves_the_settings_and_answers_the_restart(cx: &mut TestAppContext) {
+    for keys in ["enter", "cmd-enter"] {
+        let fixture = Fixture::open(cx);
+        cx.update(kubiq::app::install_key_bindings);
+        let id = AgentId::generate();
+        fixture.started(an_agent(id), cx);
+        open_settings(&fixture, id, true, None, cx);
+        draw(&fixture, cx);
+        fixture.state.update(cx, |state, cx| {
+            state.toggle_new_agent_mcp("kubiq-ask".to_string(), cx)
+        });
+        draw(&fixture, cx);
+
+        cx.simulate_keystrokes(fixture.window.into(), keys);
+        assert!(fixture.state.read_with(cx, |state, _| confirming(state)));
+        assert!(!fixture.said().iter().any(is_setup_update));
+        draw(&fixture, cx);
+        cx.simulate_keystrokes(fixture.window.into(), keys);
+        assert!(fixture.said().iter().any(is_setup_update), "{keys}");
+    }
 }
 
 /// An agent that does not run has nothing to restart, so its save asks nothing. A refusal raises

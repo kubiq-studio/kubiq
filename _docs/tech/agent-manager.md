@@ -529,7 +529,8 @@ the launch's `StartConversation.grants`, and `add_rw` expands each `~` and adds 
 `extra_rw` set, **only while host isolation is on**; with it off both are ignored. They sit on top of
 `extra_grants`, never in place of them, and are persisted on the conversation row (`extra_rw`, `policies`) so a revive after a restart keeps them.
 A run with `ConverseOptions::exact`, which *Update agent settings* sets, takes its own lists only: the
-definition adds no folder, policy, server or skill to it.
+definition adds no folder, policy, server or skill to it. It sets `RunFlags::own_picks` as well, so
+`resolve` does not read the definition's model or mode: a mode of `None` is the harness's own.
 `environment.toml` is deliberately outside `settings.json`: it is machine state a planned policy UI
 edits as one file, not a preference that syncs — see `G204`. What stays per-run is the
 configuration, which `CLAUDE_CONFIG_DIR` and its siblings pin to the run directory.

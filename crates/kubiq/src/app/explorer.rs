@@ -1221,6 +1221,10 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.updating_agent() {
+            self.confirm_new_agent_form(window, cx);
+            return;
+        }
         if self.workbench.file_dialog.is_none() {
             cx.propagate();
             return;

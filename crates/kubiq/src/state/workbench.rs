@@ -1156,6 +1156,8 @@ pub struct WorkbenchState {
     /// The conversation *Update agent settings* asked the host about, until the answer opens the
     /// dialog.
     pub agent_settings_asked: Option<AgentId>,
+    /// The dialog opened and the next frame gives it the keyboard.
+    pub agent_settings_opened: bool,
     /// The chat panel shown in focus mode (a near full-window modal over the same pooled composer
     /// slot) — a dock tab's or an agents column's. `None` when no chat is focused; only one at a
     /// time.
@@ -1361,6 +1363,7 @@ impl Default for WorkbenchState {
             attachment_preview: None,
             confirm_end_conversation: None,
             agent_settings_asked: None,
+            agent_settings_opened: false,
             chat_focus: None,
             confirm_close_pane: None,
             origin_confirm: None,

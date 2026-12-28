@@ -442,11 +442,18 @@ impl AppState {
         self.workbench.new_agent = Some(NewAgentForm::from_setup(
             project, agent_type, account, update,
         ));
+        self.workbench.agent_settings_opened = true;
         self.bus.send(Message::ListMcps);
         self.bus.send(Message::ListPolicies);
         self.ask_catalog_for_form(cx);
         self.probe_new_agent_catalogue(cx);
         cx.notify();
+    }
+
+    /// Whether *Update agent settings* is up. Its keys arrive at the window's root.
+    pub fn updating_agent(&self) -> bool {
+        let form = self.workbench.new_agent.as_ref();
+        form.is_some_and(|form| form.purpose == Purpose::Update)
     }
 
     /// Save the dialog. A running agent is asked about first, because the save restarts it.

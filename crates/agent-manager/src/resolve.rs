@@ -109,6 +109,9 @@ pub struct RunFlags {
     /// between CLI flags and the per-harness/defaults layers. When absent, the
     /// implicit `default` profile is used if one exists. See [`crate::profile`].
     pub profile: Option<String>,
+    /// The `model` and the `permission_mode` above are the whole answer: `None` is the harness's
+    /// own choice, and the profile's is not read. For an embedder whose user edited a run's setup.
+    pub own_picks: bool,
 }
 
 /// Extract the injected id from an [`McpRef`], for merging/validating
@@ -464,7 +467,7 @@ pub fn resolve(
         .or_else(|| {
             profile
                 .as_ref()
-                .filter(|_| !pin_foreign)
+                .filter(|_| !pin_foreign && !flags.own_picks)
                 .and_then(|p| p.mode.clone().map(|m| (m, format!("profile '{}'", p.id))))
         });
     if let Some((mode, source)) = chosen_mode {
@@ -515,7 +518,7 @@ pub fn resolve(
     // better failure. See the module doc.
     spec.model = flags.model.clone().or_else(|| {
         profile_defaults
-            .filter(|_| !pin_foreign)
+            .filter(|_| !pin_foreign && !flags.own_picks)
             .and_then(|d| d.model.clone())
     });
     spec.problems = problems;
@@ -1706,6 +1709,30 @@ mod tests {
         assert!(spec.problems.is_empty(), "{:?}", spec.problems);
         let ids: Vec<&str> = spec.mcps.iter().map(mcp_ref_id).collect();
         assert_eq!(ids, vec!["figma"]);
+    }
+
+    #[test]
+    fn own_picks_leave_the_model_and_the_mode_of_the_profile_out() {
+        let mut f = flags("claude-code");
+        f.profile = Some("work".to_string());
+        let mut work = prof("work");
+        work.mode = Some("bypassPermissions".to_string());
+        work.defaults.model = Some("sonnet".to_string());
+        let profiles = TestProfileStore {
+            profiles: vec![work],
+        };
+        let settings = Settings::default();
+        let reg = test_registry();
+        let mode = |spec: &RunSpec| spec.policy.as_ref().and_then(|p| p.permission_mode.clone());
+
+        let spec = resolve(&f, &settings, &reg, &EmptyAccountStore, &profiles).expect("resolve");
+        assert_eq!(mode(&spec).as_deref(), Some("bypassPermissions"));
+        assert_eq!(spec.model.as_deref(), Some("sonnet"));
+
+        f.own_picks = true;
+        let spec = resolve(&f, &settings, &reg, &EmptyAccountStore, &profiles).expect("resolve");
+        assert_eq!(mode(&spec), None);
+        assert_eq!(spec.model, None);
     }
 
     #[test]
