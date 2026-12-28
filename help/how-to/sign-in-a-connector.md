@@ -11,7 +11,7 @@ Use this when you want Kubiq to act on a code host as you, for example to list a
 
 1. Open **Settings** from the title bar, then **Connectors**, and press **Connect…**.
 2. Pick the **Provider**. For a company's own install, type its address under **Instance**; empty means the provider's own cloud. For an Azure DevOps token, type the URL of your organization, such as `https://dev.azure.com/contoso`.
-3. Pick **How**: **Paste a token**, **Enter a code** or **Open a browser**. Only the ways that work for that provider are offered.
+3. Pick **How**: **Paste a token**, **Device code** or **Browser login**. Only the ways that work for that provider are offered.
 4. If **Application** is shown, keep **Default** or choose an application you registered.
 5. Type a **Name** for the identity and press **Connect**.
 6. Finish the way you chose. For a token, paste it and press **Continue**. For a code, type the code shown at the address shown. For a browser, finish in the browser while Kubiq waits.

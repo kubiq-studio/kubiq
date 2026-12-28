@@ -62,6 +62,11 @@ fn events_are_classified_filtered_and_read_back() {
     assert_eq!(db.len(), 2);
     assert!(db.iter().all(|record| record.subsystem == Subsystem::Db));
 
+    logs().clear();
+    tracing::warn!(target: "kubiq_host::connectors::flow", "a connection was not made");
+    let connectors = logs().snapshot(everything);
+    assert_eq!(connectors[0].subsystem, Subsystem::Connectors);
+
     // The bus is the coordinator's, and it now lives in this crate rather than beside it.
     logs().clear();
     tracing::info!(target: "kubiq_proto::bus", "a client attached");

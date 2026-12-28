@@ -3651,6 +3651,10 @@ impl AppState {
                             expires_in,
                         },
                         ConnectStage::AwaitingCallback { port, url } => {
+                            // The host never opens a browser: this window does.
+                            if super::is_web_url(&url) {
+                                cx.open_url(&url);
+                            }
                             ConnectStep::AwaitingCallback { port, url }
                         }
                         ConnectStage::Exchanging | ConnectStage::NeedSecret { .. } => {
@@ -3715,6 +3719,14 @@ impl AppState {
             }
             Message::ConnectionReach { connection, reach } => {
                 self.apply_reach(connection, reach, cx)
+            }
+            Message::OauthAppChecked { check, rows } => {
+                if let Some(held) = &mut self.workbench.settings.app_check
+                    && held.check == check
+                {
+                    held.rows = Some(rows);
+                    cx.notify();
+                }
             }
             Message::ConfirmCertificate {
                 connect_id,

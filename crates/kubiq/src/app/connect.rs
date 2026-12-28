@@ -431,8 +431,8 @@ impl AppState {
             .update(cx, |state, cx| state.set_value(&suggested, window, cx));
         // The suggestion is not a change that the leave guard asks about.
         if let Some(values) = self.connect_values(cx)
-            && let Some(name) = values.get(1)
-            && let Some(held) = self.workbench.settings.detail.snapshot.get_mut(1)
+            && let Some(name) = values.first()
+            && let Some(held) = self.workbench.settings.detail.snapshot.first_mut()
         {
             *held = name.clone();
         }
@@ -624,23 +624,24 @@ impl AppState {
         cx.notify();
     }
 
-    /// What the form holds: the provider picked and the typed fields. `None` while a flow runs and
-    /// after it: there is no draft, and Back ends the flow.
+    /// What was typed in the form. `None` while a flow runs and after it: there is no draft, and
+    /// Back ends the flow. The provider is not in it: a pick alone is nothing to lose, and the
+    /// close button must not ask about it.
     pub fn connect_values(&self, cx: &App) -> Option<Vec<String>> {
         let connect = self.workbench.settings.connect.as_ref()?;
-        let ConnectStep::Choosing { provider, .. } = &connect.step else {
+        if !matches!(connect.step, ConnectStep::Choosing { .. }) {
             return None;
-        };
-        let mut values = vec![format!("{provider:?}")];
-        for input in [
-            &self.login_account_input,
-            &self.connect_instance_input,
-            &self.connect_client_id_input,
-            &self.connect_secret_input,
-        ] {
-            values.push(input.read(cx).value().to_string());
         }
-        Some(values)
+        Some(
+            [
+                &self.login_account_input,
+                &self.connect_instance_input,
+                &self.connect_client_id_input,
+                &self.connect_secret_input,
+            ]
+            .map(|input| input.read(cx).value().to_string())
+            .to_vec(),
+        )
     }
 
     /// The connect page's Back (and Escape): the leave guard on the form, a plain cancel on the

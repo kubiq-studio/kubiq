@@ -3552,6 +3552,18 @@ impl Coordinator {
                 let replies = self.connectors.clear_app_secret(app);
                 self.answer(client, replies);
             }
+            Message::CheckOauthApp {
+                check,
+                app,
+                provider,
+                origin,
+                client_id,
+                secret,
+            } => {
+                let (asker, _) = self.sinks(client);
+                self.connectors
+                    .check_app(check, app, provider, origin, client_id, secret, asker);
+            }
 
             // ── MCP sign-in family (`D248`) ──
             // A sign-in talks to a network, so it runs as a flow on a thread of its own. Every arm

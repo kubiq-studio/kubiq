@@ -29,7 +29,7 @@ For a harness, open **Settings**, then **Harnesses**, and press **Sign in again*
 
 ## Can I use my company's own GitLab?
 
-Yes. In the connect dialog, type its address under **Instance** and choose **Paste a token**. Or register an application there first and use **Open a browser**. See [Connectors](settings-connectors).
+Yes. In the connect dialog, type its address under **Instance** and choose **Paste a token**. Or register an application there first and use **Browser login**. See [Connectors](settings-connectors).
 
 ## Can I have two GitHub identities?
 

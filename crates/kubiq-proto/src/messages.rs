@@ -1092,6 +1092,26 @@ pub enum Message {
     ClearAppSecret {
         app: OauthAppId,
     },
+    /// Ask the provider whether it knows an application, before anyone signs in with it. The
+    /// values are the form's, so a registration can be checked before it is saved.
+    ///
+    /// `secret: None` uses the stored secret of `app`, and only while the provider, the origin and
+    /// the client id are the ones it was stored for: a secret goes to its own host only. Answered
+    /// with [`Message::OauthAppChecked`], to the asker.
+    CheckOauthApp {
+        /// Minted by the asker, so a late answer is not read as the answer to a later check.
+        check: ConnectId,
+        app: Option<OauthAppId>,
+        provider: ProviderId,
+        origin: Option<String>,
+        client_id: String,
+        secret: Option<Secret>,
+    },
+    /// What [`Message::CheckOauthApp`] found: one row for each browser flow of the provider.
+    OauthAppChecked {
+        check: ConnectId,
+        rows: Vec<crate::providers::Reach>,
+    },
     /// Something in the connector family went wrong, outside any one flow.
     ConnectorError {
         error: String,
