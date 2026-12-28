@@ -14720,17 +14720,18 @@ mod tests {
         }
     }
 
+    /// A `claude` that is not there, so a launch under test starts no process.
+    fn no_claude() -> std::collections::BTreeMap<String, String> {
+        [("claude-code".to_string(), "/nonexistent/claude".to_string())].into()
+    }
+
     /// An update of a running agent stops the process, replaces the recipe and launches again on
-    /// the same harness session. `not-a-real-harness` proves the launch: it is refused at once.
+    /// the same harness session. A harness command that does not exist proves the launch: it fails.
     #[test]
     fn an_update_of_the_setup_restarts_a_running_agent_in_the_same_session() {
         let (mut coordinator, client) = test_coordinator();
-        let (agent_id, _) = seed_live_conversation(&mut coordinator, &client, 5);
-        coordinator
-            .pending_conversations
-            .get_mut(&agent_id)
-            .unwrap()
-            .resume = Some("hs-1".to_string());
+        coordinator.agents.set_commands(no_claude());
+        let (agent_id, _) = seed_resumable(&mut coordinator, &client);
 
         coordinator.update_conversation_setup(client.id(), agent_id, a_setup());
 
@@ -14747,7 +14748,11 @@ mod tests {
             "stop, new answers, launch: {said:?}"
         );
         let pending = &coordinator.pending_conversations[&agent_id];
-        assert_eq!(pending.resume.as_deref(), Some("hs-1"), "the same session");
+        assert_eq!(
+            pending.resume.as_deref(),
+            Some("session"),
+            "the same session"
+        );
         assert_eq!(pending.chosen_model.as_deref(), Some("opus"));
         assert_eq!(pending.chosen_mode.as_deref(), Some("plan"));
         assert_eq!(pending.mcps, vec!["project-info".to_string()]);
@@ -14762,7 +14767,19 @@ mod tests {
     #[test]
     fn an_update_of_the_setup_leaves_an_unloaded_agent_stopped() {
         let (mut coordinator, client) = test_coordinator();
-        let (agent_id, _) = seed_live_conversation(&mut coordinator, &client, 5);
+        coordinator.agents.set_commands(no_claude());
+        let (agent_id, _) = seed_resumable(&mut coordinator, &client);
+        let held = tempfile::TempDir::new().unwrap();
+        let folder = held.path().canonicalize().unwrap();
+        let project_id = add_test_project(&mut coordinator, &folder);
+        {
+            let pending = coordinator
+                .pending_conversations
+                .get_mut(&agent_id)
+                .unwrap();
+            pending.project_id = project_id;
+            pending.cwd = folder;
+        }
         coordinator.unload_conversation(client.id(), agent_id);
         let _ = drain_all(&client);
 
@@ -14782,9 +14799,6 @@ mod tests {
         assert!(row.exact);
 
         // A revive from the row alone launches with the same setup.
-        let held = tempfile::TempDir::new().unwrap();
-        let folder = held.path().canonicalize().unwrap();
-        let project_id = add_test_project(&mut coordinator, &folder);
         coordinator.pending_conversations.remove(&agent_id);
         coordinator.revive_conversation(
             client.id(),
