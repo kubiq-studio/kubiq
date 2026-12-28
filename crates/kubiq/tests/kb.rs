@@ -7,6 +7,9 @@
 //! bus exactly what the state answered with, and that a reply naming a path the user has since
 //! clicked past never reaches the document on screen.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

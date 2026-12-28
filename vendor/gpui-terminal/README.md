@@ -7,13 +7,14 @@ is what lets Kubiq hand it a bus endpoint instead of a pseudo-terminal.
 
 Upstream revision: `51f0292938876c8da3de03f0139088591e3be518`.
 
-It is vendored rather than depended on because it is written against the `gpui` published on
-crates.io and Kubiq builds against the `gpui-pre` snapshot gpui-component pins, where two calls
-have since changed shape. The
-divergence from upstream is:
+It is vendored rather than depended on because upstream is written against an older `gpui` release
+than the one Kubiq names, where some calls differ. The divergence from upstream is:
 
-- `Cargo.toml` — `gpui` is the `gpui-pre` snapshot the rest of Kubiq names, the example binary and its `portable-pty` dependency
-  are dropped.
+- `Cargo.toml` — `gpui` is the `=0.3.0` release the rest of Kubiq names. The feature `gpui-fast` adds
+  GPUI Fast. The example binary and its `portable-pty` dependency are dropped.
+- `src/lib.rs` — with the feature `gpui-fast`, GPUI Fast has the name `gpui`.
+- `src/view.rs` — the scroll handler takes a `ScrollEvent` through `on_scroll`, and it has the
+  `ScrollDelta::Pages` arm of GPUI Fast.
 - `src/lib.rs` — one crate-level `allow` for the lint upstream trips, so `just clippy` stays clean
   without editing upstream code.
 - `src/render.rs` — `ShapedLine::paint` takes a `TextAlign` and a wrap width.

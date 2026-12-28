@@ -7,6 +7,9 @@
 //! `ProjectStorageMoved` says otherwise — and a refusal puts the row back to that mode rather than
 //! guessing from the `storage` on the error, which is the mode that was *not* reached.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::time::Duration;
 
 use gpui::{AppContext as _, Entity, TestAppContext, WindowHandle};

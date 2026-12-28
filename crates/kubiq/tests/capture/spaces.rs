@@ -854,7 +854,8 @@ fn spaces_dialogs_capture() {
         fx.theme(theme);
         fx.shot(&format!("spaces-manifest-form-{tag}"));
         let wheel = |by: f32| {
-            gpui::PlatformInput::ScrollWheel(gpui::ScrollWheelEvent {
+            gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                source: Default::default(),
                 position: gpui::point(px(900.), px(2000.)),
                 delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(by))),
                 ..Default::default()

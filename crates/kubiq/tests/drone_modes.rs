@@ -1,6 +1,9 @@
 //! The "Configure drone mode" dialog (`D232`): the host's `DroneModeStatus` lands in state and
 //! drives the titlebar's badge, and Save writes the edited list through `SetSettings`.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;

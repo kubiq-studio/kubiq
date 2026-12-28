@@ -315,7 +315,7 @@ fn row(
             move |event, window, cx| {
                 let how = if event.modifiers.shift {
                     LogPress::Extend
-                } else if event.modifiers.secondary() {
+                } else if event.modifiers.secondary(cx) {
                     LogPress::Toggle
                 } else {
                     LogPress::Only

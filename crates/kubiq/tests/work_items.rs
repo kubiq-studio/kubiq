@@ -1,6 +1,9 @@
 //! The work items of the project providers in a window: what each act asks the host, and which
 //! answer counts.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 #[path = "work_demo/desk.rs"]
 mod desk;
 #[path = "work_demo/mod.rs"]

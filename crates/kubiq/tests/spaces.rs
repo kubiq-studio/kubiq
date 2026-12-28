@@ -1,6 +1,9 @@
 //! The window's half of spaces, from the bus to the screen: what a mode asks for, under which project
 //! a space opens, what the switches of the settings stop, and what an agent may bring forward.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -1241,7 +1244,8 @@ fn a_dialog_that_goes_on_below_says_it(cx: &mut TestAppContext) {
     assert_eq!(more(cx), (true, true));
     let mut keys = gpui::VisualTestContext::from_window(p.window.into(), cx);
     let size = keys.update(|window, _| window.viewport_size());
-    keys.simulate_event(gpui::ScrollWheelEvent {
+    keys.simulate_event(gpui::ScrollEvent {
+        source: Default::default(),
         position: gpui::point(size.width / 2., size.height / 2.),
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-9000.))),
         ..Default::default()

@@ -5,6 +5,9 @@
 //! repository's plumbing moved, and a re-read for every open tab with nothing unsaved in it. A
 //! dirty tab is the one thing left alone — what has been typed into it is on disk nowhere.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

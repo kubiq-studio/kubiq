@@ -2,56 +2,77 @@
 
 Third-party crates carried in the tree.
 
-- `gpui-terminal/` — a workspace member, see its own README.
-- `gpui-pre*/` — patched copies of the pinned GPUI crates (`gpui-pre*` **0.3.8**), compiled in place
-  of the crates.io ones through `[patch.crates-io]` in `kubiq/Cargo.toml` **and** in the Studio
-  workspace's root `Cargo.toml` (both tables name the same six crates — keep them in step). They are
-  not workspace members (`cargo metadata` lists none of them), so the base's tests and lints never
-  run theirs.
+- `gpui-terminal/` is a workspace member. It has its own README.
+- `gpui/` and the six `gpui_*/` directories are patched copies of crates.io GPUI **0.3.0**.
+
+Cargo compiles the patched copies in place of the registry crates through `[patch.crates-io]`.
+The table is in `kubiq/Cargo.toml` and in the root `Cargo.toml` of the Studio workspace.
+The Studio paths start with `kubiq/vendor/`. Keep the two tables in step.
+
+The patched copies are not workspace members. The tests and lints of the base do not run theirs.
 
 ## Why the GPUI crates are vendored
 
-`Window::render_to_image() -> anyhow::Result<image::RgbaImage>` — render the window's last frame
-offscreen and read it back — exists upstream only under `#[cfg(any(test, feature = "test-support"))]`,
-and has no live-window implementation on Linux at all. Kubiq needs it in normal builds on macOS,
-Windows and Linux (X11 + Wayland). Switching on `test-support` is not an option (it drags the whole
-test platform into the binary), so the gates are removed and the Linux half is written.
+`Window::render_to_image() -> anyhow::Result<image::RgbaImage>` renders the last frame of a window
+offscreen and reads it back. Upstream compiles it only for tests and for the `test-support` feature.
+Upstream has no implementation for a live window on Linux.
 
-Every change is marked in the source with a `// kubiq-vendor:` comment (`# kubiq-vendor:` in a
-`Cargo.toml`): `grep -rn kubiq-vendor vendor/gpui-pre*` lists them. Nothing else differs from the
-registry copy except the dropped `.cargo-ok` marker.
+Kubiq needs it in normal builds on macOS, Windows and Linux (X11 and Wayland). The `test-support`
+feature adds the whole test platform to the binary, so Kubiq does not enable it. The patches remove
+the gates and add the Linux implementation.
+
+A `// kubiq-vendor:` comment marks each source change. A `# kubiq-vendor:` comment marks a
+`Cargo.toml` change. `grep -rn kubiq-vendor vendor/gpui vendor/gpui_*` lists them.
+
+Each copy differs from its registry crate only by its patch and by the missing `.cargo-ok` marker.
 
 ## Changes, per crate
 
-Common to all six `Cargo.toml`s: `[lints.rust.warnings] level = "allow"`. A path dependency loses the
-`--cap-lints allow` cargo gives registry crates, and without it every build that recompiles GPUI
-prints ~1,000 upstream warnings.
+Every `Cargo.toml` also sets `[lints.rust.warnings] level = "allow"`. A path dependency loses the
+`--cap-lints allow` that Cargo gives to registry crates. Without this table, each build of GPUI
+prints the upstream warnings.
 
 | Crate | Change |
 |---|---|
-| `gpui-pre` | `src/window.rs` `Window::render_to_image` — ungated. `src/platform.rs` `PlatformWindow::render_to_image` (default: bails "not implemented") and its `use image::RgbaImage` — ungated. |
-| `gpui-pre-apple` | `src/metal_renderer.rs` `MetalRenderer::render_to_image`, `read_texture_to_image` and the `use image::RgbaImage` — ungated. |
-| `gpui-pre-macos` | `src/window.rs` `impl PlatformWindow for MacWindow::render_to_image` and its `anyhow::Result` / `image::RgbaImage` imports — ungated. |
-| `gpui-pre-windows` | `src/window.rs` `impl PlatformWindow for WindowsWindow::render_to_image`, `src/directx_renderer.rs` `DirectXRenderer::render_to_image` — ungated. |
-| `gpui-pre-wgpu` | `Cargo.toml`: `image` no longer optional (`dep:image` dropped from `bench-support`/`test-support`). `src/wgpu_renderer.rs`: new `impl WgpuRendererCore { create_readback_target, read_texture_to_image }` (native only), factored out of `WgpuHeadlessRenderer::ensure_render_target` / `read_image`, which now call them; new `WgpuRenderer::render_to_image` (native only) — offscreen target at the current drawable size, `render_frame` with the same alpha mode and clear colour as `draw`, blocking readback, BGRA→RGBA swizzle, row padding stripped. |
-| `gpui-pre-linux` | `Cargo.toml`: `image` added (Linux/FreeBSD target, `default-features = false`). `src/linux/x11/window.rs` and `src/linux/wayland/window.rs`: `PlatformWindow::render_to_image`, delegating to `WgpuRenderer::render_to_image`. |
+| `gpui` | `src/window.rs`: ungates `Window::render_to_image`. `src/platform.rs`: ungates `PlatformWindow::render_to_image` and `use image::RgbaImage`. |
+| `gpui_platform_apple` | `src/metal_renderer.rs`: ungates `MetalRenderer::render_to_image`, `render_offscreen`, `read_texture_to_image` and their imports. |
+| `gpui_platform_macos` | `src/window.rs`: ungates `MacWindow::render_to_image` and `use image::RgbaImage`. |
+| `gpui_renderer_d3d11` | `Cargo.toml`: makes `image` a required dependency. `src/directx_renderer.rs`: ungates `D3D11Renderer::render_to_image` and its `windows` imports. |
+| `gpui_platform_windows` | `src/window.rs`: ungates `WindowsWindow::render_to_image`. `src/graphics.rs`: ungates the stub for builds without the `d3d11` feature. |
+| `gpui_renderer_wgpu` | `Cargo.toml`: makes `image` a required dependency. `src/wgpu_renderer.rs`: see below. |
+| `gpui_platform_linux` | `Cargo.toml`: adds `image` for Linux and FreeBSD. `src/linux/x11/window.rs` and `src/linux/wayland/window.rs`: add `PlatformWindow::render_to_image`, which calls `WgpuRenderer::render_to_image`. |
+
+The change to `gpui_renderer_wgpu/src/wgpu_renderer.rs` has three parts. All of them are native only.
+
+- The `target_format` field is no longer limited to tests and benchmarks.
+- `WgpuRendererCore::create_readback_target` and `WgpuRendererCore::read_texture_to_image` hold
+  the code of `WgpuHeadlessRenderer`. The headless renderer now calls them.
+- The new `WgpuRenderer::render_to_image` draws the scene into an offscreen texture at the current
+  drawable size and reads it back.
 
 ## Redoing this on a GPUI bump
 
-`patches/<crate>.patch` is `diff -ruN` of each crate against its registry copy (paths `a/` → `b/`,
-apply with `-p1` from inside the crate directory).
+`patches/<crate>.patch` is a `diff -ruN` from the registry copy (`a/`) to the vendored copy (`b/`).
+Apply it with `patch -p1` inside the crate directory.
 
-1. Bump the version in the base's manifests and let cargo fetch the new crates (they land in
-   `$CARGO_HOME/registry/src/index.crates.io-*/gpui-pre*-<new>`).
-2. For each of the six crates: replace `vendor/<crate>/` with a fresh copy of the registry
-   directory (drop `.cargo-ok`), then `patch -p1 < ../patches/<crate>.patch` inside it. Fix any
-   rejected hunk by hand — the table above says what each one is for.
-3. Regenerate the patch files:
-   `cd $REG && diff -ruN -x .cargo-ok <crate>-<new> <vendor>/<crate>` with the paths rewritten to
-   `a/` and `b/`.
-4. Lockfiles: `cargo metadata --manifest-path kubiq/Cargo.toml --format-version 1 >/dev/null`
-   rewrites the base lock (patched packages lose `source`/`checksum`); the Studio root lock follows
-   on its next build. Never `cargo update`. Then `just lock-agrees` at the Studio root.
-5. `just build` at the Studio root, plus a `cargo check --target` for a Linux and a Windows triple.
+1. Change the GPUI version in the manifests of the base. Let Cargo fetch the new crates into
+   `$CARGO_HOME/registry/src/index.crates.io-*/`.
+2. For each of the seven crates, replace `vendor/<crate>/` with a fresh copy of the registry
+   directory and delete `.cargo-ok`.
+3. Run `patch -p1 --no-backup-if-mismatch < ../patches/<crate>.patch` inside the copy. Correct each
+   rejected hunk by hand. The table above gives the purpose of each one.
+4. Make the patch files again. In an empty directory, make a link `a` to the registry copy and a
+   link `b` to the vendored copy. Run `diff -ruN -x .cargo-ok a b > <crate>.patch`.
+5. Update the lockfiles. Run `cargo metadata --manifest-path kubiq/Cargo.toml --format-version 1`.
+   The Studio lock changes on its next build. Do not run `cargo update`. Then run `just lock-agrees`
+   at the Studio root.
+6. Run `just build` at the Studio root. Run `cargo check --target` for a Windows target and for a
+   macOS target.
 
-If upstream ever ships `render_to_image` ungated, delete the crate here and its two `[patch]` lines.
+A check of a macOS target on a Linux host fails in `gpui_platform_apple`, because its build script
+runs only on a macOS host. Make an empty `stitched_shaders.metal` file in the `OUT_DIR` that the
+error names, with the `runtime_shaders` feature on. Then run the check again. This checks the Rust
+code only.
+
+If upstream ships `render_to_image` without the gate, delete the copy, its patch and its two
+`[patch]` lines.

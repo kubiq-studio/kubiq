@@ -4,6 +4,9 @@
 //! belongs to the window — which subsystem and which level the console is filtered to — and it is
 //! pure, so it needs neither a frame nor a subscriber.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::SystemTime;

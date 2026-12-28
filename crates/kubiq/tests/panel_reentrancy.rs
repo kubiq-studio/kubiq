@@ -10,6 +10,9 @@
 //! behind it, a file opened through the gesture that opens one, and a frame drawn. Take the
 //! deferral out of `ui/dock/mod.rs` and both of them panic in `settle_panels`.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

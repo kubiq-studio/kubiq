@@ -36,7 +36,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, DragMoveEvent, Entity, Focusable,
-    InteractiveElement, IntoElement, ParentElement, Render, Rgba, ScrollWheelEvent, SharedString,
+    InteractiveElement, IntoElement, ParentElement, Render, Rgba, ScrollEvent, SharedString,
     StatefulInteractiveElement, Styled, Window, div, list, prelude::FluentBuilder, px, rems,
 };
 use gpui_component::input::Input;
@@ -725,7 +725,7 @@ fn column(app: &AppState, status: Status, cx: &mut Context<AppState>) -> AnyElem
             .min_h(px(0.))
             .p_2()
             .pr(crate::ui::kit::list_gutter(&list_state, cx).max(px(8.)))
-            .on_scroll_wheel(cx.listener(|_, _: &ScrollWheelEvent, _, cx| cx.stop_propagation()))
+            .on_scroll(cx.listener(|_, _: &ScrollEvent, _, cx| cx.stop_propagation()))
             // `gpui::list` sizes itself to its rows' measured height, not the flex space it is
             // given (`T-108`'s change, see `column_tail`), so on a lane shorter than its column
             // this body div's own bounds are the only ones reaching the bottom of the lane —

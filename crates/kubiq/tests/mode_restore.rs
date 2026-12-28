@@ -7,6 +7,9 @@
 //! them again. A project with nothing attached has no chat panel to hide: the IDE mints none, so
 //! the explorer is the side panel this fixture has.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

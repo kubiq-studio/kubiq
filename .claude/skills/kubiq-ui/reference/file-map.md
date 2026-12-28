@@ -123,6 +123,7 @@ process, a path on disk or a file descriptor.
 
 | Module | Draws |
 |---|---|
+| `engine.rs` | What GPUI and GPUI Fast spell differently (`D340`): `paint_layer` |
 | `shell.rs` | The skeleton: titlebar, rail, dock, status bar |
 | `titlebar.rs` | What is open, where it lives, the switches for the dock's three edge regions, and the back/forward controls (their own helper, because `icon_button` has no room for a control with nowhere to go — `text_faint()` and inert at the history's end). Two `kit::ToolStrip`s: `project_strip` at the left, `app_strip` at the right, whose More chevron beside Settings draws the overflow menu |
 | `run_tool_menu.rs` | The titlebar's run picker: a filter field over defined and discovered tools, with star, Play, Stop and Restart per row |

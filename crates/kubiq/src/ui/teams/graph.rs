@@ -31,7 +31,7 @@
 
 use gpui::{
     App, AppContext as _, Context, DragMoveEvent, Entity, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, PinchEvent, Render, Rgba, ScrollWheelEvent, SharedString,
+    MouseButton, ParentElement, PinchEvent, Render, Rgba, ScrollEvent, SharedString,
     StatefulInteractiveElement, Styled, Window, div, point, px,
 };
 use gpui_component::{Icon, Sizable as _, tooltip::Tooltip};
@@ -607,7 +607,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             graph.frame.clone(),
         ))
         .child(board.free(pan))
-        .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
+        .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
             this.wheel_teams(event, window.line_height(), cx)
         }))
         .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| this.pinch_teams(event, cx)))

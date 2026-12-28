@@ -9,6 +9,9 @@
 //! the same question about a document), and that the composer sends the right verb for what it
 //! is answering.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

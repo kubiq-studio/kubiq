@@ -9,6 +9,9 @@
 //! the host says is up. "Shown" is arranged by attaching a chat tab to the agent, which is one of
 //! the two readings `conversation_shown` has.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

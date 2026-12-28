@@ -600,7 +600,7 @@ fn entry_row(
                 &k,
                 entry_key.clone(),
                 event.click_count(),
-                mods.secondary(),
+                mods.secondary(cx),
                 mods.shift,
                 cx,
             );

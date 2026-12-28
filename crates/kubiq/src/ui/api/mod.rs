@@ -61,7 +61,7 @@ gpui::actions!(
 /// The tab's keys. Each is bound for the tab and for the field in it, for the reason
 /// `ui::db::keys` gives.
 pub fn key_bindings() -> Vec<KeyBinding> {
-    fn tab<A: gpui::Action + Clone>(key: &str, action: A) -> [KeyBinding; 2] {
+    fn tab<A: gpui::Action + Clone>(key: &'static str, action: A) -> [KeyBinding; 2] {
         [
             KeyBinding::new(key, action.clone(), Some(CONTEXT)),
             KeyBinding::new(key, action, Some("ApiRequest > Input")),

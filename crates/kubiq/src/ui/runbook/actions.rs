@@ -297,6 +297,7 @@ pub(super) fn actions(
         let k = key.clone();
         cx.listener(move |_this, event: &gpui::KeyDownEvent, window, cx| {
             let key = event.keystroke.key.as_str();
+            let secondary = event.keystroke.modifiers.secondary(cx);
             let tab = md_tab(cx, &k);
             if key == "escape" && tab.zoom.is_some() {
                 tab.zoom = None;
@@ -305,7 +306,7 @@ pub(super) fn actions(
             } else if key == "escape" && tab.find.open {
                 close_find(&k, window, cx);
                 cx.stop_propagation();
-            } else if key == "c" && event.keystroke.modifiers.secondary() {
+            } else if key == "c" && secondary {
                 let selections: Vec<Selection> = tab.selections.values().cloned().collect();
                 if selections.iter().any(|s| s.copy(cx)) {
                     cx.stop_propagation();

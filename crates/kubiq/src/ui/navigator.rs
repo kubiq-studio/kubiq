@@ -37,7 +37,7 @@ gpui::actions!(
 /// lose every one of them, so each key is bound for the navigator *and* for the field inside it.
 pub fn key_bindings() -> Vec<KeyBinding> {
     /// One key, for the navigator and for the field inside it.
-    fn both<A: gpui::Action + Clone>(key: &str, action: A) -> [KeyBinding; 2] {
+    fn both<A: gpui::Action + Clone>(key: &'static str, action: A) -> [KeyBinding; 2] {
         [
             KeyBinding::new(key, action.clone(), Some(CONTEXT)),
             KeyBinding::new(key, action, Some(FIELD_CONTEXT)),

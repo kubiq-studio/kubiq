@@ -6,6 +6,9 @@
 //! gesture), or the viewport's own hit layer wins the press before the tool overlay sees it.
 //! Each is its own assertion below, so a failure names the link.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::ops::Deref as _;
 
 use chrono::Utc;

@@ -73,14 +73,14 @@ pub fn key_bindings() -> Vec<KeyBinding> {
     let mut bindings = vec![
         KeyBinding::new("shift-enter", RunAdvance, any),
         KeyBinding::new("shift-enter", RunAdvance, edit),
-        KeyBinding::new("secondary-enter", RunInPlace, any),
-        KeyBinding::new("secondary-enter", RunInPlace, edit),
+        KeyBinding::new(crate::ui::secondary!("enter"), RunInPlace, any),
+        KeyBinding::new(crate::ui::secondary!("enter"), RunInPlace, edit),
         KeyBinding::new("alt-enter", RunInsert, any),
         KeyBinding::new("alt-enter", RunInsert, edit),
         KeyBinding::new("escape", CommandMode, edit),
-        KeyBinding::new("secondary-s", SaveCells, any),
+        KeyBinding::new(crate::ui::secondary!("s"), SaveCells, any),
         // Inside a cell's editor the editor's own search wins: it binds at a deeper context.
-        KeyBinding::new("secondary-f", FindInCells, any),
+        KeyBinding::new(crate::ui::secondary!("f"), FindInCells, any),
     ];
     let c = Some(cmd);
     bindings.extend([
@@ -107,7 +107,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("right", ExpandSelected, c),
         KeyBinding::new("shift-down", EnterResults, c),
         KeyBinding::new("escape", Back, c),
-        KeyBinding::new("secondary-shift-n", GoToCell, c),
+        KeyBinding::new(crate::ui::secondary!("shift-n"), GoToCell, c),
     ]);
     bindings
 }

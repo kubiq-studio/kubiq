@@ -3,6 +3,9 @@
 //! writes its record, waits for the layer, and fills itself from what the host read of a paste.
 //! The window fixture the dialog tests share is the model this one follows.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;

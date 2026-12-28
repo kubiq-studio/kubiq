@@ -5,6 +5,9 @@
 //! instance. Two tabs coexist, attaching one never touches the other's draft, closing one never
 //! touches the conversation it was looking at, and a slot a close frees comes back clean.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

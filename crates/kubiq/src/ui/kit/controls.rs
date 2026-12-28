@@ -1242,7 +1242,7 @@ pub fn secondary_button(
 
 /// A key badge for a binding such as `cmd-shift-n`: the component library's keycap, or the
 /// binding's own text in mono when it does not parse.
-pub fn keycap(binding: &str) -> AnyElement {
+pub fn keycap(binding: &'static str) -> AnyElement {
     match gpui::Keystroke::parse(binding) {
         Ok(stroke) => gpui_component::kbd::Kbd::new(stroke).into_any_element(),
         Err(_) => mono(binding.to_string(), theme::text_faint()).into_any_element(),

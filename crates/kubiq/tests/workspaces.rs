@@ -2,6 +2,9 @@
 //! open a project, hear its workspaces, create one, show it, route a data reply into it, remove
 //! it, and land back on the main workspace.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

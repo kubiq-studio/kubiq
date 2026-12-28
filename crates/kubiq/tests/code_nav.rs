@@ -1,5 +1,8 @@
 //! The `secondary` gestures of a code buffer, made with the pointer and the modifier key alone.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -144,10 +147,10 @@ impl Fixture {
         self.cx
             .simulate_mouse_move(point, None::<MouseButton>, Modifiers::none());
         self.draw();
-        self.cx
-            .simulate_modifiers_change(Modifiers::secondary_key());
+        let secondary = self.cx.update(|_, cx| Modifiers::secondary_key(cx));
+        self.cx.simulate_modifiers_change(secondary);
         self.draw();
-        self.cx.simulate_click(point, Modifiers::secondary_key());
+        self.cx.simulate_click(point, secondary);
         self.draw();
     }
 
@@ -229,9 +232,8 @@ fn the_link_goes_when_the_key_is_released(cx: &mut TestAppContext) {
         .cx
         .simulate_mouse_move(point, None::<MouseButton>, Modifiers::none());
     fixture.draw();
-    fixture
-        .cx
-        .simulate_modifiers_change(Modifiers::secondary_key());
+    let secondary = fixture.cx.update(|_, cx| Modifiers::secondary_key(cx));
+    fixture.cx.simulate_modifiers_change(secondary);
     fixture.draw();
     fixture.cx.simulate_modifiers_change(Modifiers::none());
     fixture.draw();

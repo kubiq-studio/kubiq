@@ -343,6 +343,9 @@
 // rather than edited away — a rebase should stay a rebase.
 #![allow(clippy::manual_range_contains)]
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 pub mod box_drawing;
 pub mod clipboard;
 pub mod colors;

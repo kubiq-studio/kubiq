@@ -6,6 +6,9 @@
 //! The catalogue is the host's, so the registry is seeded the way the host seeds it — with
 //! snapshots pushed through `replace_all`, which is exactly what `ProjectList` does.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use chrono::{DateTime, TimeZone, Utc};
 use gpui::WindowId;
 use kubiq::state::windows::WindowRegistry;

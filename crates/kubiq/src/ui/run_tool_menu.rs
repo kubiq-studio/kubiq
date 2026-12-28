@@ -51,7 +51,7 @@ gpui::actions!(
 /// whose own `up`, `down`, `enter` and `escape` sit deeper and would otherwise win. See
 /// [`crate::ui::navigator::key_bindings`].
 pub fn key_bindings() -> Vec<KeyBinding> {
-    fn both<A: gpui::Action + Clone>(key: &str, action: A) -> [KeyBinding; 2] {
+    fn both<A: gpui::Action + Clone>(key: &'static str, action: A) -> [KeyBinding; 2] {
         [
             KeyBinding::new(key, action.clone(), Some(CONTEXT)),
             KeyBinding::new(key, action, Some(FIELD_CONTEXT)),

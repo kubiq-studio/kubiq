@@ -1,6 +1,9 @@
 //! A project file opened as SQLite from the IDE explorer: the names that qualify, the header read
 //! that proves it, the mode switched on, the connection made once and revealed.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;

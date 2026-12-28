@@ -25,7 +25,6 @@
 //! pickers' popups are `deferred` by `gpui-component` itself, which paints them at the window
 //! level with no clip, so they escape the table's `overflow_hidden` cells.
 
-use chrono::NaiveDate;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
@@ -463,7 +462,7 @@ impl CellInput {
             self.date
                 .as_ref()
                 .and_then(|d| d.read(cx).date().start())
-                .map(|d| d.format("%Y-%m-%d").to_string())
+                .map(|d| d.to_string())
         };
         match self.flavor {
             Flavor::Plain => rule::value(self.shape, self.null, &text),
@@ -511,9 +510,7 @@ impl CellInput {
             }
             (flavor, Some(date), _) => {
                 let value = value.unwrap_or_default();
-                let day = value
-                    .get(..10)
-                    .and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
+                let day = value.get(..10).and_then(|d| d.parse().ok());
                 date.update(cx, |date, cx| date.set_date(Date::Single(day), window, cx));
                 let time = if flavor == Flavor::DateTime && day.is_some() {
                     value[10..].trim_start_matches(['T', ' ']).to_string()

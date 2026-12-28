@@ -9,6 +9,9 @@
 //! So `open_project_window` waits a turn. This test is the guard on that: take the defer out of
 //! `app/mod.rs` and it panics instead of opening a window.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

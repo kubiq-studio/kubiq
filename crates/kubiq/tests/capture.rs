@@ -13,6 +13,11 @@
 //! To photograph another state: send the host messages that build it in `seed`, switch with
 //! `Fx::mode`, and call `Fx::shot` and `crop` (crop rectangles are in logical pixels).
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast_wgpu as gpui_wgpu;
+
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -1898,7 +1903,8 @@ fn scroll(fx: &mut Fx, dy: f32) {
     fx.cx
         .update_window(window, |_, w, cx| {
             w.dispatch_event(
-                gpui::PlatformInput::ScrollWheel(gpui::ScrollWheelEvent {
+                gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                    source: Default::default(),
                     position: gpui::point(px(700.), px(450.)),
                     delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(dy))),
                     modifiers: gpui::Modifiers::default(),

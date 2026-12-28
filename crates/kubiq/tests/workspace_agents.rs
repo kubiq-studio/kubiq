@@ -5,6 +5,9 @@
 //! for a new workspace with a prefilled branch, and keeps the form up with the host's refusal.
 //! The sidebar's grouping is a pure reading of the sessions, tested without a frame.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

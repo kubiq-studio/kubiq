@@ -1,0 +1,37 @@
+diff -ruN -x .cargo-ok a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml	2006-07-24 01:21:28.000000000 +0000
++++ b/Cargo.toml	2026-12-28 18:04:28.028570408 +0000
+@@ -220,3 +220,9 @@
+ [lints.rust.unexpected_cfgs]
+ level = "allow"
+ priority = 0
++
++# kubiq-vendor: as a path dependency this crate no longer gets cargo's `--cap-lints allow` for
++# registry crates; restore that so its upstream warnings stay out of our builds.
++[lints.rust.warnings]
++level = "allow"
++priority = -2
+diff -ruN -x .cargo-ok a/src/graphics.rs b/src/graphics.rs
+--- a/src/graphics.rs	2006-07-24 01:21:28.000000000 +0000
++++ b/src/graphics.rs	2026-12-28 18:05:08.664107724 +0000
+@@ -61,7 +61,7 @@
+             match *self {}
+         }
+ 
+-        #[cfg(feature = "test-support")]
++        // kubiq-vendor: ungated (was `#[cfg(feature = "test-support")]`).
+         pub(crate) fn render_to_image(
+             &mut self,
+             _scene: &Scene,
+diff -ruN -x .cargo-ok a/src/window.rs b/src/window.rs
+--- a/src/window.rs	2006-07-24 01:21:28.000000000 +0000
++++ b/src/window.rs	2026-12-28 18:05:07.760107691 +0000
+@@ -1069,7 +1069,7 @@
+             .log_err();
+     }
+ 
+-    #[cfg(feature = "test-support")]
++    // kubiq-vendor: ungated (was `#[cfg(feature = "test-support")]`).
+     fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
+         self.state
+             .renderer

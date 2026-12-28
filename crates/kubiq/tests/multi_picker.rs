@@ -11,6 +11,9 @@
 //! which draws the style reference with the specimen on it: the elision, the hover tooltip and the
 //! outside-click dismissal are compile- and render-checked there, never asserted here.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use gpui::SharedString;
 use kubiq::ui::kit::{multi_label, multi_order};
 

@@ -1,6 +1,9 @@
 //! The trust prompt (`D230`): `UntrustedProjectSettings` is kept per project and drawn as a strip,
 //! approving sends `TrustProjectItems` with what the strip lists, and an empty list clears it.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

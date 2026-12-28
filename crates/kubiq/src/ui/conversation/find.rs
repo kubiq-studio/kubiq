@@ -40,10 +40,18 @@ pub const KEY_CONTEXT: &str = "Conversation";
 pub fn key_bindings() -> Vec<KeyBinding> {
     vec![
         // `secondary` is Cmd on macOS and Ctrl elsewhere.
-        KeyBinding::new("secondary-f", ChatFindOpen, Some(KEY_CONTEXT)),
-        KeyBinding::new("secondary-f", ChatFindOpen, Some("Conversation > Input")),
-        KeyBinding::new("secondary-g", MdFindNext, Some(KEY_CONTEXT)),
-        KeyBinding::new("secondary-shift-g", MdFindPrev, Some(KEY_CONTEXT)),
+        KeyBinding::new(crate::ui::secondary!("f"), ChatFindOpen, Some(KEY_CONTEXT)),
+        KeyBinding::new(
+            crate::ui::secondary!("f"),
+            ChatFindOpen,
+            Some("Conversation > Input"),
+        ),
+        KeyBinding::new(crate::ui::secondary!("g"), MdFindNext, Some(KEY_CONTEXT)),
+        KeyBinding::new(
+            crate::ui::secondary!("shift-g"),
+            MdFindPrev,
+            Some(KEY_CONTEXT),
+        ),
     ]
 }
 

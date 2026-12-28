@@ -13,6 +13,9 @@
 //! shown only in a mode whose dock tree holds that tab (`AppState::shown_agents`). Hidden is live
 //! minus what the current mode shows — `AppState::hidden_agents`, also *Attach existing agent*'s.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

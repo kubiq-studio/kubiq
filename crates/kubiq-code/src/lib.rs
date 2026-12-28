@@ -472,7 +472,7 @@ fn tagged(
         // A tags pattern captures the whole definition and, inside it, the identifier. Both have to
         // be present: a `@definition.*` with no `@name` beside it has nothing to put in a row.
         let Some(definition) = m
-            .captures
+            .captures()
             .iter()
             .find(|c| names[c.index as usize].starts_with("definition."))
         else {
@@ -480,7 +480,7 @@ fn tagged(
         };
         let kind = DefKind::of(names[definition.index as usize]);
         let Some(name) = m
-            .captures
+            .captures()
             .iter()
             .find(|c| names[c.index as usize] == "name")
         else {
@@ -929,7 +929,7 @@ fn bind(
     let mut cursor = QueryCursor::new();
     let mut matches = cursor.matches(query, root, bytes);
     while let Some(m) = matches.next() {
-        for capture in m.captures {
+        for capture in m.captures() {
             let kind = captures[capture.index as usize];
             let node = capture.node;
             if kind == "local.scope" {

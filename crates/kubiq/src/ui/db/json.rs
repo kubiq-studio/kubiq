@@ -385,8 +385,12 @@ fn bind_keys(cx: &mut App) {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         cx.bind_keys([
-            KeyBinding::new("secondary-s", SaveJson, Some("DbJson > Input")),
-            KeyBinding::new("secondary-enter", SaveJson, Some("DbJson > Input")),
+            KeyBinding::new(crate::ui::secondary!("s"), SaveJson, Some("DbJson > Input")),
+            KeyBinding::new(
+                crate::ui::secondary!("enter"),
+                SaveJson,
+                Some("DbJson > Input"),
+            ),
             KeyBinding::new("escape", CancelJson, Some("DbJson > Input")),
         ]);
     });

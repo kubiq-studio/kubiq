@@ -41,9 +41,10 @@ opt-level = 3
 # carried; `vendor/README.md` lists the changes and how to redo them on a GPUI bump. The
 # Studio workspace's root `Cargo.toml` carries the same table — keep the two in step.
 [patch.crates-io]
-gpui-pre         = { path = "vendor/gpui-pre" }
-gpui-pre-apple   = { path = "vendor/gpui-pre-apple" }
-gpui-pre-linux   = { path = "vendor/gpui-pre-linux" }
-gpui-pre-macos   = { path = "vendor/gpui-pre-macos" }
-gpui-pre-wgpu    = { path = "vendor/gpui-pre-wgpu" }
-gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
+gpui                  = { path = "vendor/gpui" }
+gpui_platform_apple   = { path = "vendor/gpui_platform_apple" }
+gpui_platform_linux   = { path = "vendor/gpui_platform_linux" }
+gpui_platform_macos   = { path = "vendor/gpui_platform_macos" }
+gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
+gpui_renderer_d3d11   = { path = "vendor/gpui_renderer_d3d11" }
+gpui_renderer_wgpu    = { path = "vendor/gpui_renderer_wgpu" }

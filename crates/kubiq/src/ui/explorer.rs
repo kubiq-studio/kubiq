@@ -754,13 +754,13 @@ const DELETE_KEYS: [&str; 4] = if cfg!(target_os = "macos") {
 /// opens what the query landed on without asking the user to leave the field first. Shift+Tab and
 /// Tab step back off the tree onto the field.
 pub fn key_bindings() -> Vec<KeyBinding> {
-    fn panel<A: gpui::Action>(key: &str, action: A) -> KeyBinding {
+    fn panel<A: gpui::Action>(key: &'static str, action: A) -> KeyBinding {
         KeyBinding::new(key, action, Some(CONTEXT))
     }
     // The field's own, bound at the field's depth for the reason `ui::file_picker::key_bindings`
     // gives: the component library binds at the deepest node, so a binding on the panel alone
     // would never be reached while the caret is in the field.
-    fn field<A: gpui::Action>(key: &str, action: A) -> KeyBinding {
+    fn field<A: gpui::Action>(key: &'static str, action: A) -> KeyBinding {
         KeyBinding::new(key, action, Some(FIELD_CONTEXT))
     }
 

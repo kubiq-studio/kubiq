@@ -19,7 +19,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Entity, FocusHandle, Image, ImageFormat, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
-    RenderImage, ScrollWheelEvent, SharedString, Styled, Window, div, img,
+    RenderImage, ScrollEvent, SharedString, Styled, Window, div, img,
 };
 use gpui_component::IconName;
 use kubiq_spaces::proto::{HtmlInput, Request};
@@ -315,9 +315,9 @@ fn frames(
             let (x, y) = at(e.position);
             up(HtmlInput::Up { x, y }, cx);
         })
-        .on_scroll_wheel(move |e: &ScrollWheelEvent, window, cx| {
+        .on_scroll(move |e: &ScrollEvent, window, cx| {
             // With the zoom key held the wheel is the board's.
-            if e.modifiers.secondary() || e.modifiers.control {
+            if e.modifiers.secondary(cx) || e.modifiers.control {
                 return;
             }
             let (x, y) = at(e.position);

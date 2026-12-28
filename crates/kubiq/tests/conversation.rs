@@ -10,6 +10,9 @@
 //! conversation, and the composer prompts the agent it is pointed at without writing a line of
 //! its own — the line is drawn when the harness echoes it back.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

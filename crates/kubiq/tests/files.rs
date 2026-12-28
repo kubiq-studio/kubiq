@@ -6,6 +6,9 @@
 //! A window is needed here rather than in `tests/explorer.rs` because the dialogs are the window's
 //! state and the field they type into is the window's entity.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;

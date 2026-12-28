@@ -1203,13 +1203,15 @@ impl TerminalView {
     /// Handle scroll events.
     fn on_scroll(
         &mut self,
-        event: &ScrollWheelEvent,
+        event: &ScrollEvent,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let layout = *self.layout.lock();
         let raw = match event.delta {
             ScrollDelta::Lines(delta) => delta.y.round() as i32,
+            #[cfg(feature = "gpui-fast")]
+            ScrollDelta::Pages(delta) => delta.y.round() as i32,
             ScrollDelta::Pixels(delta) => pixels_to_scroll_lines(delta.y, layout.cell_height),
         };
         // GPUI y is positive when scrolling down; scroll_report treats positive as up.
@@ -1531,7 +1533,7 @@ impl Render for TerminalView {
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .on_scroll_wheel(cx.listener(Self::on_scroll))
+            .on_scroll(cx.listener(Self::on_scroll))
             .on_drop(cx.listener(Self::on_drop_paths))
             .child(
                 canvas(

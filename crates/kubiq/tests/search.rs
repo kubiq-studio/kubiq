@@ -5,6 +5,9 @@
 //! `SearchProject` carrying the options as set, that an empty one is not a search, that a second
 //! one cancels the first, and that a reply naming a search this window is not holding is dropped.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

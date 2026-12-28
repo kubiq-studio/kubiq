@@ -1,6 +1,9 @@
 //! Agent-controlled query panels (T-290): a host-side shared editor opens a SQL tab in the window,
 //! its text is adopted without echoing back as an edit, and the SQL panel lives in the centre.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

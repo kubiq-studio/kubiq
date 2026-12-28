@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Prerequisites, the complete command reference, what a first build costs, the checks a change has to pass before it lands, and the runbook for a tool an agent cannot run.
 read_when: you are setting the project up, running or testing it, adding a command, or an agent reports that it cannot run a tool
-updated: 2026-12-24
+updated: 2026-12-28
 verified: 2026-12-22
 code_anchors: [Justfile, _tools/ux-shots.py, crates/kubiq/src/app/tour.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/canvas-walls.mjs, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, _devops/scripts/bundle-version.ps1, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, .github/workflows/postgres-live.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
 depends_on: [tech-structure]
@@ -23,8 +23,9 @@ review_cycle: monthly
 | [`uv`](https://docs.astral.sh/uv/) | The `_tools/` scripts | Each script declares its own dependencies inline; no environment to create |
 | A C toolchain and system graphics libraries | GPUI | Xcode command line tools on macOS; on Linux, the X11 and Wayland development packages |
 
-GPUI is the `gpui-pre` snapshot of Zed's crates. The first build compiles Zed's rendering stack,
-which takes a long time and a lot of disk. Later builds are incremental.
+GPUI is the `gpui` crate from crates.io, compiled from the patched copies in `vendor/`. The first build
+compiles Zed's rendering stack, which takes a long time and a lot of disk. Later builds are
+incremental.
 
 ## The command surface
 
@@ -38,6 +39,8 @@ only in someone's shell history does not exist.
 | `just dev` | Run Kubiq |
 | `just verbose` | Run Kubiq with `RUST_LOG=debug`, which collects every subsystem at debug |
 | `just build` | Release build of the whole workspace |
+| `just dev-fast` | Run Kubiq on GPUI Fast (`D340`) |
+| `just build-fast` | Release build of the whole workspace on GPUI Fast. It writes the same files as `just build` |
 | `kubiq --serve` | Run a headless host listening for a remote UI on `0.0.0.0:7420` — no window |
 | `kubiq --serve=<addr>` | Same, on a chosen address — a bare port, an `ip:port`, or an ip on the default port |
 | `kubiq --bind <addr>` | The address to listen on, on its own or refining a `--serve` value |
@@ -124,6 +127,7 @@ everything else only when it complains. What the console does with the records i
 | `just am <args>` | Run the `am` CLI — `just am claude --print-config` provisions a run and prints what it would launch, without launching it |
 | `just host` | Build the host and prove no drawing crate reaches its dependency tree |
 | `just ui` | Build the interface and prove it never names the host, and never names a size of its own — a literal `text_size(px(N))` or a literal icon size (`with_size(px(N))`, `Size::Size(px(N))`) outside `theme.rs` fails it, and so does a database driver crate (`rusqlite`, `mysql`, `tiberius`, `sqlx-core`) or an HTTP client (`ureq`) anywhere in `-p kubiq`'s dependency tree (`D199`) |
+| `just ui-fast` | Type-check the interface and its tests, then the application, on GPUI Fast (`D340`) |
 | `just core` | Build the library the way Kubiq consumes it, with default features off. **This is the check that matters** — it fails the moment a CLI or terminal type leaks into the core |
 | `just relay` | Build `kubiq-host` with `--no-default-features` — the lean core a headless drone links: `pty`, `files`, `browse`, `watch`, `search`, `projects`, `health`, `config`, `store` minus the usage meter, `host_meta`, `links`, `environment` — and prove none of `git`, `index`, `harness`, `listener` or `desktop` reached its tree by grepping `cargo tree` for the crates each one gates: `git2`, `tantivy`, `rusqlite`, `agent-manager`, `isol8`, `notify-rust`, `trash`, `ureq`, `rustls`, `tiny_http`, `gpui` |
 
@@ -156,13 +160,17 @@ sentence naming `just drone-build`.
 | `just clippy` | Lint, warnings as errors |
 | `just fmt` | Format |
 | `just test` | Test the workspace with stdin closed |
+| `just test-fast` | Test `crates/kubiq` on GPUI Fast (feature `gpui-fast-test`) with stdin closed |
 | `just pg-matrix [args]` | `_devops/scripts/pg-matrix.sh`: the live PostgreSQL suite against each major version (default 13 to 18), one Docker container for each. Prints a table of version, server, extensions and result, and fails if a version fails. `--keep`, `--no-base`, `--cmd '…'`. "The live PostgreSQL suite" below has the detail |
 | `just slots-check` | Every extension container or item id in the base is a `const SlotId` in `crates/kubiq/src/ext/ids.rs` (`D178`) — a string literal anywhere else in `crates/kubiq/src` fails the check |
 | `just settings-lint` | `_tools/settings-lint.sh`: fails on a hit under `crates/kubiq/src/ui/` in the settings files — a dimmed button (`.opacity(0.4)` or `.opacity(0.5)`), `px(52.)`, a `field(..)` with a literal `false` focus, `confirm_modal(` or `modal(`, an id (`(A7)`, `Gnn`, `Dnn`) in a user-facing string, a `Settings › <label>` pointer that names no nav label, and `framed_active` outside `ui/sink/` |
-| `just verify` | `check`, `clippy`, `test`, `host`, `relay`, `ui`, `apple`, `docs-lint`, `help-check`, `slots-check`, `settings-lint` — what a change has to pass |
+| `just verify` | `check`, `clippy`, `test`, `host`, `relay`, `ui`, `ui-fast`, `apple`, `docs-lint`, `help-check`, `slots-check`, `settings-lint` — what a change has to pass |
 | `just shots [args]` | Photograph the real window on a machine with no display. Runs the `#[ignore]`d `crates/kubiq/tests/capture.rs` and writes PNGs to `target/shots/` (or `$KUBIQ_SHOTS`), dark and light, at scale 2 |
 | `just mermaid-sheet` | Draw the Mermaid corpus (`crates/kubiq/tests/assets/mermaid/`) in light and dark for a person to review. Runs the `#[ignore]`d `mermaid_sheet` test of `crates/kubiq/tests/diagrams.rs`. Writes PNG and SVG files and `index.html` to `target/mermaid-sheet/` (or `$KUBIQ_MERMAID_SHEET`) |
 | `just ux-shots [args]` | UX review: the tour (`app/tour.rs`) on the real binary and host, against `target/ux-root` seeded from `_tools/ux/fixture/`, once per `--size`, narrowed by `--only`. Writes `target/ux-shots/<w>x<h>/*.png` and `index.html`. Headless on Linux (`xvfb-run`, lavapipe), a window on macOS and Windows. The tour also opens settings drill-in pages and states: `settings-tools-edit`, `project-tools-edit`, `settings-agent-definitions-edit`, `settings-mcp-servers-edit`, `settings-skills-add`, `settings-policies-edit`, `settings-policies-import`, `settings-connectors-certificates`, `settings-connectors-apps`, `settings-connectors-apps-new`, `settings-harnesses-registry`, `settings-harnesses-registry-checked`, `settings-harnesses-add`, `settings-harnesses-edit`, `settings-remote-ssh-edit`, `settings-nav-bottom`, `settings-delete-confirm`, `project-general-dirty`, `project-kb-edit`, `project-db-edit`, `project-providers-page` and `project-create-tools`. `_tools/ux/README.md` is the how-to |
+
+**Never run a stock binary and a GPUI Fast binary at the same time on one config root.** They are
+two hosts on one root. A Fast build captures no window (`G684`).
 
 **`just shots` is the screenshot loop for a headless Linux machine** — a cloud container, a CI runner,
 a Linux agent sandbox. The test draws the app's own `Root` over an `AppState` with GPUI's

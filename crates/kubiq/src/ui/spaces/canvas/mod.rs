@@ -1049,7 +1049,7 @@ impl CanvasState {
         if self.locked() {
             return false;
         }
-        if mods.secondary() || mods.control {
+        if secondary(mods) || mods.control {
             self.zoom((d.1 * 0.01).exp(), p);
         } else if mods.shift && d.0 == 0.0 {
             self.pan((d.1, 0.0));
@@ -1100,7 +1100,7 @@ impl CanvasState {
     pub fn key(&mut self, key: &Keystroke) -> Option<Vec<CanvasEvent>> {
         let mut out = Vec::new();
         let m = key.modifiers;
-        let plain = !m.secondary() && !m.control && !m.alt;
+        let plain = !secondary(m) && !m.control && !m.alt;
         match key.key.as_str() {
             "space" if plain && !self.locked() => {
                 self.space = true;
@@ -1116,7 +1116,7 @@ impl CanvasState {
                     return Some(out);
                 }
             }
-            "a" if m.secondary() && !m.shift => {
+            "a" if secondary(m) && !m.shift => {
                 let all = self.doc.nodes.iter().map(|n| n.id.clone()).collect();
                 self.select(all, &mut out);
                 return Some(out);
@@ -1144,7 +1144,7 @@ impl CanvasState {
         }
         let mut name = String::new();
         for (on, word) in [
-            (m.secondary() || m.control, "mod+"),
+            (secondary(m) || m.control, "mod+"),
             (m.alt, "alt+"),
             (m.shift, "shift+"),
         ] {
@@ -1287,6 +1287,15 @@ fn map_view(world: &Rect) -> View {
         x: cx - w / 2.0 / zoom,
         y: cy - h / 2.0 / zoom,
         zoom,
+    }
+}
+
+/// ⌘ on macOS and Ctrl elsewhere. GPUI asks its `App` for this, which a [`Canvas`] does not have.
+fn secondary(m: Modifiers) -> bool {
+    if cfg!(target_os = "macos") {
+        m.platform
+    } else {
+        m.control
     }
 }
 

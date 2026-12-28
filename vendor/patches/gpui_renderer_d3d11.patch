@@ -1,0 +1,55 @@
+diff -ruN -x .cargo-ok a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml	2006-07-24 01:21:28.000000000 +0000
++++ b/Cargo.toml	2026-12-28 18:05:10.844107804 +0000
+@@ -27,10 +27,7 @@
+ resolver = "2"
+ 
+ [features]
+-test-support = [
+-    "gpui/test-support",
+-    "dep:image",
+-]
++test-support = ["gpui/test-support"]
+ 
+ [lib]
+ name = "gpui_renderer_d3d11"
+@@ -71,7 +68,7 @@
+     "tiff",
+     "webp",
+ ]
+-optional = true
++# kubiq-vendor: no longer optional — `D3D11Renderer::render_to_image` needs it in normal builds.
+ default-features = false
+ 
+ [target.'cfg(target_os = "windows")'.dependencies.itertools]
+@@ -135,3 +132,9 @@
+ [lints.rust.unexpected_cfgs]
+ level = "allow"
+ priority = 0
++
++# kubiq-vendor: as a path dependency this crate no longer gets cargo's `--cap-lints allow` for
++# registry crates; restore that so its upstream warnings stay out of our builds.
++[lints.rust.warnings]
++level = "allow"
++priority = -2
+diff -ruN -x .cargo-ok a/src/directx_renderer.rs b/src/directx_renderer.rs
+--- a/src/directx_renderer.rs	2006-07-24 01:21:28.000000000 +0000
++++ b/src/directx_renderer.rs	2026-12-28 18:05:05.208107598 +0000
+@@ -14,7 +14,7 @@
+     Size, SubpixelSprite, Underline, WindowBackgroundAppearance, quad_depth, quad_depth_scale,
+ };
+ use gpui_util::ResultExt;
+-#[cfg(feature = "test-support")]
++// kubiq-vendor: ungated, `render_to_image` needs it in normal builds.
+ use windows::Win32::Graphics::Direct3D11::{
+     D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_USAGE_STAGING,
+ };
+@@ -514,7 +514,7 @@
+     /// goes through MetalRenderer; this is the Windows analogue). Draws into
+     /// the existing render target, copies it into a `D3D11_USAGE_STAGING`
+     /// texture, maps it, and converts BGRA to RGBA.
+-    #[cfg(feature = "test-support")]
++    // kubiq-vendor: ungated (was `#[cfg(feature = "test-support")]`).
+     pub fn render_to_image(
+         &mut self,
+         scene: &Scene,

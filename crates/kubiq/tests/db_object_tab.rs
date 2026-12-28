@@ -2,6 +2,9 @@
 //! Data, Structure and DDL the object serves. Opening an object that is open reuses its tab. The
 //! subtab is a view of the tab's state, so it never re-keys the panel.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

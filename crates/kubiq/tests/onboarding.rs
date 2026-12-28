@@ -5,6 +5,9 @@
 //! it is on screen, Escape does not take it, and only its own navigation — Next past the end, or
 //! Skip — closes it, marking what it walked through done.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

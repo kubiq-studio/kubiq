@@ -6,7 +6,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Bounds, Entity, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Rgba,
-    ScrollWheelEvent, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, fill,
+    ScrollEvent, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, fill,
     point, px, size,
 };
 use gpui_component::{Icon, IconName, Sizable as _};
@@ -158,14 +158,14 @@ fn pointer(
     frame
         .on_mouse_down(MouseButton::Left, on(down))
         .on_mouse_down(MouseButton::Middle, on(down))
-        .on_scroll_wheel(move |e: &ScrollWheelEvent, window, cx| {
+        .on_scroll(move |e: &ScrollEvent, window, cx| {
             let d = e.delta.pixel_delta(window.line_height());
             let (space, id) = &wheel;
+            let zooms = e.modifiers.secondary(cx) || e.modifiers.control;
             let took = space.update(cx, |s, cx| {
                 let mut took = false;
                 s.on_canvas(id, cx, |c| {
                     let p = c.local(f32::from(e.position.x), f32::from(e.position.y));
-                    let zooms = e.modifiers.secondary() || e.modifiers.control;
                     if zooms || !c.over_surface(p) {
                         took = c.wheel(p, (f32::from(d.x), f32::from(d.y)), e.modifiers);
                     }
@@ -346,7 +346,7 @@ fn content(
                     }) {
                         match run {
                             [(i, selected)] => one(*i, *selected, window),
-                            _ => window.paint_layer(bounds, |window| {
+                            _ => crate::ui::engine::paint_layer(window, bounds, |window| {
                                 for (i, selected) in run {
                                     one(*i, *selected, window);
                                 }
@@ -748,7 +748,7 @@ fn map(p: &Picture, frame: &Rect, at: Rect) -> AnyElement {
                         )
                     };
                     // One layer: quads keep their order in it, and each costs only itself.
-                    window.paint_layer(bounds, |window| {
+                    crate::ui::engine::paint_layer(window, bounds, |window| {
                         for (g, r) in doc.groups.iter().zip(&scene.groups) {
                             let ink = tone::ink_or(g.tone, theme::text_faint());
                             window.paint_quad(fill(quad(r), theme::fade(ink, 0.16)));

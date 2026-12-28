@@ -14,6 +14,9 @@
 //! more element ids than the rest of the window put together, and a collision or a panic in one of
 //! them is only reachable by drawing it.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use kubiq::state::RailMode;
 use kubiq::state::diagrams::{self, DiagramColours};
 use kubiq::state::editor::{FileLanguage, ViewLayout, ViewerKind};
