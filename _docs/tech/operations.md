@@ -39,8 +39,8 @@ only in someone's shell history does not exist.
 | `just dev` | Run Kubiq |
 | `just verbose` | Run Kubiq with `RUST_LOG=debug`, which collects every subsystem at debug |
 | `just build` | Release build of the whole workspace |
-| `just dev-fast` | Run Kubiq on GPUI Fast (`D340`). It turns the defaults off and names them again with `gpui-fast` in place of `gpui-pre` |
-| `just build-fast` | Release build of `kubiq-app` on GPUI Fast. It writes `target/release/kubiq`, the same file as `just build` writes. It does not build the workspace, because the defaults of the other members name stock GPUI |
+| `just dev-fast` | Run Kubiq on GPUI Fast with NSH views (`D340`, `D341`). It turns the defaults off and names them again with `nsh` in place of `gpui-pre` |
+| `just build-fast` | Release build of `kubiq-app` on GPUI Fast with NSH views. It writes `target/release/kubiq`, the same file as `just build` writes. It does not build the workspace, because the defaults of the other members name stock GPUI |
 | `kubiq --serve` | Run a headless host listening for a remote UI on `0.0.0.0:7420` — no window |
 | `kubiq --serve=<addr>` | Same, on a chosen address — a bare port, an `ip:port`, or an ip on the default port |
 | `kubiq --bind <addr>` | The address to listen on, on its own or refining a `--serve` value |
@@ -127,7 +127,7 @@ everything else only when it complains. What the console does with the records i
 | `just am <args>` | Run the `am` CLI — `just am claude --print-config` provisions a run and prints what it would launch, without launching it |
 | `just host` | Build the host and prove no drawing crate reaches its dependency tree |
 | `just ui` | Build the interface and prove it never names the host, and never names a size of its own — a literal `text_size(px(N))` or a literal icon size (`with_size(px(N))`, `Size::Size(px(N))`) outside `theme.rs` fails it, and so does a database driver crate (`rusqlite`, `mysql`, `tiberius`, `sqlx-core`) or an HTTP client (`ureq`) anywhere in `-p kubiq`'s dependency tree (`D199`) |
-| `just ui-fast` | Type-check the interface and its tests, then the application, on GPUI Fast (`D340`) |
+| `just ui-fast` | Type-check the interface and its tests, then the application, on GPUI Fast, without and with NSH views (`D340`, `D341`) |
 | `just core` | Build the library the way Kubiq consumes it, with default features off. **This is the check that matters** — it fails the moment a CLI or terminal type leaks into the core |
 | `just relay` | Build `kubiq-host` with `--no-default-features` — the lean core a headless drone links: `pty`, `files`, `browse`, `watch`, `search`, `projects`, `health`, `config`, `store` minus the usage meter, `host_meta`, `links`, `environment` — and prove none of `git`, `index`, `harness`, `listener` or `desktop` reached its tree by grepping `cargo tree` for the crates each one gates: `git2`, `tantivy`, `rusqlite`, `agent-manager`, `isol8`, `notify-rust`, `trash`, `ureq`, `rustls`, `tiny_http`, `gpui` |
 
@@ -160,7 +160,7 @@ sentence naming `just drone-build`.
 | `just clippy` | Lint, warnings as errors |
 | `just fmt` | Format |
 | `just test` | Test the workspace with stdin closed |
-| `just test-fast` | Test `crates/kubiq` on GPUI Fast (feature `gpui-fast-test`) with stdin closed |
+| `just test-fast` | Test `crates/kubiq` on GPUI Fast with NSH views (feature `nsh-test`), and the compile of a view in `crates/kubiq-spaces`, with stdin closed |
 | `just pg-matrix [args]` | `_devops/scripts/pg-matrix.sh`: the live PostgreSQL suite against each major version (default 13 to 18), one Docker container for each. Prints a table of version, server, extensions and result, and fails if a version fails. `--keep`, `--no-base`, `--cmd '…'`. "The live PostgreSQL suite" below has the detail |
 | `just slots-check` | Every extension container or item id in the base is a `const SlotId` in `crates/kubiq/src/ext/ids.rs` (`D178`) — a string literal anywhere else in `crates/kubiq/src` fails the check |
 | `just settings-lint` | `_tools/settings-lint.sh`: fails on a hit under `crates/kubiq/src/ui/` in the settings files — a dimmed button (`.opacity(0.4)` or `.opacity(0.5)`), `px(52.)`, a `field(..)` with a literal `false` focus, `confirm_modal(` or `modal(`, an id (`(A7)`, `Gnn`, `Dnn`) in a user-facing string, a `Settings › <label>` pointer that names no nav label, and `framed_active` outside `ui/sink/` |

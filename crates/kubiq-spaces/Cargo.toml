@@ -32,6 +32,10 @@ name = "frames"
 required-features = ["engine"]
 
 [[test]]
+name = "nsh"
+required-features = ["engine"]
+
+[[test]]
 name = "hostile"
 required-features = ["engine"]
 
@@ -104,6 +108,9 @@ engine = [
     "dep:libc",
     "dep:landlock",
 ]
+# Compile the views of `ui.nsh`. The interface draws them on GPUI Fast only, so `kubiq-app` turns this
+# on together with its own feature `nsh`. These crates name no GPUI.
+nsh = ["engine", "dep:nsh-bundler", "dep:nsh-base", "dep:nsh-core"]
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
@@ -118,8 +125,8 @@ base64 = { version = "0.23", optional = true }
 percent-encoding = { version = "2", optional = true }
 anyhow = { version = "1", optional = true }
 flume = { version = "0.12", optional = true }
-# The signature of a package.
-ed25519-dalek = { version = "=3.0.0", optional = true }
+# The signature of a package. A release candidate, because it is the one version in the lock.
+ed25519-dalek = { version = "=3.0.0-rc.1", optional = true }
 getrandom = { version = "0.4", optional = true }
 # The interpreter and its TypeScript front end, at the versions of `crates/kubiq`'s script page.
 # `loader` gives ES modules. `futures` stays off, because the event loop is this crate's own.
@@ -130,6 +137,11 @@ zip = { version = "9.9", default-features = false, features = ["deflate"], optio
 notify = { version = "8.2", optional = true }
 tiny_http = { version = "0.12", optional = true }
 ureq = { version = "3", optional = true }
+# The compiler of NSH and the list of its components (`nsh.rs`). The four NSH versions of the tree
+# move together. Without `bundle`, the compiler has no Rolldown.
+nsh-bundler = { version = "=0.11.1", default-features = false, optional = true }
+nsh-base = { version = "=0.11.1", default-features = false, features = ["plot"], optional = true }
+nsh-core = { version = "=0.11.1", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", optional = true }

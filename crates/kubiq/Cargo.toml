@@ -38,6 +38,8 @@ gpui-fast = [
     "gpui-kit/gpui-fast",
     "gpui-webview/gpui-fast",
 ]
+# The views of `ui.nsh` in a space (D341). NSH draws on GPUI Fast only, so it brings that engine.
+nsh = ["gpui-fast", "dep:nsh-platform-gpui", "dep:nsh-engine", "dep:nsh-core", "dep:nsh-base"]
 # The headless test platform of GPUI Fast. A dev-dependency cannot be optional, so the tests need a
 # feature of their own: `just test-fast` names it.
 gpui-fast-test = [
@@ -46,6 +48,8 @@ gpui-fast-test = [
     "dep:gpui-fast-wgpu",
     "gpui-fast-wgpu/test-support",
 ]
+# The tests of the views of a space. They compile a view as the host does.
+nsh-test = ["nsh", "gpui-fast-test", "kubiq-spaces/nsh"]
 
 [dependencies]
 # The contract, the bus and the log sink. The interface names this and never the host.
@@ -131,6 +135,14 @@ gpui_platform = { version = "=0.3.0", optional = true, features = [
 # the name because the library inside is called `gpui`, and Cargo renames it only when told.
 gpui-fast = { package = "gpui-fast", version = "=0.1.25", optional = true }
 gpui-fast-wgpu = { package = "gpui-fast-wgpu", version = "=0.1.25", optional = true }
+
+# NSH, for the views of a space (feature `nsh`). `ui/spaces/nsh.rs` alone names it. The default
+# features stay off: `webview` pins another webkit2gtk, and `shader` brings a second wgpu. The four
+# versions and those of `crates/kubiq-spaces` move together.
+nsh-platform-gpui = { version = "=0.11.1", default-features = false, features = ["js", "plot"], optional = true }
+nsh-engine = { version = "=0.11.1", default-features = false, optional = true }
+nsh-core = { version = "=0.11.1", optional = true }
+nsh-base = { version = "=0.11.1", default-features = false, features = ["plot"], optional = true }
 # The component crates select their engine by feature, and their defaults select stock GPUI. So they
 # are named without defaults, and `gpui-pre` or `gpui-fast` names the engine.
 gpui-component = { version = "=1.2.0", default-features = false, features = [
@@ -376,6 +388,10 @@ windows-core = "0.62"
 # An integration test that drives the interpreter is a target of the feature that compiles it in,
 # not of the crate: without this, `cargo test` on a build with `quickjs` off would try to run a
 # script through a facade that has nothing to run it with.
+[[test]]
+name = "spaces_nsh"
+required-features = ["nsh-test"]
+
 [[test]]
 name = "script"
 required-features = ["quickjs"]

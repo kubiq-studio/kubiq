@@ -74,7 +74,8 @@ after `space_run`, after each change of how the space looks, and after real use.
 
 The picture holds the space alone. There is none while a card, a dialog or a menu covers the window, or while
 the user looks at another project. The error says what to ask of the user. The part of a page in a live
-browser is blank, so ask the user to look at that.
+browser is blank, so ask the user to look at that. Kubiq on GPUI Fast gives no picture at all, thus none of a
+space with an NSH view. Ask the user to look.
 
 You see the theme and the window size that the user has. Ask the user to look in the other theme, and in a
 narrow window. Then ask these questions:

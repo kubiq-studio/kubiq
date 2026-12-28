@@ -18,10 +18,10 @@ default:
 dev: help-bundle
     cargo run -p kubiq-app --features assist-apple
 
-# Run Kubiq on GPUI Fast (D340). Never beside a stock Kubiq on the same config root.
-# The engines are exclusive: the defaults go off, and come back with `gpui-fast` for `gpui-pre`
+# Run Kubiq on GPUI Fast with NSH views (D340, D341). Never beside a stock Kubiq on the same config root.
+# The engines are exclusive: the defaults go off, and come back with `nsh` for `gpui-pre`. `nsh` names GPUI Fast
 dev-fast: help-bundle
-    cargo run -p kubiq-app --no-default-features --features gpui-fast,assist-apple,quickjs,html-figures,elk
+    cargo run -p kubiq-app --no-default-features --features nsh,assist-apple,quickjs,html-figures,elk
 
 # Run Kubiq with debug logging
 verbose: help-bundle
@@ -31,10 +31,10 @@ verbose: help-bundle
 build: help-bundle licenses
     cargo build --workspace --release --features kubiq-app/assist-apple
 
-# Build the application for release on GPUI Fast (D340). Only `kubiq-app`: the workspace's defaults
+# Build the application for release on GPUI Fast with NSH views (D340, D341). Only `kubiq-app`: the workspace's defaults
 # name stock GPUI, and the engines are exclusive
 build-fast: help-bundle licenses
-    cargo build -p kubiq-app --release --no-default-features --features gpui-fast,assist-apple,quickjs,html-figures,elk
+    cargo build -p kubiq-app --release --no-default-features --features nsh,assist-apple,quickjs,html-figures,elk
 
 # Build the macOS application icon from the logo in assets/
 icns:
@@ -127,10 +127,11 @@ ui:
         || { echo "a literal icon size outside theme.rs — use theme::icon_sm/icon_md/icon_lg"; exit 1; }
 
 # The interface and the application also compile on GPUI Fast (D340). The first line checks the tests
-# too. The second checks the branches that exist only without the test platform.
+# too. The others check the branches that exist only without the test platform, without and with NSH.
 ui-fast:
-    cargo check -p kubiq --no-default-features --features html-figures,gpui-fast-test --all-targets
+    cargo check -p kubiq --no-default-features --features html-figures,nsh-test --all-targets
     cargo check -p kubiq-app --no-default-features --features gpui-fast,quickjs,html-figures,elk
+    cargo check -p kubiq-app --no-default-features --features nsh,quickjs,html-figures,elk
 
 # ── checks ─────────────────────────────────────────────────────────
 
@@ -187,9 +188,10 @@ fmt:
 test:
     cargo test --workspace < /dev/null
 
-# Test the interface on GPUI Fast (D340)
+# Test the interface on GPUI Fast, and the NSH views (D340, D341)
 test-fast:
-    cargo test -p kubiq --no-default-features --features html-figures,gpui-fast-test < /dev/null
+    cargo test -p kubiq --no-default-features --features html-figures,nsh-test < /dev/null
+    cargo test -p kubiq-spaces --features nsh --test nsh < /dev/null
 
 # The live PostgreSQL suite on 13 to 18 in Docker: `just pg-matrix 13 18`, `--keep`, `--cmd '…'`
 pg-matrix *ARGS:

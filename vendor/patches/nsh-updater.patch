@@ -1,0 +1,28 @@
+diff -ru -x .cargo-ok a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml	2006-07-24 01:21:28.000000000 +0000
++++ b/Cargo.toml	2026-12-28 23:23:25.321300813 +0000
+@@ -33,8 +33,10 @@
+ [dependencies.base64]
+ version = "0.22"
+ 
++# kubiq-vendor: `"3"` upstream. The RDP client of the Studio edition needs exactly 3.0.0-rc.1, and one
++# build holds one 3.0.0 only.
+ [dependencies.ed25519-dalek]
+-version = "3"
++version = ">=3.0.0-rc.1, <4"
+ features = [
+     "fast",
+     "zeroize",
+@@ -82,7 +84,8 @@
+ features = ["deflate"]
+ default-features = false
+ 
+-[lints.rust]
+-missing_docs = "warn"
+-private_interfaces = "deny"
+-unreachable_pub = "deny"
++# kubiq-vendor: as a path dependency this crate no longer gets cargo's `--cap-lints allow` for
++# registry crates; restore that so its upstream warnings stay out of our builds.
++[lints.rust.warnings]
++level = "allow"
++priority = -2

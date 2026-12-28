@@ -977,7 +977,8 @@ crates/kubiq/src/
 │   │   ├── pick.rs
 │   │   ├── setup.rs
 │   │   ├── step.rs
-│   │   └── front.rs
+│   │   ├── front.rs
+│   │   └── nsh.rs
 │   └── engine.rs
 ├── lib.rs
 ├── theme.rs
@@ -1576,6 +1577,7 @@ the documents in its row.
 | `crates/kubiq-spaces/src/instances.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/lib.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/manifest_edit.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
+| `crates/kubiq-spaces/src/nsh.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/oidc.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/picks.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/proto.rs` | [`transport-contract.md`](./transport-contract.md) |
@@ -2026,6 +2028,7 @@ the documents in its row.
 | `crates/kubiq/src/ui/spaces/docks.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/ui/spaces/hub.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/ui/spaces/manifest.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
+| `crates/kubiq/src/ui/spaces/nsh.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/ui/spaces/pick.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/ui/spaces/places.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/ui/spaces/settings.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |

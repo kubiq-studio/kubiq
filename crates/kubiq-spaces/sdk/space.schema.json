@@ -50,6 +50,14 @@
         "live": { "type": "boolean", "default": false, "description": "A page may run in the browser of the system. Needs api 0.3." }
       }
     },
+    "ui": {
+      "type": "object",
+      "description": "What the interface may run for the space. Needs api 0.7.",
+      "additionalProperties": false,
+      "properties": {
+        "nsh": { "type": "boolean", "default": false, "description": "A view in TSX may run inside Kubiq (ui.nsh). This is a permission. It needs Kubiq on GPUI Fast." }
+      }
+    },
     "permissions": {
       "type": "object",
       "additionalProperties": false,

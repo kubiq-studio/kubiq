@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::canvas::{Doc, Op};
 use crate::canvas_layout;
 use crate::limits;
+use crate::nsh::Told;
 use crate::proto::{
     Channel, Command, ConsoleLine, Dialog, Event, Layout, PickAsk, PickWhat, Request, StatusItem,
 };
@@ -29,6 +30,12 @@ pub enum Surface {
     },
     Html {
         url: String,
+    },
+    /// The file of the view, and the last events of the program for it.
+    Nsh {
+        view: String,
+        data: Value,
+        told: Vec<Told>,
     },
 }
 
@@ -291,6 +298,22 @@ impl Mirror {
             Event::Html { surface, url, .. } => {
                 self.surfaces
                     .insert(surface.clone(), Surface::Html { url: url.clone() });
+            }
+            Event::Nsh {
+                surface,
+                modules,
+                data,
+                ..
+            } => {
+                let view = modules.first().map(|m| m.name.clone()).unwrap_or_default();
+                let (data, told) = (data.clone(), Vec::new());
+                self.surfaces
+                    .insert(surface.clone(), Surface::Nsh { view, data, told });
+            }
+            Event::NshTold { surface, told, .. } => {
+                if let Some(Surface::Nsh { told: held, .. }) = self.surfaces.get_mut(surface) {
+                    keep(held, told.clone());
+                }
             }
             Event::SurfaceClosed { surface, .. } => {
                 self.surfaces.remove(surface);

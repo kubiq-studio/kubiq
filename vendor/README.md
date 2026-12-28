@@ -11,6 +11,11 @@ The Studio paths start with `kubiq/vendor/`. Keep the two tables in step.
 
 The patched copies are not workspace members. The tests and lints of the base do not run theirs.
 
+- `nsh-package/` and `nsh-updater/` are changed copies of crates.io NSH **0.11.1**. The last section
+  describes them.
+- `quickjs-jit-sys/` is a changed copy of crates.io `quickjs-jit-sys` **0.15.3**, the QuickJS of NSH.
+  A section below describes it.
+
 ## Why the GPUI crates are vendored
 
 `Window::render_to_image() -> anyhow::Result<image::RgbaImage>` renders the last frame of a window
@@ -76,3 +81,32 @@ code only.
 
 If upstream ships `render_to_image` without the gate, delete the copy, its patch and its two
 `[patch]` lines.
+
+## quickjs-jit-sys
+
+NSH (`D341`) runs its views on this fork of QuickJS. Kubiq also has `rquickjs-sys` for the scripts of the
+spaces. Upstream gives a prefix to the C symbols that do not start with `JS_`. The other 255 collide with those
+of `rquickjs-sys` at the link. This copy gives the prefix `qjsjit_` to them too:
+
+- `build.rs`: the 255 names are in `PREFIXED_SYMBOLS`, and the note about the bundled bindings is gone.
+- `src/bindings/*.rs`: each of them has `#[link_name = "qjsjit_…"]`.
+- `Cargo.toml`: no test targets, and the lint table of the other copies.
+
+The copy is smaller than the crate. It has no `tests/`, no `vendor/wasi-libc/` and the bindings of six targets
+only: Linux (gnu), macOS and Windows (msvc), on x86-64 and on ARM64. Another target needs its bindings file.
+`patches/quickjs-jit-sys.patch` has the changes of the files that stay.
+
+On a bump of NSH, copy the new crate and apply the patch. Then compare the symbols of the two engines with
+`nm`, and add each new `JS_*` symbol. If upstream gives a prefix to all symbols, delete the copy, its patch and
+its `[patch]` lines.
+
+## nsh-package and nsh-updater
+
+The two crates check signed packages of NSH. Kubiq does not use them, but `nsh-platform-gpui` needs them.
+Upstream asks for `ed25519-dalek` `3`. The RDP client of the Studio edition needs exactly `3.0.0-rc.1`, through
+`ironrdp` 0.17 and `picky`, and one build cannot hold two versions of 3.0.0. Each copy accepts
+`>=3.0.0-rc.1, <4`. Nothing else changes, except that `tests/` is not there and the lint table is the one of the
+other copies. `patches/nsh-package.patch` and `patches/nsh-updater.patch` have the changes.
+
+When Studio moves to `ironrdp` 0.18 or later, delete the two copies, their patches and their `[patch]` lines.
+Then move the pin of `ed25519-dalek` in `crates/kubiq-spaces` to the final version.

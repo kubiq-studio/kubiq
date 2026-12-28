@@ -727,7 +727,7 @@ pub fn texts(mirror: &Mirror, surface: Option<&str>) -> Vec<String> {
                 let document = serde_json::to_value(document).unwrap_or_default();
                 walk(&document, &Value::Null, &mut out);
             }
-            Surface::Html { .. } => {}
+            Surface::Html { .. } | Surface::Nsh { .. } => {}
         }
     }
     out

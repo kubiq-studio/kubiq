@@ -1,6 +1,6 @@
 ---
 name: kubiq-spaces
-description: How to build a space, a TypeScript program that draws its own interface inside Kubiq with native controls (A2UI), a canvas, and HTML pages. Use when asked to create, change, debug or package a space or plugin - an explorer, a dashboard, a board, a diagram editor, a chart page, a front end for a command-line tool.
+description: How to build a space, a TypeScript program that draws its own interface inside Kubiq with native controls (A2UI), a canvas, HTML pages and NSH views in TSX. Use when asked to create, change, debug or package a space or plugin - an explorer, a dashboard, a board, a diagram editor, a chart page, a front end for a command-line tool.
 ---
 
 # Build a space
@@ -85,10 +85,13 @@ Take the first row that fits. A space can mix them.
 | Lists, tables, trees, forms, logs, details, standard charts | `ui.a2ui` | [k8s-explorer](recipes/k8s-explorer.md), [observability](recipes/observability.md), [docker-live](recipes/docker-live.md) |
 | Things with a place that people move or connect: boards, graphs, maps, editors | `ui.canvas` | [kanban](recipes/kanban.md), [agent-teams](recipes/agent-teams.md), [diagram-editor](recipes/diagram-editor.md) |
 | A picture that neither can draw: a force graph, a sunburst, a page from a library | `ui.html` | [chart-lab](recipes/chart-lab.md) |
+| A custom layout or control in native elements, on GPUI Fast only | `ui.nsh` | [nsh-queue](recipes/nsh-queue.md) |
 | A form, a chart or a page inside a box of a board | canvas node with `surface` | [azure-map](recipes/azure-map.md) |
 
 A2UI is native, fast and follows the theme by itself, so it is the default. An HTML page costs a
 browser and a bridge. Use one for the single view that needs it, and keep its controls in A2UI.
+An NSH view needs `api = "0.7"`, `[ui] nsh = true` and Kubiq on GPUI Fast: [nsh.md](reference/nsh.md). A space
+that must run on each build of Kubiq opens a form when `ui.nsh` throws.
 
 ## Work in this order
 
@@ -108,7 +111,7 @@ browser and a bridge. Use one for the single view that needs it, and keep its co
 ## Rules
 
 * Import only from `"kubiq"`, `"kubiq/a2ui"`, your own files and names in `[libs]`. There is no npm
-  resolution at run time.
+  resolution at run time. The view of an NSH surface has [its own imports](reference/nsh.md#imports-of-a-view).
 * Colour is a **tone** (`success`, `warning`, `danger`, ...), never a hex value. A page uses the CSS
   variables of the theme.
 * Text on a component goes in a property: `<Text text="Pods" />`.
@@ -127,6 +130,7 @@ browser and a bridge. Use one for the single view that needs it, and keep its co
 | [a2ui.md](reference/a2ui.md) | Which component for which job, tables, trees, charts, forms |
 | [canvas.md](reference/canvas.md) | Nodes, groups as lanes and fences, edges, drag, undo |
 | [html.md](reference/html.md) | A page, its limits, the bridge, the theme, libraries in a page |
+| [nsh.md](reference/nsh.md) | A view in TSX: the bridge, its limits, the NSH elements, style, lists |
 | [compose.md](reference/compose.md) | Surfaces inside surfaces, one selection across all of them |
 | [permissions.md](reference/permissions.md) | Files, network, processes, connections, secrets, sign-in, consent, what the safe mode blocks |
 | [scopes.md](reference/scopes.md) | What the user can turn off in the settings, and how a space degrades |

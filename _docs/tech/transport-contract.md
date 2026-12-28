@@ -3776,6 +3776,11 @@ then answers. Two other parts of the message set carry API 0.6 of spaces. `Event
 `instance`, `path` in the project, `line?`) opens a file in the editor. `Layout::docks` has the panels of
 `layout.dock` (`DockedPanel`: `side`, `panel`, `raise`).
 
+Three messages carry an NSH view (`D341`). `Event::Nsh` (`instance`, `surface`, `modules`, `data`) has the
+compiled modules of the view, the view first. `Event::NshTold` (`told`: `Emit` or `Answer`) goes to the view, and
+`Request::Nsh` (`said`: `Emit` or `Call`) comes from it. An `Answer` has the number of its `Call`. The types are in
+`kubiq-spaces/src/nsh.rs`.
+
 **A picture is an answer to one window.** The host takes it only from the window that it asked, and an answer
 after the time limit does nothing. The PNG crosses as bytes, and the tape does not keep it.
 **The value of an `Eval` with an `ask` stays in the host,** for the agent that asked.

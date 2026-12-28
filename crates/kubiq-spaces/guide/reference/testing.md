@@ -30,7 +30,7 @@ permission allowed.
 
 An unknown field is an error. A row name in `allow` has one of these forms: `proc:<name>`,
 `http:<host>`, `fs:<root>:read`, `fs:<root>:write`, `web:connect:<origin>`, `web:resource:<origin>`,
-`web:live`, `kubiq:projects:current`, `kubiq:tasks:read`, `kubiq:agents:read`, `kubiq:agents:message`,
+`web:live`, `ui:nsh`, `kubiq:projects:current`, `kubiq:tasks:read`, `kubiq:agents:read`, `kubiq:agents:message`,
 `connections:<provider>:read`, `connections:<provider>:write`, `secrets:<name>`, `oidc:<name>`,
 `channel:functions`, `channel:events`, `agents:chat`, `agents:headless`, `pick:files`, `shell:<name>`, `tools:<server>:read`, `tools:<server>:write`.
 
@@ -169,6 +169,21 @@ A test tries an expectation again for 3 s, because a timer or a call may still r
 `at` points into the screen: `/surfaces`, `/layout`, `/commands`, `/status`, `/toasts`,
 `/dialogs`, `/console`, and `/files` for the files that the space opened in the editor. For agents there are
 `/channel/functions`, `/channel/events`, `/returned` and `/emitted`. A list that is empty is not there.
-`text` sees A2UI and canvas surfaces, not pages.
+`text` sees A2UI and canvas surfaces, not pages and not NSH views.
 
 Write one file for each thing that a person comes to do. Keep the files with the space.
+
+## A space with an NSH view
+
+A test does not run a view. The screen holds the file of the view, its `data` and the last 50 events that the
+program sent to it, not the inside of the view.
+
+| `at` | Holds |
+|---|---|
+| `/surfaces/<id>/view` | The file, for example `ui/App.tsx` |
+| `/surfaces/<id>/data` | The `data` option |
+| `/surfaces/<id>/told/0` | An event: `{"kind": "emit", "name": "jobs", "data": …}` |
+
+The surface is there only with `ui:nsh` allowed, on Kubiq on GPUI Fast. With `allow` `false`, a test sees the
+form that stands in for the view. `space_screenshot` gives no picture on GPUI Fast, so ask
+the user to look at the view. See [nsh.md](nsh.md#test-and-look).

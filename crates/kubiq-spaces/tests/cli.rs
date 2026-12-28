@@ -22,7 +22,7 @@ fn text(out: &Output) -> String {
 #[test]
 fn new_check_run_pack_verify() {
     let dir = tempfile::tempdir().unwrap();
-    for template in ["a2ui", "canvas", "html"] {
+    for template in ["a2ui", "canvas", "html", "nsh"] {
         let out = cli(dir.path(), &["new", template, "--template", template]);
         assert!(out.status.success(), "{}", text(&out));
         let out = cli(dir.path(), &["check", template]);

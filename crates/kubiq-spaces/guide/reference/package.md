@@ -10,6 +10,7 @@ my-space/
   space.toml          the manifest, the only fixed name
   src/main.tsx        the entry that the manifest names
   src/**              modules: .ts .tsx .js .mjs .jsx .json
+  ui/**               NSH views: nsh.md
   vendor/*.mjs        bundled libraries, one ES module each
   web/**              pages and their files
   assets/**           files that the script reads with fs.read("$bundle/assets/...")
@@ -46,6 +47,9 @@ dagre = { path = "vendor/dagre.mjs", version = "3.1.5", license = "MIT", sha256 
 [limits]
 memory_mb = 64                # 8 to 512
 step_ms = 2000                # 50 to 30000, the processor time for one step
+
+[ui]                          # from api 0.7
+nsh = true                    # permission ui:nsh, for a view in TSX (ui.nsh): nsh.md
 
 [settings]                    # defaults. The script reads them in space.settings
 refresh = 5

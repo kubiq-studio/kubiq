@@ -143,6 +143,12 @@ pub enum Request {
         surface: String,
         input: HtmlInput,
     },
+    /// What the view of an NSH surface says to the program.
+    Nsh {
+        instance: InstanceId,
+        surface: String,
+        said: crate::nsh::Said,
+    },
     /// Everything about the instance, for the inspector: answered with `Event::Inspect`.
     Inspect {
         instance: InstanceId,
@@ -222,6 +228,20 @@ pub enum Event {
         instance: InstanceId,
         surface: String,
         ops: Vec<canvas::Op>,
+    },
+    /// An NSH surface exists, or its view is another one. The first module is the view. An interface
+    /// without NSH says so in the place of the surface.
+    Nsh {
+        instance: InstanceId,
+        surface: String,
+        modules: Vec<crate::nsh::Module>,
+        data: Value,
+    },
+    /// What the program says to the view of an NSH surface.
+    NshTold {
+        instance: InstanceId,
+        surface: String,
+        told: crate::nsh::Told,
     },
     /// An HTML surface exists. `url` is on the loopback origin.
     Html {
@@ -371,6 +391,7 @@ impl Request {
             | Request::Call { instance, .. }
             | Request::HtmlSize { instance, .. }
             | Request::HtmlInput { instance, .. }
+            | Request::Nsh { instance, .. }
             | Request::Inspect { instance, .. }
             | Request::Watch { instance, .. } => *instance = id,
             Request::Rules
@@ -413,6 +434,7 @@ impl Request {
             Request::Theme { .. } => "Theme",
             Request::HtmlSize { .. } => "HtmlSize",
             Request::HtmlInput { .. } => "HtmlInput",
+            Request::Nsh { .. } => "Nsh",
             Request::Inspect { .. } => "Inspect",
             Request::Watch { .. } => "Watch",
             Request::Work { .. } => "Work",
@@ -433,6 +455,8 @@ impl Event {
             | Event::Canvas { instance, .. }
             | Event::Html { instance, .. }
             | Event::HtmlFrame { instance, .. }
+            | Event::Nsh { instance, .. }
+            | Event::NshTold { instance, .. }
             | Event::SurfaceClosed { instance, .. }
             | Event::Commands { instance, .. }
             | Event::Status { instance, .. }
@@ -466,6 +490,8 @@ impl Event {
             Event::Canvas { .. } => "Canvas",
             Event::Html { .. } => "Html",
             Event::HtmlFrame { .. } => "HtmlFrame",
+            Event::Nsh { .. } => "Nsh",
+            Event::NshTold { .. } => "NshTold",
             Event::SurfaceClosed { .. } => "SurfaceClosed",
             Event::Commands { .. } => "Commands",
             Event::Status { .. } => "Status",

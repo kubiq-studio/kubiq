@@ -7,7 +7,7 @@ summary: Spaces, the small TypeScript applications that run inside Kubiq — the
 read_when: you are changing how a space runs, what it may do, the Spaces mode, how a space is edited or published, the settings of spaces, the manifest editor, the space API, a space test or the `kubiq-spaces` tools
 updated: 2026-12-28
 verified: 2026-12-28
-code_anchors: [crates/kubiq-spaces/src/lib.rs, crates/kubiq-spaces/src/host.rs, crates/kubiq-spaces/src/scopes.rs, crates/kubiq-spaces/src/testing.rs, crates/kubiq-spaces/src/work.rs, crates/kubiq-spaces/src/workshop.rs, crates/kubiq-spaces/src/manifest_edit.rs, crates/kubiq-spaces/src/assets.rs, crates/kubiq-proto/src/spaces.rs, crates/kubiq-host/src/spaces/mod.rs, crates/kubiq-host/src/spaces/bench.rs, crates/kubiq-host/src/mcp/spaces.rs, crates/kubiq-host/src/mcp/space_channel.rs, crates/kubiq-host/src/mcp/format.rs, crates/kubiq-host/src/spaces/talk.rs, crates/kubiq-host/src/spaces/listen.rs, crates/kubiq-spaces/src/channel.rs, crates/kubiq/src/app/spaces.rs, crates/kubiq/src/app/space_picture.rs, crates/kubiq/src/ui/spaces/places.rs, crates/kubiq/src/ui/spaces/hub.rs, crates/kubiq/src/ui/spaces/code.rs, crates/kubiq/src/ui/spaces/docks.rs, crates/kubiq/src/ui/spaces/settings.rs, crates/kubiq/src/ui/spaces/manifest.rs, crates/kubiq-spaces/src/picks.rs, crates/kubiq-spaces/src/connections.rs, crates/kubiq-spaces/src/secrets.rs, crates/kubiq-spaces/src/shell.rs, crates/kubiq-spaces/src/tools.rs, crates/kubiq-spaces/src/agent_runs.rs, crates/kubiq-spaces/src/grants.rs, crates/kubiq-host/src/spaces/connections.rs, crates/kubiq-host/src/spaces/secrets.rs, crates/kubiq-host/src/spaces/tools.rs, crates/kubiq-host/src/spaces/agent_runs.rs, crates/kubiq/src/ui/spaces/pick.rs, crates/kubiq/src/ui/spaces/setup.rs, crates/kubiq/src/ui/spaces/step.rs, crates/kubiq-spaces/src/dialogs.rs, crates/kubiq-spaces/src/instances.rs, crates/kubiq-host/src/spaces/instances.rs, crates/kubiq-host/src/mcp/space_user.rs, crates/kubiq-host/src/mcp/sql/space.rs, crates/kubiq-host/src/mcp/store/space.rs, crates/kubiq-host/src/mcp/browser/space.rs, crates/kubiq/src/app/browser/space.rs, crates/kubiq-spaces/src/oidc.rs, crates/kubiq-spaces/src/editor.rs, crates/kubiq/src/ui/spaces/view.rs, crates/kubiq/src/ui/spaces/surface.rs]
+code_anchors: [crates/kubiq-spaces/src/lib.rs, crates/kubiq-spaces/src/host.rs, crates/kubiq-spaces/src/nsh.rs, crates/kubiq/src/ui/spaces/nsh.rs, crates/kubiq-spaces/src/scopes.rs, crates/kubiq-spaces/src/testing.rs, crates/kubiq-spaces/src/work.rs, crates/kubiq-spaces/src/workshop.rs, crates/kubiq-spaces/src/manifest_edit.rs, crates/kubiq-spaces/src/assets.rs, crates/kubiq-proto/src/spaces.rs, crates/kubiq-host/src/spaces/mod.rs, crates/kubiq-host/src/spaces/bench.rs, crates/kubiq-host/src/mcp/spaces.rs, crates/kubiq-host/src/mcp/space_channel.rs, crates/kubiq-host/src/mcp/format.rs, crates/kubiq-host/src/spaces/talk.rs, crates/kubiq-host/src/spaces/listen.rs, crates/kubiq-spaces/src/channel.rs, crates/kubiq/src/app/spaces.rs, crates/kubiq/src/app/space_picture.rs, crates/kubiq/src/ui/spaces/places.rs, crates/kubiq/src/ui/spaces/hub.rs, crates/kubiq/src/ui/spaces/code.rs, crates/kubiq/src/ui/spaces/docks.rs, crates/kubiq/src/ui/spaces/settings.rs, crates/kubiq/src/ui/spaces/manifest.rs, crates/kubiq-spaces/src/picks.rs, crates/kubiq-spaces/src/connections.rs, crates/kubiq-spaces/src/secrets.rs, crates/kubiq-spaces/src/shell.rs, crates/kubiq-spaces/src/tools.rs, crates/kubiq-spaces/src/agent_runs.rs, crates/kubiq-spaces/src/grants.rs, crates/kubiq-host/src/spaces/connections.rs, crates/kubiq-host/src/spaces/secrets.rs, crates/kubiq-host/src/spaces/tools.rs, crates/kubiq-host/src/spaces/agent_runs.rs, crates/kubiq/src/ui/spaces/pick.rs, crates/kubiq/src/ui/spaces/setup.rs, crates/kubiq/src/ui/spaces/step.rs, crates/kubiq-spaces/src/dialogs.rs, crates/kubiq-spaces/src/instances.rs, crates/kubiq-host/src/spaces/instances.rs, crates/kubiq-host/src/mcp/space_user.rs, crates/kubiq-host/src/mcp/sql/space.rs, crates/kubiq-host/src/mcp/store/space.rs, crates/kubiq-host/src/mcp/browser/space.rs, crates/kubiq/src/app/browser/space.rs, crates/kubiq-spaces/src/oidc.rs, crates/kubiq-spaces/src/editor.rs, crates/kubiq/src/ui/spaces/view.rs, crates/kubiq/src/ui/spaces/surface.rs]
 depends_on: [tech-transport, tech-architecture, feat-workbench]
 review_cycle: monthly
 ---
@@ -195,6 +195,18 @@ yes of the user (`D323`).
 - `browser_screenshot` is refused, because a picture also shows frames and images of other sites.
 - The tab bar shows `In use: Space <name>` for 10 seconds after a command. The tabs stay open when the space
   closes.
+
+### Views in TSX
+
+`ui.nsh` draws a `.tsx` file of the space with NSH (`D341`), in a build on GPUI Fast.
+
+- The view exchanges events and calls with the program, and it reaches nothing else. It has no file, no
+  network, no process, no clipboard, no window and no file dialog.
+- The manifest needs `[ui] nsh = true`. The consent card has a row for it, and the scope is `ui-nsh`.
+- The view has the colours of the theme and follows a change of it.
+- Its console lines and its errors are in the Console of the space.
+- A call into the view that is too long ends. A view that cannot continue shows a note, and the program goes on.
+- A build on the stock GPUI throws an error at `ui.nsh`. The template `nsh` shows a form there.
 
 ### More of Kubiq
 
@@ -408,6 +420,12 @@ four tools of `kubiq-spaces` (`D339`):
   `kubiq_cells::compose_events()` writes the header.
 - **Editing.** `AppState::edit_space()` sends `AddProject` to the local host and opens the project that comes
   back. `workshop.rs` does the publish.
+- **NSH views.** `kubiq-spaces/src/nsh.rs` has the messages, and `build()` compiles a view and each file that it
+  imports (feature `nsh`). `Ask::NshOpen` brings the call of the worker to the host, which checks the manifest
+  and the grant. `sdk/v0/view.js` is the module `kubiq/nsh` of a view. `ui/spaces/nsh.rs` mounts it, with the
+  policy, the limits and the theme. `crates/kubiq/tests/spaces_nsh.rs` tests it in a window. The reduced NSH
+  reference for authors and agents is `crates/kubiq-spaces/guide/reference/nsh.md`. The index of the full
+  documentation is <https://nsh.dev/llms.txt>.
 - **Docks.** `ui/spaces/docks.rs` says which tabs and panels the spaces have in the mode that is in front, and
   `sync()` makes the docks of the window agree. `SpaceView::project` is `None` for a space of the application,
   and `opened_in` is the project of its start. `Instance::project()` in `host.rs` is the same rule in the engine.
@@ -431,6 +449,8 @@ four tools of `kubiq-spaces` (`D339`):
 | The harness of an own agent does not start | `agents.start` fails with a sentence. The harness error stays in the transcript |
 | No keychain, or it is locked | `secrets` fails and says so. A secret is kept nowhere else |
 | No browser on the machine | A page of an HTML surface is a picture that says so |
+| A build has no NSH, a view does not compile, or the user refused `ui:nsh` | `ui.nsh` throws. The program can open a form |
+| An NSH view fails when it starts, or goes over a limit | The surface shows a note, and the Console has the reason |
 | The window gives no picture for an agent | The tool answers the reason, and what the user can do |
 | The code of an eval gives no answer in 10 s | The tool says so. What the code started can still run |
 | A function for agents fails, or gives no answer in time | The tool gives the error, or says so. What the function started can still run |
@@ -440,7 +460,7 @@ four tools of `kubiq-spaces` (`D339`):
 ## Related docs
 
 - [Transport contract](../tech/transport-contract.md) — the message rows
-- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314`, `D317` to `D323`, `D337` to `D339`
+- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314`, `D317` to `D323`, `D337` to `D339`, `D341`
 - [Workbench](./workbench.md) — the modes and the panels
 
 ## Next steps

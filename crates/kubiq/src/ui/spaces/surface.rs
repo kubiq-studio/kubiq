@@ -123,6 +123,11 @@ pub fn draw_surface(
         canvas::draw::draw(space, id, chain)
     } else if view.pages.contains_key(id) {
         html::draw(space, id, chain)
+    } else if view.views.contains_key(id) {
+        space.update(cx, |space, cx| match space.views.get_mut(id) {
+            Some(view) => view.draw(&chain, cx),
+            None => div().into_any_element(),
+        })
     } else if view.forms.contains_key(id) {
         form(space, id, &chain, pad, window, cx)
     } else {

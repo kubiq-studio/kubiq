@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 use crate::canvas;
 use crate::channel;
 use crate::limits;
+use crate::nsh::Told;
 use crate::powers::{self, CallError};
 use crate::proto::{Event, HeapStats, Hot, InstanceId, Level, WorkerStats};
 use crate::wire::{Ask, StateOp, ToHost};
@@ -645,7 +646,7 @@ pub fn send(book: &mut Book, instance: InstanceId, kind: &str, text: &str) -> Re
                 ));
             }
             if kind.len() > 16 {
-                return Err("The kind of a surface is `a2ui`, `canvas` or `html`.".into());
+                return Err("The kind of a surface is `a2ui`, `canvas`, `html` or `nsh`.".into());
             }
             match value["live"] == true && kind == "html" {
                 true => book.live.insert(surface.clone()),
@@ -687,6 +688,24 @@ pub fn send(book: &mut Book, instance: InstanceId, kind: &str, text: &str) -> Re
                 instance,
                 surface,
                 ops,
+            }
+        }
+        "nsh" => {
+            if book.surfaces.get(&surface).map(String::as_str) != Some("nsh") {
+                return Err(format!("`{surface}` is no NSH surface."));
+            }
+            let told = serde_json::from_value(value["told"].take()).map_err(bad)?;
+            if let Told::Emit { name, .. } = &told
+                && name.len() > EVENT_NAME_CAP
+            {
+                return Err(format!(
+                    "The name of an event is longer than {EVENT_NAME_CAP} bytes."
+                ));
+            }
+            Event::NshTold {
+                instance,
+                surface,
+                told,
             }
         }
         "layout" => {
@@ -976,6 +995,35 @@ fn natives<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> rquickjs::Result<Object<
                 s.host_time.set(s.host_time.get() + began.elapsed());
                 match answer.and_then(|url| s.push(url.len()).map(|_| url)) {
                     Ok(url) => json!({ "url": url }).to_string(),
+                    Err(error) => json!({ "error": error }).to_string(),
+                }
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    host.set(
+        "nshOpen",
+        Function::new(
+            ctx.clone(),
+            move |surface: String, file: String, data: String| -> String {
+                if data.len() > MESSAGE_CAP {
+                    let error = format!(
+                        "The `data` of a view is {} KiB. It holds {} KiB.",
+                        data.len() >> 10,
+                        MESSAGE_CAP >> 10
+                    );
+                    return json!({ "error": error }).to_string();
+                }
+                // The host has the files and compiles them. That time is not the script's.
+                let began = Instant::now();
+                let answer = s.port.ask(Ask::NshOpen {
+                    surface,
+                    file,
+                    data,
+                });
+                s.host_time.set(s.host_time.get() + began.elapsed());
+                match answer {
+                    Ok(_) => "{}".into(),
                     Err(error) => json!({ "error": error }).to_string(),
                 }
             },

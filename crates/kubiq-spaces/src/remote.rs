@@ -940,6 +940,46 @@ impl Remote {
                 loader::resolve(&env.bundle, &env.manifest, env.line, &base, &spec)
             }
             Ask::Load { name } => loader::read(&env.bundle, &env.manifest, &name),
+            Ask::NshOpen {
+                surface,
+                file,
+                data,
+            } => {
+                if data.len() > MESSAGE_CAP {
+                    return Err(format!(
+                        "The `data` of a view is {} KiB. It holds {} KiB.",
+                        data.len() >> 10,
+                        MESSAGE_CAP >> 10
+                    ));
+                }
+                if self.book.surfaces.get(&surface).map(String::as_str) != Some("nsh") {
+                    return Err(format!("`{}` is no NSH surface.", cut(&surface, 128)));
+                }
+                if !env.manifest.ui.nsh {
+                    return Err(
+                        "An NSH surface needs `nsh = true` under `[ui]` in space.toml.".into(),
+                    );
+                }
+                if !env.grants.nsh() {
+                    return Err(crate::grants::NSH_REFUSED.into());
+                }
+                if file.len() > EVENT_NAME_CAP {
+                    return Err("The name of a module is too long.".into());
+                }
+                let modules = crate::nsh::build(&env.bundle, &env.manifest, env.line, &file)?;
+                let size = modules
+                    .iter()
+                    .map(|m| m.name.len() + m.code.len())
+                    .sum::<usize>();
+                let event = Event::Nsh {
+                    instance: self.instance,
+                    surface,
+                    modules,
+                    data: serde_json::from_str(&data).unwrap_or(Value::Null),
+                };
+                self.stage(event, size + data.len());
+                Ok(String::new())
+            }
             Ask::HtmlOpen {
                 surface,
                 page,
@@ -1026,6 +1066,7 @@ impl Remote {
             }
             "command" => format!("command {}", word("id")),
             "html" => format!("page {} {}", word("surface"), word("name")),
+            "nsh" => format!("view {} {}", word("surface"), word("name")),
             "kubiq" => format!("kubiq {}", word("list")),
             "call" => format!("call {}", word("function")),
             other => other.to_string(),

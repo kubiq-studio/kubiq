@@ -290,6 +290,7 @@ fn instance_of(request: &Request) -> Option<InstanceId> {
         | Request::Call { instance, .. }
         | Request::HtmlSize { instance, .. }
         | Request::HtmlInput { instance, .. }
+        | Request::Nsh { instance, .. }
         | Request::Inspect { instance }
         | Request::Watch { instance, .. } => *instance,
         Request::Theme { .. }
@@ -1225,6 +1226,13 @@ impl Instance {
         match request {
             Request::Close { .. } => return false,
             Request::Rules => self.rules_changed(),
+            Request::Nsh { surface, said, .. } => {
+                let mut payload = serde_json::to_value(said).unwrap_or_default();
+                payload["surface"] = surface.into();
+                if let Some(slot) = &mut self.current {
+                    slot.remote.deliver("nsh", &payload);
+                }
+            }
             Request::Open { .. } | Request::HtmlSize { .. } | Request::HtmlInput { .. } => {}
             Request::Consent {
                 grants, remember, ..

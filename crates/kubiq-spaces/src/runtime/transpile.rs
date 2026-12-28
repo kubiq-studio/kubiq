@@ -224,6 +224,48 @@ pub fn imports_of(name: &str, source: &str) -> Vec<String> {
         .collect()
 }
 
+/// Give each import of a compiled module the name that `lead` answers. `None` keeps it as it is. The
+/// second value has the new names. A module that `import()` loads is refused.
+#[cfg(feature = "nsh")]
+pub fn relink(
+    name: &str,
+    code: &str,
+    lead: impl Fn(&str) -> Result<Option<String>, String>,
+) -> Result<(String, Vec<String>), String> {
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, code, SourceType::mjs()).parse();
+    if let Some(first) = parsed
+        .diagnostics
+        .iter()
+        .find(|d| d.severity == Severity::Error)
+    {
+        let e = describe(code, first);
+        return Err(format!("{name}:{}:{}: {}", e.line, e.col, e.message));
+    }
+    let record = &parsed.module_record;
+    if !record.dynamic_imports.is_empty() {
+        return Err(format!(
+            "{name}: a view cannot load a module with `import()`. Write an `import` at the top of the file."
+        ));
+    }
+    let mut places = Vec::new();
+    let mut names = Vec::new();
+    for (spec, uses) in &record.requested_modules {
+        if let Some(found) = lead(spec)? {
+            places.extend(uses.iter().map(|u| (u.span, found.clone())));
+            names.push(found);
+        }
+    }
+    places.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
+    let mut out = code.to_string();
+    for (span, found) in places {
+        let quoted = serde_json::Value::from(found).to_string();
+        out.replace_range(span.start as usize..span.end as usize, &quoted);
+    }
+    names.sort();
+    Ok((out, names))
+}
+
 /// Each name that a compiled module takes from another one, as `(module, name)`. A namespace import
 /// names nothing.
 pub fn names_of(name: &str, code: &str) -> Vec<(String, String)> {

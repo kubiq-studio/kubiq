@@ -16,7 +16,7 @@ declare module "kubiq" {
   // ── surfaces ────────────────────────────────────────────────────────────────
 
   /** Anything a panel, a canvas node or an A2UI `<Surface>` can hold. */
-  interface Surface { readonly id: string; readonly kind: "a2ui" | "canvas" | "html"; close(): void }
+  interface Surface { readonly id: string; readonly kind: "a2ui" | "canvas" | "html" | "nsh"; close(): void }
 
   /** One A2UI element, from JSX (`kubiq/jsx-runtime`) or from `kubiq/a2ui`. */
   interface Element { readonly component: string; readonly props: Record<string, unknown>; readonly key?: string }
@@ -153,6 +153,21 @@ declare module "kubiq" {
     expose(name: string, fn: (...args: any[]) => unknown): void;
   }
 
+  /**
+   * A view in TSX that Kubiq draws with NSH, on GPUI Fast. It has no `kubiq` API: only `kubiq/nsh`
+   * (view.d.ts).
+   * @since 0.7
+   */
+  interface NshSurface extends Surface {
+    readonly kind: "nsh";
+    /** Send an event to the view: `space.on(name, fn)` there. */
+    emit(name: string, data?: unknown): void;
+    /** An event from the view: `space.emit(name, data)` there. */
+    on(name: string, fn: (data: any) => void): Off;
+    /** Offer a function to the view: `await space.call(name, ...args)` there. */
+    expose(name: string, fn: (...args: any[]) => unknown): void;
+  }
+
   export const ui: {
     a2ui<M = any>(id: string, model?: M): A2uiSurface<M>;
     canvas(id: string, options?: CanvasOptions): CanvasSurface;
@@ -171,6 +186,13 @@ declare module "kubiq" {
        */
       render?: "live" | "picture";
     }): HtmlSurface;
+    /**
+     * `file` is a path inside the space, for example `ui/App.tsx`. The view may import other files of
+     * the space and its `[libs]`. It needs `nsh = true` under `[ui]` and the permission `ui:nsh`, or a
+     * `PermissionError` comes. A build of Kubiq on the stock GPUI has no NSH, and the call throws there.
+     * @since 0.7
+     */
+    nsh(id: string, file: string, options?: { data?: unknown }): NshSurface;
     /** A toast with the `id` of one on the screen replaces it. A few are on the screen at one time. */
     toast(text: string, options?: Tone | { tone?: Tone; id?: string }): void;
     /**

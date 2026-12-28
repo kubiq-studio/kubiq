@@ -20,6 +20,9 @@ pub struct Manifest {
     pub libs: BTreeMap<String, Lib>,
     #[serde(default)]
     pub web: Web,
+    /// Since API 0.7.
+    #[serde(default)]
+    pub ui: Ui,
     #[serde(default)]
     pub permissions: Permissions,
     #[serde(default)]
@@ -132,6 +135,14 @@ pub struct Web {
     pub resource: Vec<String>,
     /// A page may run in the browser of the system, in the window (`render: "live"`). Since API 0.3.
     pub live: bool,
+}
+
+/// What the interface may run for the space.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct Ui {
+    /// A view in TSX may run inside Kubiq (`ui.nsh`).
+    pub nsh: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -878,6 +889,7 @@ impl Manifest {
         self.check_0_5(&mut out);
         self.check_oidc(&mut out);
         self.check_channel(&mut out);
+        self.check_ui(&mut out);
         self.check_bound(&mut out);
         if let Some(kubiq) = &self.permissions.kubiq {
             if kubiq.projects.is_none() {
@@ -1003,6 +1015,16 @@ impl Manifest {
                     fs.root
                 ));
             }
+        }
+    }
+
+    /// `[ui]` came with API 0.7.
+    fn check_ui(&self, out: &mut Vec<String>) {
+        let api = self.space.api.as_deref().and_then(crate::api::wanted);
+        if let Some((major, minor)) = api.filter(|api| *api < (0, 7) && self.ui.nsh) {
+            out.push(format!(
+                "ui.nsh needs API 0.7, and space.api is `{major}.{minor}`."
+            ));
         }
     }
 
