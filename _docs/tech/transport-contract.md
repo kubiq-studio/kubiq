@@ -1183,7 +1183,9 @@ the asker. A project served by a drone is refused: kernels run on the host's own
 
 `QueueDocEvent { project_id, agent_id, event: DocEvent }` (UI → host, and posted by the host's own
 document workers into its inbox) queues a cell document's event for its bound agent on the doc
-queue, delivered with that agent's comment threads (`D207`, `D240`).
+queue, delivered with that agent's comment threads (`D207`, `D240`). With `DocEvent::server` =
+`kubiq-spaces` it is an event of a running space, and `doc` is the path of the space (`D339`). The host drops
+it when the conversation does not run, and it starts no harness for it.
 
 ## The runbook family
 
@@ -3759,18 +3761,29 @@ These messages of the engine carry the dialogs of Kubiq for a space (`D318`, `D3
 
 | Engine message | Direction | Payload |
 |---|---|---|
-| `Event::Pick` | host → UI | `instance`, `pick`, `ask: PickAsk`: `what` (`PickWhat`: `Connection`, `Project`, `Agent`, `File`, `Secret`, `Database`, `Store`, `Tab`, `Site`, `Setup`, `Confirm`), what a yes gives, the words of the script and the candidates. A candidate has labels and no secret. `Setup` has a `SetupAsk` with `SetupDefinition` and `SetupHarness` lists. `SetupAsk::always` is the MCP servers that each agent has. `SetupDefinition::allows` is what a definition allows beyond its mode, in words. `Confirm` has a title, the whole body and a `Verb` |
+| `Event::Pick` | host → UI | `instance`, `pick`, `ask: PickAsk`: `what` (`PickWhat`: `Connection`, `Project`, `Agent`, `File`, `Secret`, `Database`, `Store`, `Tab`, `Site`, `Setup`, `SignIn`, `Confirm`), what a yes gives, the words of the script and the candidates. A candidate has labels and no secret. `Setup` has a `SetupAsk` with `SetupDefinition` and `SetupHarness` lists. `SetupAsk::always` is the MCP servers that each agent has. `SetupDefinition::allows` is what a definition allows beyond its mode, in words. `Confirm` has a title, the whole body and a `Verb` |
 | `Request::Picked` | UI → host | `instance`, `pick`, `chosen`: ids of the list, paths, or the value of a secret. Empty is a cancel. `remember`: keep the choice, where `PickWhat::keeps()` says so. `setup?`: the answer to `Setup`, in place of `chosen` |
 | `Event::PickOver` | host → UI | `instance`, `pick`: the runtime that asked is gone, so the dialog closes |
 | `Request::Unpick` | UI → host | `instance`, `key`: remove one selection or secret. The next call that uses it is refused |
 | `Event::Consent` | host → UI | also has `held`: the selections and secrets of the space, for the permission dialog. `Held::until_close` marks a choice that is not kept. `PermissionRow::again` marks a row that is new or changed since the stored answers of this code, and the card starts it at Deny |
 
 The host checks that `chosen` names only candidates that it sent, and that `setup` has only parts that the
-`SetupAsk` offered. The copy of an event for agents has no candidates, confirm text, setup or site.
+`SetupAsk` offered. The copy of an event for agents has no candidates, confirm text, setup, site or sign-in
+address.
+
+`PickWhat::SignIn` has `origin` and `url`. After a yes, the window opens `url` in the browser of the system and
+then answers. Two other parts of the message set carry API 0.6 of spaces. `Event::OpenFile` (host → UI:
+`instance`, `path` in the project, `line?`) opens a file in the editor. `Layout::docks` has the panels of
+`layout.dock` (`DockedPanel`: `side`, `panel`, `raise`).
 
 **A picture is an answer to one window.** The host takes it only from the window that it asked, and an answer
 after the time limit does nothing. The PNG crosses as bytes, and the tape does not keep it.
 **The value of an `Eval` with an `ask` stays in the host,** for the agent that asked.
+**The channel for agents stays in the host too** (`D339`). `Request::Call` (`instance`, `ask`, `function`,
+`args`, `agent`) comes from a tool of an agent, and each one gets one `Event::Called` (`ask`, `ok`, `value`).
+`Event::Channel` has the whole list of functions and events at each change. `Event::Emitted` (`event`, `data`)
+is one event of the script. No window gets these three events. An event for a conversation goes on as
+`QueueDocEvent`.
 **An event goes only to the window whose engine it is.** The instance number in it belongs to that window.
 **The tape keeps the name of an engine message and not its body,** because a space can hold what a person
 typed. A change of `HostSettings::spaces` through `SetSettings` reaches each engine as `Rules`.

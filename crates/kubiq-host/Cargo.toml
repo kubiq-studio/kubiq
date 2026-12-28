@@ -163,8 +163,10 @@ chacha20poly1305 = "0.11"
 zeroize = "1"
 
 # TOON, the token-lean table encoding the SQL MCP servers answer in. `default-features = false`
-# drops its CLI and its extras; only `encode` is used.
+# drops its CLI and its extras. `mcp/format.rs` also decodes.
 toon-format = { version = "0.6", default-features = false }
+# YAML, a format in which an agent gives arguments to a space (`mcp/format.rs`). Behind `spaces`.
+serde_yaml = { version = "0.9", optional = true }
 
 # Share via wormhole (`share/`, `D261`): a Send v3 client written here, on the TLS, HTTP and
 # crypto crates above. The upload is a WebSocket, so `tungstenite`, with `handshake` only: the
@@ -270,7 +272,7 @@ share = [
 ]
 # The spaces: `spaces/`. Its tools for the agents are a server of `mcp`, which is why it names the
 # `harness` + `listener` pair.
-spaces = ["dep:kubiq-spaces", "dep:parking_lot", "harness", "listener"]
+spaces = ["dep:kubiq-spaces", "dep:parking_lot", "dep:serde_yaml", "harness", "listener"]
 # The layout engine ELK for figures, which gives the shapes `tree` and `radial`. Not in `full`:
 # `kubiq-app` turns it on by default. The code that it ports is under EPL-2.0.
 elk = ["kubiq-figure?/elk"]

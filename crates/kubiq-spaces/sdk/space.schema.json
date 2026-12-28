@@ -22,7 +22,8 @@
         "license": { "type": ["string", "null"], "maxLength": 80 },
         "api": { "type": ["string", "null"], "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$", "description": "MAJOR.MINOR: the oldest version of the space API that the space was tested with. A package needs it." },
         "tags": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 80 }, "maxItems": 12, "default": [], "description": "Words shown in the list of spaces." },
-        "pane": { "enum": ["centre", "left", "right", "bottom"], "default": "centre", "description": "The side of the window where the space opens first." }
+        "pane": { "enum": ["centre", "left", "right", "bottom"], "default": "centre", "description": "The side of the window where the space opens first." },
+        "scope": { "enum": ["project", "app"], "default": "project", "description": "`project`: the space runs in the project that it opens in, and `$project` is its folder. `app`: the space runs once in the window for all projects, and `$project` names nothing. `app` needs api 0.6." }
       }
     },
     "libs": {
@@ -129,6 +130,29 @@
               "label": { "type": ["string", "null"], "description": "What the dialog calls it." },
               "body": { "type": "boolean", "default": false, "description": "The value can also go into the body of a request. A service can keep a body as a text, and the space could then read the value back. The user reads that on the card." }
             }
+          }
+        },
+        "oidc": {
+          "type": "array",
+          "description": "Sign-in services. The user signs in there in the browser, and the answer comes to this machine. Needs api 0.6.",
+          "items": {
+            "type": "object",
+            "required": ["name", "hosts"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "hosts": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "The hosts of the sign-in page, as in `[permissions.http].hosts`." },
+              "redirect": { "type": ["string", "null"], "description": "Where the answer comes: `http://127.0.0.1` or `http://localhost`, with no port or one from 1024, and a plain path. The default is `http://127.0.0.1/callback`, with a free port each time." }
+            }
+          }
+        },
+        "channel": {
+          "type": ["object", "null"],
+          "description": "What the running space has for the agents of Kubiq. At least one of the two is true. Needs api 0.6.",
+          "additionalProperties": false,
+          "properties": {
+            "functions": { "type": "boolean", "default": false, "description": "Agents call the functions of `channel.expose`, with no click of the user." },
+            "events": { "type": "boolean", "default": false, "description": "The events of `channel.event` go to the agents that subscribed." }
           }
         },
         "agents": {

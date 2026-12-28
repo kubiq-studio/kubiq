@@ -66,6 +66,9 @@ const MESSAGES_MAX: usize = 200;
 /// The letters of a message that the Messages tab keeps.
 const BODY: usize = 4000;
 
+/// Opens a file of a project in the editor: the project, the path in it, and the line. `None` is the
+/// project in front. `false` when there is no such project.
+pub type OpenFile = Rc<dyn Fn(Option<ProjectId>, String, Option<u32>, &mut App) -> bool>;
 pub type Send = Rc<dyn Fn(Request)>;
 
 /// The start of a message as JSON, and its whole size. The rest is counted and not kept.
@@ -134,8 +137,10 @@ impl Phase {
 pub struct SpaceView {
     pub instance: InstanceId,
     pub path: String,
-    /// The project that it runs under.
+    /// The project that it runs under. `None` for a space of the application.
     pub project: Option<ProjectId>,
+    /// The project that it was opened in, for a new start and for the work on its files.
+    pub opened_in: Option<ProjectId>,
     send: Send,
     pub focus: FocusHandle,
     pub phase: Phase,
@@ -184,6 +189,8 @@ pub struct SpaceView {
     pub(super) setup_search: Entity<InputState>,
     /// Whoever holds the space gives this.
     pub probe: Option<setup::Probe>,
+    /// Whoever holds the space gives this too.
+    pub files: Option<OpenFile>,
     /// When the dialog of Kubiq or the card came on screen. It is dead when none is drawn.
     pub(super) shown: Option<WeakEntity<Shown>>,
     /// Waits for the dialog of another space to go.
@@ -336,6 +343,7 @@ impl SpaceView {
             instance,
             path,
             project,
+            opened_in: project,
             send,
             focus: cx.focus_handle(),
             phase: Phase::Loading,
@@ -367,6 +375,7 @@ impl SpaceView {
             setup: None,
             setup_search: cx.new(|cx| InputState::new(window, cx)),
             probe: None,
+            files: None,
             shown: None,
             behind: None,
             more_below: false,
@@ -406,6 +415,13 @@ impl SpaceView {
             ticking: false,
             next_toast: 0,
         }
+    }
+
+    /// Is it a space of the application, and so of no project? Its manifest says it, so nobody knows
+    /// it before that is read.
+    pub fn is_app(&self) -> bool {
+        let manifest = self.manifest.as_ref();
+        manifest.is_some_and(|m| m.space.scope.is_app())
     }
 
     pub fn name(&self) -> String {
@@ -582,6 +598,7 @@ impl SpaceView {
             } => {
                 self.signer = signer;
                 self.asks = keeps || !grants::asks(&manifest, &Default::default()).is_empty();
+                self.project = self.opened_in.filter(|_| !manifest.space.scope.is_app());
                 self.manifest = Some(manifest);
                 self.source = source;
                 self.reloading = self.phase == Phase::Ready;
@@ -699,6 +716,7 @@ impl SpaceView {
                 self.toast(tone, text, id, cx);
             }
             Event::Clipboard { text, .. } => self.copy(text, cx),
+            Event::OpenFile { path, line, .. } => self.open_file(path, line, cx),
             Event::Dialog { dialog, spec, .. } => {
                 self.dialogs.push_back((dialog, spec));
                 if self.dialogs.len() == 1 {
@@ -749,7 +767,10 @@ impl SpaceView {
             | Event::Work { .. }
             | Event::WorkProgress { .. }
             // The host keeps the answer for the agent that asked.
-            | Event::Evaluated { .. } => {}
+            | Event::Evaluated { .. }
+            | Event::Channel { .. }
+            | Event::Called { .. }
+            | Event::Emitted { .. } => {}
             Event::Inspect { value, .. } => self.inspected = Some(value),
             Event::Crashed { reason, .. } => {
                 self.dialogs.clear();
@@ -1402,6 +1423,31 @@ impl SpaceView {
         // Of the interface and not of the space: a person sees each time that the clipboard changed.
         self.toast(Tone::Info, "Copied".into(), Some("copied".into()), cx);
         cx.notify();
+    }
+
+    /// Show a file in the editor: of the project of this space, or of the one in front for a space of
+    /// the application.
+    pub fn open_file(&mut self, path: String, line: Option<u32>, cx: &mut Context<Self>) {
+        let project = self.project;
+        let text = format!("`{path}` cannot open. This space is open in no project.");
+        let files = self.files.clone();
+        let Some(files) = files.filter(|_| project.is_some() || self.is_app()) else {
+            return self.log(Level::Warn, text, cx);
+        };
+        let this = cx.weak_entity();
+        // The window is in the middle of its own change, and the editor is a part of it.
+        cx.defer(move |cx| {
+            if !files(project, path, line, cx) {
+                let _ = this.update(cx, |this, cx| this.log(Level::Warn, text, cx));
+            }
+        });
+    }
+
+    /// A click on a link in a text of the space. Only a link to a file does something.
+    pub fn follow(&mut self, link: &str, cx: &mut Context<Self>) {
+        if let Some((path, line)) = kubiq_spaces::editor::parse(link) {
+            self.open_file(path, line, cx);
+        }
     }
 
     /// Run a command by its key. A canvas asks before it takes a key, and a field takes its own

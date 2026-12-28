@@ -21,7 +21,9 @@ use gpui_component::IconName;
 use gpui_component::input::{EditorState, InputEvent, InputState, Position};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::spaces::SpaceSettings;
-use kubiq_spaces::manifest::{Access, AgentAccess, Limits, Manifest, Pane, Proc, Scope};
+use kubiq_spaces::manifest::{
+    Access, AgentAccess, Bound, Limits, Manifest, Oidc, Pane, Proc, Scope,
+};
 use kubiq_spaces::manifest_edit::{self, Diagnosis, diagnose, entry};
 use kubiq_spaces::permissions::PermissionRow;
 use kubiq_spaces::scopes::{Effective, wanted};
@@ -712,7 +714,20 @@ impl ManifestForm {
         let note = "Words shown in the list of spaces.";
         rows.push(line("Tags", note, tags, self.faults("space.tags", &[])));
         rows.push(self.pane(s.pane, cx));
+        rows.push(self.bound(s.scope, cx));
         rows
+    }
+
+    /// What the space belongs to while it runs.
+    fn bound(&self, bound: Bound, cx: &mut Context<Self>) -> AnyElement {
+        let path = owned(&["space", "scope"]);
+        let options = vec![
+            ("The project", path.clone(), Value::Null),
+            ("The application", path, json!("app")),
+        ];
+        let choice = self.choice("manifest-scope", options, usize::from(bound.is_app()), cx);
+        let note = "The project: the space reaches the files of the project in which it opens. The application: the space runs once for all projects and has no files of a project.";
+        line("Runs in", note, choice, self.faults("space.scope", &[]))
     }
 
     /// Where the tab of the space opens first.
@@ -768,13 +783,20 @@ impl ManifestForm {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let base = owned(&["permissions", "fs"]);
+        // A space of the application has no `$project`.
+        let (hint, note) = match m.space.scope {
+            Bound::Project => (
+                "$project",
+                "`$project`, `$home/\u{2026}` or an absolute path.",
+            ),
+            Bound::App => ("$home/Documents", "`$home/\u{2026}` or an absolute path."),
+        };
         let mut out = Vec::new();
         for (ix, fs) in m.permissions.fs.iter().enumerate() {
             let row = under(&base, entry(ix));
             let path = under(&row, "root");
-            let root = self.field(path, How::Must, &fs.root, "$project", window, cx);
+            let root = self.field(path, How::Must, &fs.root, hint, window, cx);
             let write = self.tick(under(&row, "write"), fs.write, cx);
-            let note = "`$project`, `$home/\u{2026}` or an absolute path.";
             let mut rows = vec![line("Folder", note, root, Vec::new())];
             let note = "Also change and make files there.";
             rows.push(line("Write", note, write, Vec::new()));
@@ -782,7 +804,7 @@ impl ManifestForm {
             out.push(boxed(rows));
         }
         let next = under(&base, entry(m.permissions.fs.len()));
-        let row = json!({"root": "$project"});
+        let row = json!({"root": hint});
         out.extend(self.add_row("manifest-add-fs", "Add folder", next, row, cx));
         out.extend(self.faults("permissions.fs", &[]));
         out
@@ -1052,6 +1074,66 @@ impl ManifestForm {
         out.extend(self.add_row("manifest-add-secret", "Add secret", next, row, cx));
         out.extend(self.faults("permissions.secrets", &[]));
         out
+    }
+
+    fn oidc(
+        &mut self,
+        m: &Manifest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let base = owned(&["permissions", "oidc"]);
+        let services = &m.permissions.oidc;
+        let mut out = Vec::new();
+        for (ix, one) in services.iter().enumerate() {
+            let row = under(&base, entry(ix));
+            let at = |key: &str| under(&row, key);
+            let redirect = one.redirect.as_deref().unwrap_or_default();
+            let usual = Oidc::REDIRECT;
+            let name = self.field(at("name"), How::Must, &one.name, "company", window, cx);
+            let hosts = self.list(&at("hosts"), &one.hosts, "login.example.com", window, cx);
+            let redirect = self.field(at("redirect"), How::May, redirect, usual, window, cx);
+            let mut rows = vec![
+                line(
+                    "Name",
+                    "The name of the service in the script.",
+                    name,
+                    Vec::new(),
+                ),
+                line("Hosts", "The hosts of the sign-in page.", hosts, Vec::new()),
+                line(
+                    "Redirect",
+                    "The address on this machine for the answer. Without a port, each sign-in takes a free one.",
+                    redirect,
+                    Vec::new(),
+                ),
+            ];
+            rows.extend(self.remove_all(&row, "Remove the service", cx));
+            out.push(boxed(rows));
+        }
+        let mut names = (1..).map(|n| format!("service-{n}"));
+        let name = names.find(|name| !services.iter().any(|s| s.name == *name));
+        let next = under(&base, entry(services.len()));
+        let row = json!({"name": name, "hosts": ["login.example.com"]});
+        out.extend(self.add_row("manifest-add-oidc", "Add sign-in service", next, row, cx));
+        out.extend(self.faults("permissions.oidc", &[]));
+        out
+    }
+
+    fn channel(&self, m: &Manifest, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let table = owned(&["permissions", "channel"]);
+        let now = m.permissions.channel.as_ref();
+        let functions = now.is_some_and(|c| c.functions);
+        let functions = self.tick(under(&table, "functions"), functions, cx);
+        let events = now.is_some_and(|c| c.events);
+        let events = self.tick(under(&table, "events"), events, cx);
+        let note = "Agents call the functions of `channel.expose`, with no click of the user.";
+        let mut rows = vec![line("Functions", note, functions, Vec::new())];
+        let note = "The events of `channel.event` go to the agents that subscribed.";
+        rows.push(line("Events", note, events, Vec::new()));
+        rows.extend(self.faults("permissions.channel", &[]));
+        rows.extend(now.and_then(|_| self.remove_all(&table, "Remove the permission", cx)));
+        rows
     }
 
     fn agents(
@@ -1373,6 +1455,8 @@ impl ManifestForm {
             form_group("Permissions: selected files", self.picks(m, cx)),
             form_group("Permissions: connections", self.connections(m, window, cx)),
             form_group("Permissions: secrets", self.secrets(m, window, cx)),
+            form_group("Permissions: sign-in", self.oidc(m, window, cx)),
+            form_group("Permissions: work with agents", self.channel(m, cx)),
             form_group("Permissions: start agents", self.agents(m, window, cx)),
             form_group("Permissions: shell", self.shell(m, window, cx)),
             form_group("Permissions: tools", self.tools(m, window, cx)),
@@ -1413,7 +1497,8 @@ impl Render for ManifestForm {
         }
         body.extend(self.problem_list(cx));
         if let Some(m) = self.good.clone() {
-            let rules = self.rules.effective(self.project, &m.space.id);
+            let project = self.project.filter(|_| !m.space.scope.is_app());
+            let rules = self.rules.effective(project, &m.space.id);
             body.extend(self.sections(&m, &rules, window, cx));
         }
         // The fields of a row that went go with it.

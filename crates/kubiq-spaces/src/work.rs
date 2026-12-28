@@ -239,6 +239,14 @@ pub struct Listed {
     pub forgettable: bool,
 }
 
+impl Listed {
+    /// Is it a space of the application, and so of no project?
+    pub fn is_app(&self) -> bool {
+        let manifest = self.manifest.as_ref();
+        manifest.is_some_and(|m| m.space.scope.is_app())
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Files {

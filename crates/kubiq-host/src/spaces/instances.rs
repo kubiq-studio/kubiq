@@ -35,7 +35,7 @@ impl Lists {
         for project in self.shared.ask(SpacesAsk::Projects)? {
             let id = project.record.id;
             // A folder on another machine is not reached by the tools.
-            let Some(folder) = self.shared.place(id, None).and_then(|p| p.folder) else {
+            let Some(folder) = self.shared.place(id).and_then(|p| p.folder) else {
                 continue;
             };
             for [one, name, driver, address] in of(id, &folder) {

@@ -203,7 +203,14 @@ fn form(
     let Some(live) = space.read(cx).forms.get(id) else {
         return div().into_any_element();
     };
-    let Some(ctx) = a2ui::Ctx::new(live, a2ui::hooks(&host, space)) else {
+    let hooks = a2ui::Hooks {
+        on_link: std::sync::Arc::new({
+            let space = space.clone();
+            move |link, _, _, cx| space.update(cx, |space, cx| space.follow(link, cx))
+        }),
+        ..a2ui::hooks(&host, space)
+    };
+    let Some(ctx) = a2ui::Ctx::new(live, hooks) else {
         return note("Nothing here yet.", IconName::Frame);
     };
     let ctx = ctx.embed(&embed);

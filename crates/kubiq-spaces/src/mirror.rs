@@ -11,7 +11,7 @@ use crate::canvas::{Doc, Op};
 use crate::canvas_layout;
 use crate::limits;
 use crate::proto::{
-    Command, ConsoleLine, Dialog, Event, Layout, PickAsk, PickWhat, Request, StatusItem,
+    Channel, Command, ConsoleLine, Dialog, Event, Layout, PickAsk, PickWhat, Request, StatusItem,
 };
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -48,6 +48,18 @@ pub struct Mirror {
     pub pick: Option<Picking>,
     pub ready: bool,
     pub crashed: Option<String>,
+    /// The files that the space opened in the editor, as `src/a.ts` or `src/a.ts:12`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    /// What the space has for agents now.
+    #[serde(skip_serializing_if = "Channel::is_empty")]
+    pub channel: Channel,
+    /// The last events for agents.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub emitted: Vec<Emitted>,
+    /// The last answers to the calls of agents.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub returned: Vec<Returned>,
     /// The bytes that came for the surfaces since they were last counted.
     #[serde(skip)]
     fed: usize,
@@ -65,6 +77,18 @@ pub struct Picking {
     pub id: u64,
     #[serde(flatten)]
     pub ask: PickAsk,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Emitted {
+    pub event: String,
+    pub data: Value,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Returned {
+    pub ok: bool,
+    pub value: Value,
 }
 
 /// Write `value` at a JSON Pointer, the way `updateDataModel` does. `null` removes the key.
@@ -151,6 +175,15 @@ fn draw(doc: &mut Doc, ops: &[Op]) -> Option<Vec<String>> {
     canvas_layout::apply_all(doc, ops.to_vec(), most);
     doc.view = view.or(doc.view);
     selected
+}
+
+/// The last entries of [`Mirror::files`], [`Mirror::emitted`] and [`Mirror::returned`].
+const KEPT: usize = 50;
+
+fn keep<T>(list: &mut Vec<T>, one: T) {
+    list.push(one);
+    let extra = list.len().saturating_sub(KEPT);
+    list.drain(..extra);
 }
 
 impl Mirror {
@@ -266,6 +299,19 @@ impl Mirror {
             Event::Commands { commands, .. } => self.commands = commands.clone(),
             Event::Status { items, .. } => self.status = items.clone(),
             Event::Toast { text, .. } => self.toasts.push(text.clone()),
+            Event::OpenFile { path, line, .. } => {
+                let at = line.map(|n| format!(":{n}")).unwrap_or_default();
+                keep(&mut self.files, format!("{path}{at}"));
+            }
+            Event::Channel { channel, .. } => self.channel = channel.clone(),
+            Event::Emitted { event, data, .. } => {
+                let (event, data) = (event.clone(), data.clone());
+                keep(&mut self.emitted, Emitted { event, data });
+            }
+            Event::Called { ok, value, .. } => {
+                let (ok, value) = (*ok, value.clone());
+                keep(&mut self.returned, Returned { ok, value });
+            }
             Event::Console { line, .. } => self.console.push(line.clone()),
             Event::Ready { .. } => {
                 self.ready = true;

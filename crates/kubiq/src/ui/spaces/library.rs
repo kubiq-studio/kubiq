@@ -187,7 +187,9 @@ impl Render for Library {
         let runs = !hub.read(cx).open.is_empty();
         let groups = groups(&self.spaces(), &self.projects, examples).map(|(title, spaces)| {
             let cards = spaces.iter().map(|s| {
-                let off = !hub.read(cx).allows(&s.id);
+                // The rules of a project do not count for a space of the application.
+                let front = hub.read(cx).project().filter(|_| !s.is_app());
+                let off = !hub.read(cx).effective(front, &s.id).enabled;
                 // A space of an open project runs under it, and any other one under the one in front.
                 let project = holder(&s.path, &self.projects);
                 space_card(&self.code, s, off, project.or(hub.read(cx).project()))
@@ -359,6 +361,7 @@ fn space_card(
                         .text_color(ink(theme::text()))
                         .child(s.name.clone()),
                 )
+                .when(s.is_app(), |row| row.child(kit::type_tag("App")))
                 .when(is_dev(kind), |row| row.child(dev_badge())),
         )
         .child(

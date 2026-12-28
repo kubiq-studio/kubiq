@@ -38,6 +38,7 @@ authors = ["Example"]
 license = "MIT"
 tags = ["kubernetes", "logs"] # words that the list of spaces shows, 12 at most
 pane = "right"                # where the space opens: centre (default), left, right or bottom
+scope = "project"             # what it runs in: project (default) or app, see "Project or application"
 
 [libs]                        # see "Libraries" below
 dagre = { path = "vendor/dagre.mjs", version = "3.1.5", license = "MIT", sha256 = "<64 hex digits>" }
@@ -58,6 +59,21 @@ feel slow long before `step_ms` stops it.
 `step_ms` is for one step. Over all its steps a space may use half of one processor, and ten seconds
 of processor time at once before that counts. The Stats tab shows what a space uses: processor,
 memory, the calls of each power, and the handlers that took most time.
+
+## Project or application
+
+| | `scope = "project"` (default) | `scope = "app"`, from `api = "0.6"` |
+|---|---|---|
+| Runs | Once for each project in which it opens | Once in the window, for all projects |
+| Tab in the IDE and the Explorer | For its own project | For each project, and with no project |
+| Closes | With its project | When the user closes it, or with the window |
+| `$project` | The folder of the project | Nothing. A `[[permissions.fs]]` root of `$project` is an error |
+| Switches of the settings | Those of the project over those of the application | Those of the application |
+| `editor.link`, `editor.open` | A file of its project | A file of the project in front |
+
+Take `"project"` for a space that works on the files of a project. Take `"app"` for a space that shows the same
+in each project, for example a monitor, a clock or a list of issues. Both can use `[permissions.kubiq]`:
+`projects = "current"` follows the window ([kubiq.md](kubiq.md)). A change of `scope` counts at the next load.
 
 ## Libraries
 

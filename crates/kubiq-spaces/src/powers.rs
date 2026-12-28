@@ -166,6 +166,7 @@ pub fn explain(env: &Env, op: &str, mut error: CallError) -> CallError {
             &[SpaceScope::Connections, SpaceScope::ConnectionsWrite]
         }
         op if op.starts_with("secrets.") => &[SpaceScope::Secrets],
+        op if op.starts_with("oidc.") => &[SpaceScope::Oidc],
         op if op.starts_with("shell.") => &[SpaceScope::Shell],
         op if op.starts_with("tools.") => &[SpaceScope::ToolsRead, SpaceScope::ToolsWrite],
         "agents.start" => &[
@@ -218,6 +219,7 @@ fn call(env: &Env, op: &str, args: &Value) -> Answer {
         op if op.starts_with("kubiq.") => workbench::run(env, op, args),
         op if op.starts_with("connections.") => crate::connections::run(env, op, args),
         op if op.starts_with("secrets.") => crate::secrets::run(env, op, args),
+        op if op.starts_with("oidc.") => crate::oidc::run(env, op, args),
         op if op.starts_with("shell.") => crate::shell::run(env, op, args),
         op if op.starts_with("tools.") => crate::tools::run(env, op, args),
         op if op.starts_with("agents.") => crate::agent_runs::run(env, op, args),

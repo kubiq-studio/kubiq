@@ -116,7 +116,9 @@ impl AppState {
         };
         let project = space.read(cx).project;
         let owner = project.map(|id| WindowRegistry::read(cx).project_of(id));
-        if owner.is_none() || owner != hub.read(cx).project() {
+        // A space of the application is in view under each project.
+        let here = owner.is_some() && owner == hub.read(cx).project();
+        if !here && !space.read(cx).is_app() {
             return Err("Another project is on the screen, so the space is not in view. Ask the user to go to the project of the space, then call again.".into());
         }
         if let Err(No::Never(why)) = free(space.read(cx)) {

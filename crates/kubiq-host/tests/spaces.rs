@@ -40,7 +40,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 
 fn main() {
     kubiq_host::spaces::main_if_worker();
-    let tests: [(&str, fn()); 8] = [
+    let tests: [(&str, fn()); 10] = [
         (
             "a_window_runs_a_space_of_its_project",
             a_window_runs_a_space_of_its_project,
@@ -64,6 +64,14 @@ fn main() {
         (
             "an_agent_sees_reads_evaluates_and_stops_a_space",
             an_agent_sees_reads_evaluates_and_stops_a_space,
+        ),
+        (
+            "an_agent_talks_to_a_running_space",
+            an_agent_talks_to_a_running_space,
+        ),
+        (
+            "an_agent_reaches_the_space_of_its_window",
+            an_agent_reaches_the_space_of_its_window,
         ),
         (
             "a_space_starts_agents_that_ask_and_end",
@@ -1064,12 +1072,51 @@ struct Agent {
     pictures: Arc<Mutex<Vec<Result<Picture, String>>>>,
     /// The view and the size of each picture that the window was asked for.
     views: Views,
+    /// The permission cards that the window shows.
+    cards: Arc<Mutex<Vec<Event>>>,
+    /// What the host says to its own run loop.
+    host: bus::HostEnd,
     _root: tempfile::TempDir,
     _hub: Hub,
-    _host: bus::HostEnd,
 }
 
 impl Agent {
+    /// The user allows each row of the open card.
+    fn allow(&self) {
+        let end = Instant::now() + PATIENCE;
+        loop {
+            if let Some(Event::Consent { instance, rows, .. }) = self.cards.lock().unwrap().pop() {
+                let request = Box::new(Request::Consent {
+                    instance,
+                    grants: rows.iter().map(|r| r.answer(true)).collect(),
+                    remember: true,
+                });
+                let request = SpacesRequest::Engine { request };
+                self.spaces
+                    .handle(self.client, request, || panic!("the engine is there"));
+                return;
+            }
+            assert!(Instant::now() < end, "no card");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The next text of a space for a conversation, or `None` when none came in `wait`.
+    fn pushed(&self, wait: Duration) -> Option<(AgentId, String)> {
+        let end = Instant::now() + wait;
+        let left = || end.saturating_duration_since(Instant::now());
+        while let Ok(said) = self.host.recv_timeout(left()) {
+            if let bus::FromClient::Said { message, .. } = said
+                && let Message::QueueDocEvent {
+                    agent_id, event, ..
+                } = message
+            {
+                return Some((agent_id, kubiq_cells::compose_events(&[event])));
+            }
+        }
+        None
+    }
+
     fn call(&self, tool: &str, args: Value) -> Result<Value, String> {
         self.call_as(&self.facts, tool, args)
     }
@@ -1084,6 +1131,7 @@ impl Agent {
             owner: project,
             root: project,
             folder: Some(self.folder.path().into()),
+            window: None,
         }
     }
 
@@ -1140,6 +1188,7 @@ fn agent() -> Agent {
         owner: project,
         root: project,
         folder: Some(folder.path().into()),
+        window: None,
     };
     let window = spaces.clone();
     let mailbox = host.mailbox(To::Client(client));
@@ -1180,6 +1229,8 @@ fn agent() -> Agent {
                     }
                     let _ = answer.send(shows);
                 }
+                // The key of an agent in a terminal is no id of a conversation here.
+                SpacesAsk::Conversation { key, answer, .. } => drop(answer.send(key.parse().ok())),
                 // These spaces start no agent. A dropped question is an error for who asked.
                 _ => {}
             }
@@ -1189,9 +1240,19 @@ fn agent() -> Agent {
     let pictures: Arc<Mutex<Vec<Result<Picture, String>>>> = Arc::default();
     let views = Views::default();
     let (painted, asked, window) = (pictures.clone(), views.clone(), spaces.clone());
+    let cards: Arc<Mutex<Vec<Event>>> = Arc::default();
+    let shown = cards.clone();
     std::thread::spawn(move || {
         while let Ok(message) = ui.from_host().recv() {
             let request = match message {
+                Message::SpacesEvent(SpacesEvent::Engine { event }) => {
+                    let agents = ["Channel", "Called", "Emitted", "Evaluated"];
+                    assert!(!agents.contains(&event.name()), "{event:?}");
+                    if matches!(*event, Event::Consent { .. }) {
+                        shown.lock().unwrap().push(*event);
+                    }
+                    continue;
+                }
                 Message::SpacesEvent(SpacesEvent::Stop { instance }) => {
                     open.lock().unwrap().retain(|(id, _)| *id != instance);
                     let request = Box::new(Request::Close { instance });
@@ -1231,9 +1292,262 @@ fn agent() -> Agent {
         shows,
         pictures,
         views,
+        cards,
+        host,
         _root: root,
         _hub: hub,
-        _host: host,
+    }
+}
+
+const TALKER_TOML: &str = r#"manifest = 1
+[space]
+id = "test.talker"
+name = "Talker"
+version = "1.0.0"
+api = "0.6"
+[permissions.channel]
+functions = true
+events = true
+"#;
+
+const TALKER: &str = r##"
+import { channel } from "kubiq";
+const saved = channel.event("saved", { about: "A card was saved.", data: "{id}" });
+const moved = channel.event("moved", { about: "A card was moved." });
+channel.expose("cards", { about: "The cards of a column.", input: { column: "a name" } }, ({ column }) =>
+  [1, 2].map((id) => ({ id, column })));
+channel.expose("page", { about: "The page as Markdown." }, () => "# Title\n\n- a\n");
+channel.expose("echo", { about: "Give the argument back." }, (args, call) => ({ args, by: call.agent }));
+channel.expose("save", { about: "Save a card." }, ({ id }) => { saved({ id }); return "ok"; });
+channel.expose("later", { about: "Save it soon." }, ({ id }) => { setTimeout(() => { moved(null); saved({ id }); }, 50); });
+channel.expose("fail", { about: "Fail." }, () => { throw new TypeError("no such card"); });
+channel.expose("hang", { about: "Never answer." }, () => new Promise(() => {}));
+channel.expose("long", { about: "A long text." }, () => "x".repeat(100_000));
+"##;
+
+/// The functions and the events of a running space, for an agent in a conversation and for one in a
+/// terminal.
+fn an_agent_talks_to_a_running_space() {
+    let mut agent = agent();
+    let id = AgentId::generate();
+    agent.facts.key = id.to_string();
+    agent.facts.name = "Ada".into();
+    let agent = agent;
+    let twin = TALKER_TOML.replace("test.talker", "test.twin");
+    write(
+        agent.folder.path(),
+        &[
+            ("spaces/talker/space.toml", TALKER_TOML),
+            ("spaces/talker/src/main.ts", TALKER),
+            ("spaces/twin/space.toml", &twin),
+            ("spaces/twin/src/main.ts", TALKER),
+        ],
+    );
+    let call = |tool: &str, args: Value| agent.call(tool, args);
+    let ask = |function: &str, args: Value| {
+        call(
+            "space_call",
+            json!({ "path": "talker", "function": function, "args": args }),
+        )
+    };
+    let start = |path: &str| {
+        let waits = call("space_run", json!({ "path": path })).unwrap();
+        assert_eq!(waits["status"], "waits for the user");
+        let early = json!({ "path": path, "function": "page" });
+        let error = call("space_call", early).unwrap_err();
+        assert!(error.contains("the user must answer it"), "{error}");
+        agent.allow();
+        let end = Instant::now() + PATIENCE;
+        while call("space_functions", json!({ "path": path })).unwrap()["functions"][0].is_null() {
+            assert!(Instant::now() < end, "no functions");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+
+    // ── what there is ──
+    let none = call("space_functions", json!({})).unwrap();
+    assert_eq!(none["spaces"], json!([]));
+    assert!(ask("page", Value::Null).unwrap_err().contains("ot running"));
+    start("talker");
+    let all = call("space_functions", json!({})).unwrap();
+    let row = &all["spaces"][0];
+    assert_eq!(row["name"], "Talker");
+    assert_eq!(
+        row["functions"][0],
+        json!({ "name": "cards", "about": "The cards of a column." })
+    );
+    assert_eq!(row["events"][0]["name"], "saved");
+    let whole = row["path"].as_str().unwrap();
+    for name in ["talker", "test.talker", "TALKER", whole] {
+        let one = call("space_functions", json!({ "path": name })).unwrap();
+        assert_eq!(
+            one["functions"][0]["input"],
+            json!({ "column": "a name" }),
+            "{name}"
+        );
+        assert_eq!(one["events"][0]["data"], "{id}");
+        assert_eq!(one["subscription"], Value::Null);
+    }
+    let error = call("space_functions", json!({ "path": "nothing" })).unwrap_err();
+    assert!(error.contains("space_functions has"), "{error}");
+    let yaml = call("space_functions", json!({ "format": "yaml" })).unwrap();
+    assert!(yaml.as_str().unwrap().starts_with("spaces:"), "{yaml}");
+
+    // ── calls ──
+    let toon = "[2]{id,column}:\n  1,todo\n  2,todo";
+    assert_eq!(ask("cards", json!("column: todo")).unwrap(), toon);
+    assert_eq!(ask("cards", json!({ "column": "todo" })).unwrap(), toon);
+    let args = json!({
+        "path": "talker", "function": "echo", "args": "a = 1", "format": "toml", "answer": "json",
+    });
+    let answer = call("space_call", args).unwrap();
+    let answer: Value = serde_json::from_str(answer.as_str().unwrap()).unwrap();
+    assert_eq!(answer, json!({ "args": { "a": 1 }, "by": "Ada" }));
+    assert_eq!(ask("page", Value::Null).unwrap(), "# Title\n\n- a\n");
+    let error = ask("nothing", Value::Null).unwrap_err();
+    assert!(
+        error.contains("`nothing`") && error.contains("cards, page"),
+        "{error}"
+    );
+    let error = ask("fail", Value::Null).unwrap_err();
+    assert!(error.contains("no such card"), "{error}");
+    assert!(ask("cards", json!("a: [")).unwrap_err().contains("yaml"));
+    let long = ask("long", Value::Null).unwrap();
+    assert!(long.as_str().unwrap().contains("cut: 100000 bytes"));
+    let args = json!({ "path": "talker", "function": "hang", "timeout": 1 });
+    let error = call("space_call", args).unwrap_err();
+    assert!(
+        error.contains("no answer from the function in 1 s"),
+        "{error}"
+    );
+
+    // ── events that an agent in a terminal reads ──
+    let pane = AgentFacts {
+        key: "a pane".into(),
+        ..agent.facts.clone()
+    };
+    let poll = |args: Value| agent.call_as(&pane, "space_events", args).unwrap();
+    let args = json!({ "path": "talker", "events": ["saved"] });
+    let held = agent.call_as(&pane, "space_subscribe", args).unwrap();
+    assert_eq!(
+        (&held["delivery"], &held["events"]),
+        (&json!("poll"), &json!(["saved"]))
+    );
+    ask("later", json!({ "id": 7 })).unwrap();
+    let new = poll(json!({ "path": "talker", "after": held["cursor"], "wait": 20 }));
+    assert_eq!(new["events"].as_array().unwrap().len(), 1, "{new}");
+    assert_eq!(new["events"][0]["event"], "saved");
+    assert_eq!(new["events"][0]["data"], json!({ "id": 7 }));
+    let after = json!({ "path": "talker", "after": new["cursor"] });
+    assert_eq!(poll(after)["events"], json!([]));
+    let moved = poll(json!({ "path": "talker", "events": ["moved"] }));
+    assert_eq!(moved["events"][0]["event"], "moved");
+
+    // ── events that go to a conversation ──
+    let soon = Duration::from_millis(300);
+    assert!(agent.pushed(soon).is_none(), "nobody subscribed for it");
+    let odd = json!({ "path": "talker", "events": ["gone"] });
+    let error = call("space_subscribe", odd).unwrap_err();
+    assert!(error.contains("saved, moved"), "{error}");
+    let args = json!({ "path": "talker", "events": ["saved"], "format": "yaml" });
+    let held = call("space_subscribe", args).unwrap();
+    assert_eq!(held["delivery"], "push");
+    ask("later", json!({ "id": 8 })).unwrap();
+    let (to, text) = agent.pushed(PATIENCE).expect("a push");
+    assert_eq!(to, id);
+    assert!(text.starts_with("[Not from the user."), "{text}");
+    assert!(
+        text.contains("event `saved`\n\n```yaml\nid: 8\n```"),
+        "{text}"
+    );
+    // An event of its own call does not come back as a turn.
+    let own = ask("save", json!({ "id": 9 })).unwrap();
+    let own = own.as_str().unwrap();
+    assert!(
+        own.starts_with("ok\n\n[Kubiq: ") && own.contains("saved"),
+        "{own}"
+    );
+    assert!(agent.pushed(soon).is_none());
+    // The call of another agent does.
+    let args = json!({ "path": "talker", "function": "save", "args": "id: 10" });
+    assert_eq!(agent.call_as(&pane, "space_call", args).unwrap(), "ok");
+    assert!(agent.pushed(PATIENCE).unwrap().1.contains("id: 10"));
+
+    // A reload keeps the subscription.
+    assert_eq!(
+        call("space_run", json!({ "path": "talker" })).unwrap()["status"],
+        "ready"
+    );
+    ask("later", json!({ "id": 11 })).unwrap();
+    assert!(agent.pushed(PATIENCE).unwrap().1.contains("id: 11"));
+    let off = json!({ "path": "talker", "on": false });
+    assert_eq!(
+        call("space_subscribe", off).unwrap()["was_subscribed"],
+        true
+    );
+    ask("later", json!({ "id": 12 })).unwrap();
+    assert!(agent.pushed(soon).is_none());
+
+    // ── two with one name, and the end ──
+    start("twin");
+    let error = call("space_functions", json!({ "path": "Talker" })).unwrap_err();
+    assert!(
+        error.contains("/talker") && error.contains("/twin"),
+        "{error}"
+    );
+    call("space_subscribe", json!({ "path": "twin" })).unwrap();
+    call("space_stop", json!({ "path": "twin" })).unwrap();
+    let (_, last) = agent.pushed(PATIENCE).expect("a last text");
+    assert!(last.contains("the space closed"), "{last}");
+    let mut other = agent.facts.clone();
+    other.project.id = ProjectId::generate().to_string();
+    let none = agent.call_as(&other, "space_functions", json!({})).unwrap();
+    assert_eq!(none["spaces"], json!([]), "a space of another project");
+}
+
+/// A space of the application runs in two windows, with the same instance number in both.
+fn an_agent_reaches_the_space_of_its_window() {
+    let agent = agent();
+    let toml = TALKER_TOML
+        .replace("api = \"0.6\"", "api = \"0.6\"\nscope = \"app\"")
+        .replace(
+            "[permissions.channel]\nfunctions = true\nevents = true\n",
+            "",
+        );
+    let files = [
+        ("board/space.toml", toml.as_str()),
+        ("board/src/main.ts", "console.log(1);"),
+    ];
+    write(agent.folder.path(), &files);
+    let board = agent.folder.path().join("board").canonicalize().unwrap();
+    let path = board.to_string_lossy().into_owned();
+    let (hub, host) = bus::hub();
+    let windows = [hub.connect(), hub.connect()];
+    for window in &windows {
+        let request = Box::new(Request::Open {
+            instance: 1,
+            path: path.clone(),
+            project: Some(ProjectId::generate().to_string()),
+        });
+        let mailbox = || host.mailbox(To::Client(window.id()));
+        let request = SpacesRequest::Engine { request };
+        agent.spaces.handle(window.id(), request, mailbox);
+    }
+    let run = |window| {
+        let place = Place {
+            window: Some(window),
+            ..agent.place()
+        };
+        let one = agent.spaces.running(&place).len();
+        assert!(one <= 1, "one row for the two windows");
+        agent.spaces.with_live(&place, &path, |_, live, _| live.run)
+    };
+    let [first, second] = windows.each_ref().map(|w| w.id());
+    let end = Instant::now() + PATIENCE;
+    // Until both manifests are read, an agent can find only the other window.
+    while run(first).is_none() || run(second).is_none() || run(first) == run(second) {
+        assert!(Instant::now() < end, "two windows, two runs");
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 

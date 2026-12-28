@@ -25,7 +25,8 @@ pub enum Request {
         instance: InstanceId,
         path: String,
         /// The id of the project that the space opens in. `$project` and the rules of the
-        /// settings come from it, and it stays the same while the space is open.
+        /// settings come from it, and it stays the same while the space is open. A space with
+        /// `scope = "app"` uses none of it.
         #[serde(default)]
         project: Option<String>,
     },
@@ -113,6 +114,15 @@ pub enum Request {
         /// Whoever waits for the answer. `Event::Evaluated` gives it back, beside the console line.
         #[serde(default)]
         ask: Option<u64>,
+    },
+    /// An agent calls a function of [`Channel::functions`]. `Event::Called` has the answer.
+    Call {
+        instance: InstanceId,
+        ask: u64,
+        function: String,
+        args: Value,
+        /// The name of the agent, for the script and the console.
+        agent: String,
     },
     /// The palette, for pages and for `ui.theme`. Token name to `#rrggbb`.
     Theme {
@@ -258,6 +268,14 @@ pub enum Event {
         instance: InstanceId,
         text: String,
     },
+    /// Open a file of the project in the editor of Kubiq. `path` is relative to the project and
+    /// plain ([`crate::paths::normalize`]). The host sent it in a step that a person started.
+    OpenFile {
+        instance: InstanceId,
+        path: String,
+        #[serde(default)]
+        line: Option<u32>,
+    },
     Dialog {
         instance: InstanceId,
         dialog: u64,
@@ -293,6 +311,24 @@ pub enum Event {
         ask: u64,
         ok: bool,
         text: String,
+    },
+    /// What the space has for agents now. It comes whole at each change.
+    Channel {
+        instance: InstanceId,
+        channel: Channel,
+    },
+    /// The answer to a `Request::Call`: the value, or a text with the error when `ok` is false.
+    Called {
+        instance: InstanceId,
+        ask: u64,
+        ok: bool,
+        value: Value,
+    },
+    /// An event of [`Channel::events`], for the agents that subscribed.
+    Emitted {
+        instance: InstanceId,
+        event: String,
+        data: Value,
     },
     /// The instance stopped. The interface keeps the surfaces and offers Reload.
     Crashed {
@@ -332,6 +368,7 @@ impl Request {
             | Request::Picked { instance, .. }
             | Request::Unpick { instance, .. }
             | Request::Eval { instance, .. }
+            | Request::Call { instance, .. }
             | Request::HtmlSize { instance, .. }
             | Request::HtmlInput { instance, .. }
             | Request::Inspect { instance, .. }
@@ -372,6 +409,7 @@ impl Request {
             Request::Picked { .. } => "Picked",
             Request::Unpick { .. } => "Unpick",
             Request::Eval { .. } => "Eval",
+            Request::Call { .. } => "Call",
             Request::Theme { .. } => "Theme",
             Request::HtmlSize { .. } => "HtmlSize",
             Request::HtmlInput { .. } => "HtmlInput",
@@ -400,6 +438,7 @@ impl Event {
             | Event::Status { instance, .. }
             | Event::Toast { instance, .. }
             | Event::Clipboard { instance, .. }
+            | Event::OpenFile { instance, .. }
             | Event::Dialog { instance, .. }
             | Event::Pick { instance, .. }
             | Event::PickOver { instance, .. }
@@ -407,6 +446,9 @@ impl Event {
             | Event::Stats { instance, .. }
             | Event::Inspect { instance, .. }
             | Event::Evaluated { instance, .. }
+            | Event::Channel { instance, .. }
+            | Event::Called { instance, .. }
+            | Event::Emitted { instance, .. }
             | Event::Crashed { instance, .. }
             | Event::Closed { instance, .. } => Some(*instance),
             Event::Work { .. } | Event::WorkProgress { .. } => None,
@@ -429,6 +471,7 @@ impl Event {
             Event::Status { .. } => "Status",
             Event::Toast { .. } => "Toast",
             Event::Clipboard { .. } => "Clipboard",
+            Event::OpenFile { .. } => "OpenFile",
             Event::Dialog { .. } => "Dialog",
             Event::Pick { .. } => "Pick",
             Event::PickOver { .. } => "PickOver",
@@ -436,6 +479,9 @@ impl Event {
             Event::Stats { .. } => "Stats",
             Event::Inspect { .. } => "Inspect",
             Event::Evaluated { .. } => "Evaluated",
+            Event::Channel { .. } => "Channel",
+            Event::Called { .. } => "Called",
+            Event::Emitted { .. } => "Emitted",
             Event::Crashed { .. } => "Crashed",
             Event::Closed { .. } => "Closed",
             Event::Work { .. } => "Work",
@@ -461,6 +507,20 @@ pub struct Layout {
     pub centre: Option<Region>,
     pub right: Option<Region>,
     pub bottom: Option<Region>,
+    /// Panels that the script opened in the docks of the window (`layout.dock`). They stand there in
+    /// each mode of the window.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub docks: Vec<DockedPanel>,
+}
+
+/// A panel in the docks of the Kubiq window, on one side of it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DockedPanel {
+    pub side: crate::manifest::Pane,
+    pub panel: Panel,
+    /// It grows each time that the script opens the panel or brings it to the front.
+    pub raise: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -660,6 +720,13 @@ pub enum PickWhat {
     Setup {
         start: Box<SetupAsk>,
     },
+    /// Yes or no for a sign-in page in the browser of the user. After a yes the window opens `url`
+    /// there, and then answers. Any text in the answer is the yes.
+    SignIn {
+        origin: String,
+        /// It holds the state of the sign-in, so only the window of the user gets it.
+        url: Quoted,
+    },
     /// Yes or no for one step that a tool does next. Any text in the answer is the yes.
     Confirm {
         /// Words of Kubiq about the step.
@@ -684,6 +751,7 @@ impl PickWhat {
             | PickWhat::File { .. }
             | PickWhat::Secret { .. }
             | PickWhat::Tab
+            | PickWhat::SignIn { .. }
             | PickWhat::Confirm { .. } => false,
         }
     }
@@ -1060,4 +1128,42 @@ mod picture {
         }
         from.deserialize_byte_buf(Bytes).map(Arc::new)
     }
+}
+
+/// What a space has for the agents of Kubiq (`channel` in the API, `kubiq-spaces` in MCP).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Channel {
+    pub functions: Vec<ChannelFunction>,
+    pub events: Vec<ChannelEvent>,
+}
+
+impl Channel {
+    pub fn is_empty(&self) -> bool {
+        self.functions.is_empty() && self.events.is_empty()
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelFunction {
+    pub name: String,
+    #[serde(default)]
+    pub about: String,
+    /// What the arguments are, as the author writes it: a sentence, an example or a schema.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub input: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub output: Value,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelEvent {
+    pub name: String,
+    #[serde(default)]
+    pub about: String,
+    /// What the data of the event is.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub data: Value,
 }

@@ -3,6 +3,26 @@
 One section for each version, the newest first. `docs/api-versioning.md` says which number goes up.
 A section names each thing that changed or went away, with the before and the after.
 
+## 0.6.0
+
+Sign-in at a service, files in the editor, panels in the docks at any time, and functions for agents.
+
+- **Sign-in.** `oidc.authorize(name, options)` signs the user in with OpenID Connect or OAuth 2.0, with the
+  authorization code flow and PKCE, in the browser of the system. `[[permissions.oidc]]` and the scope `oidc`.
+  The script gets the code and exchanges it itself. In a test, the step `signIn` answers it.
+- **Editor.** `editor.link(path, line?)` makes a link to a file of the project, for the Markdown of a `Text`
+  and for `<a>` in a page. `editor.open(path, line?)` opens the file in an action of the user. No permission.
+- **Docks.** `layout.dock(side, panel)` opens a panel in the docks of the window and brings it to the front,
+  8 at most.
+- **The application.** `[space]` can have `scope = "app"`. The space then runs once in the window for all
+  projects, its tab stands under each of them, and `$project` names nothing. The default is `"project"`.
+- **Agents.** `channel.expose(name, options, run)` lets agents of Kubiq call a function of the running space,
+  and `channel.event(name, options)` sends events to the agents that subscribed. `[permissions.channel]` with
+  `functions` and `events`, and the scope `channel`. In a test, the step `call` stands for an agent.
+
+`PermissionError.permission` has two new words: `oidc` and `channel`.
+No name changed and nothing went away, so a space moves from 0.5 with one edit: `api = "0.6"`.
+
 ## 0.5.0
 
 What the user selects, and more of Kubiq. Each part has a table of its own in the manifest and a scope.

@@ -64,6 +64,26 @@ pub const CELL_VALUES: usize = 500;
 /// The data of a form, in values.
 pub const VALUES: usize = 500_000;
 
+/// The panels of `layout.dock` of one space.
+pub const DOCKS: usize = 8;
+
+/// What one space has for agents (`channel`), as `sdk/v0/channel.ts` has it.
+pub const CHANNEL_FUNCTIONS: usize = 64;
+pub const CHANNEL_EVENTS: usize = 32;
+/// Characters of `about` of a function or an event.
+pub const CHANNEL_ABOUT: usize = 1_000;
+/// Bytes of one description of arguments, of a result or of the data of an event, as JSON.
+pub const CHANNEL_SHAPE: usize = 8 << 10;
+/// Bytes of the arguments and of the result of one call, as JSON.
+pub const CHANNEL_VALUE: usize = 256 << 10;
+/// Bytes of the data of one event, as JSON.
+pub const CHANNEL_DATA: usize = 64 << 10;
+/// A call with no answer in this time ends with an error. An agent waits 120 s at most.
+pub const CHANNEL_CALL: std::time::Duration = std::time::Duration::from_secs(150);
+/// Events that leave in one second, and at one time after a pause. What comes past it is dropped.
+pub const CHANNEL_PER_SECOND: f64 = 20.0;
+pub const CHANNEL_BURST: f64 = 40.0;
+
 /// What one more surface in a panel, in a form or in a node costs, in the unit of [`LAYOUT`].
 pub const SURFACE_WORK: usize = 20;
 
@@ -318,6 +338,11 @@ pub fn layout_ok(layout: &Layout) -> Result<(), String> {
     for (name, region) in regions {
         let Some(region) = region else { continue };
         walk(name, region, 0)?;
+    }
+    if layout.docks.len() > DOCKS {
+        return Err(format!(
+            "`layout.dock` holds {DOCKS} panels at one time. Close one before you open another."
+        ));
     }
     Ok(())
 }

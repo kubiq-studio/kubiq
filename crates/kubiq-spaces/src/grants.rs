@@ -203,6 +203,9 @@ pub fn agents_key(access: AgentAccess) -> &'static str {
 pub const PICK: &str = "pick:files";
 pub const AGENTS_CHAT: &str = "agents:chat";
 pub const AGENTS_HEADLESS: &str = "agents:headless";
+/// And of API 0.6.
+pub const CHANNEL_FUNCTIONS: &str = "channel:functions";
+pub const CHANNEL_EVENTS: &str = "channel:events";
 pub fn connection_key(provider: &str, access: Access) -> String {
     match access {
         Access::Read => format!("connections:{provider}:read"),
@@ -211,6 +214,9 @@ pub fn connection_key(provider: &str, access: Access) -> String {
 }
 pub fn secret_key(name: &str) -> String {
     format!("secrets:{name}")
+}
+pub fn oidc_key(name: &str) -> String {
+    format!("oidc:{name}")
 }
 pub fn shell_key(name: &str) -> String {
     format!("shell:{name}")
@@ -237,7 +243,8 @@ const OUTLETS_SHOWN: usize = 5;
 struct Outlets(Vec<String>);
 
 impl Outlets {
-    /// `but` is a connection or a server that does not count, because the row is about it.
+    /// `but` is a connection, a server or the key of a sign-in that does not count, because the row
+    /// is about it.
     fn of(manifest: &Manifest, but: Option<&str>) -> Outlets {
         let p = &manifest.permissions;
         let http = p.http.iter().flat_map(|h| &h.hosts);
@@ -250,8 +257,14 @@ impl Outlets {
         let browser = (p.tools.iter())
             .filter(|t| t.server == BROWSER && but != Some(BROWSER))
             .map(|_| "each allowed site in the browser".to_string());
-        let all = hosts.cloned().chain(connections);
-        Outlets(all.chain(browser).collect())
+        // A sign-in page gets texts of the script in its address.
+        let sign_in = (p.oidc.iter())
+            .filter(|o| Some(oidc_key(&o.name).as_str()) != but)
+            .flat_map(|o| &o.hosts);
+        let channel = p.channel.as_ref().filter(|c| c.functions || c.events);
+        let agents = channel.map(|_| "the agents that use this space".to_string());
+        let all = hosts.cloned().chain(connections).chain(browser);
+        Outlets(all.chain(sign_in.cloned()).chain(agents).collect())
     }
 
     /// The first [`OUTLETS_SHOWN`] places by name, each one time, and the number of the others.
@@ -472,7 +485,7 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
     out
 }
 
-/// The rows of the tables that API 0.5 brought. Each hash holds the whole table, and the places
+/// The rows of the tables that API 0.5 and 0.6 brought. Each hash holds the whole table, and the places
 /// where the space can send what it gets.
 fn asks_0_5(
     manifest: &Manifest,
@@ -533,6 +546,47 @@ fn asks_0_5(
             description: secret.label.clone(),
             ..row
         });
+    }
+    for oidc in &p.oidc {
+        let to = Outlets::of(manifest, Some(&oidc_key(&oidc.name)));
+        out.push(ask(
+            oidc_key(&oidc.name),
+            "oidc",
+            format!(
+                "Open a sign-in page of {} in your browser, after your yes each time, and receive the answer at {}. The script gets the sign-in code. With it, it can act as you at the service, as far as the sign-in page says.{}",
+                oidc.hosts.join(", "),
+                oidc.redirect_text(),
+                to.leak("The code and the tokens")
+            ),
+            Risk::High,
+            &serde_json::json!(["oidc", oidc, to.0]),
+        ));
+    }
+    if let Some(channel) = &p.channel {
+        // The scope says which agents reach the space, so another scope asks again.
+        let app = manifest.space.scope.is_app();
+        let of = if app { "every project" } else { "its project" };
+        for (on, key, text) in [
+            (
+                channel.functions,
+                CHANNEL_FUNCTIONS,
+                format!(
+                    "Let agents of {of} call the functions of this space, with no click of yours. A function can use each other permission of this space, and its result goes to the agent."
+                ),
+            ),
+            (
+                channel.events,
+                CHANNEL_EVENTS,
+                format!(
+                    "Send texts to the agents of {of} that subscribed to the events of this space. An agent reads such a text and can act on it."
+                ),
+            ),
+        ] {
+            if on {
+                let whole = serde_json::json!([key, app]);
+                out.push(ask(key.into(), "channel", text, Risk::High, &whole));
+            }
+        }
     }
     if let Some(agents) = &p.agents {
         let kubiq = p.kubiq.as_ref();
@@ -738,6 +792,8 @@ fn scopes_of(manifest: &Manifest, key: &str) -> Vec<SpaceScope> {
         "connections" if rest.ends_with(":write") => vec![Connections, ConnectionsWrite],
         "connections" => vec![Connections],
         "secrets" => vec![Secrets],
+        "oidc" => vec![Oidc],
+        "channel" => vec![Channel],
         "agents" if key == AGENTS_HEADLESS => vec![Projects, AgentsStart, AgentsHeadless],
         "agents" => vec![Projects, AgentsStart],
         "shell" => vec![Shell],

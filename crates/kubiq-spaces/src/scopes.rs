@@ -36,6 +36,8 @@ pub enum SpaceScope {
     Shell,
     ToolsRead,
     ToolsWrite,
+    Oidc,
+    Channel,
 }
 
 /// What the settings, the documentation and an agent say about a scope.
@@ -48,7 +50,7 @@ pub struct ScopeInfo {
     pub api: &'static str,
 }
 
-pub const ALL: [ScopeInfo; 23] = [
+pub const ALL: [ScopeInfo; 25] = [
     ScopeInfo {
         scope: SpaceScope::Http,
         id: "http",
@@ -210,6 +212,20 @@ pub const ALL: [ScopeInfo; 23] = [
         note: "Call the tools that the manifest names and that can change something.",
         api: "tools.call",
     },
+    ScopeInfo {
+        scope: SpaceScope::Oidc,
+        id: "oidc",
+        label: "Sign in at a service",
+        note: "Open the sign-in page of a service that the manifest names, and give the answer to the space.",
+        api: "oidc",
+    },
+    ScopeInfo {
+        scope: SpaceScope::Channel,
+        id: "channel",
+        label: "Work with agents",
+        note: "Let agents call the functions of the space, and send events to the agents that subscribed.",
+        api: "channel",
+    },
 ];
 
 impl SpaceScope {
@@ -281,6 +297,12 @@ pub fn wanted(manifest: &Manifest) -> BTreeSet<SpaceScope> {
     }
     if !p.secrets.is_empty() {
         out.insert(Secrets);
+    }
+    if !p.oidc.is_empty() {
+        out.insert(Oidc);
+    }
+    if p.channel.is_some() {
+        out.insert(Channel);
     }
     if let Some(agents) = &p.agents {
         out.insert(AgentsStart);

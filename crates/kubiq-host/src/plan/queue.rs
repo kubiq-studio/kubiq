@@ -16,7 +16,7 @@
 //! The coordinator owns the queue and decides *when* to deliver (the agent live, taking input and
 //! idle); this module decides only *what* is delivered, which is what keeps it testable with no bus.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use kubiq_proto::ids::{AnnotationId, CommentId, ProjectId};
 use kubiq_proto::plan::{DocThreadRef, DocumentHandle};
@@ -71,7 +71,14 @@ pub struct DocQueue {
     /// recorded) waiting beside the threads, with the project of the first. Composed when they
     /// happen, so held as text; delivered in the same one prompt.
     events: HashMap<AgentId, (ProjectId, Vec<kubiq_cells::DocEvent>)>,
+    /// How many events of a space an agent missed because it was busy ([`SPACE_EVENTS`]), by the
+    /// path of the space.
+    missed: HashMap<AgentId, BTreeMap<String, usize>>,
 }
+
+/// The events of one space that wait for one agent. A script can send without an end, so the oldest
+/// one goes, and the prompt has the count.
+pub const SPACE_EVENTS: usize = 20;
 
 impl DocQueue {
     /// Add a thread to the agent's single pending entry. A thread already waiting gains the new
@@ -95,7 +102,58 @@ impl DocQueue {
 
     /// Add a document event to the agent's single pending entry.
     pub fn push_event(&mut self, agent: AgentId, project: ProjectId, event: kubiq_cells::DocEvent) {
-        self.events.entry(agent).or_insert_with(|| (project, Vec::new())).1.push(event);
+        let (_, held) = self.events.entry(agent).or_insert((project, Vec::new()));
+        let same = |e: &kubiq_cells::DocEvent| e.server == event.server && e.doc == event.doc;
+        if event.server == kubiq_cells::SPACES
+            && held.iter().filter(|e| same(e)).count() >= SPACE_EVENTS
+            && let Some(oldest) = held.iter().position(same)
+        {
+            held.remove(oldest);
+            let missed = self.missed.entry(agent).or_default();
+            *missed.entry(event.doc.clone()).or_default() += 1;
+        }
+        held.push(event);
+    }
+
+    /// Whether nothing but events of spaces waits for the agent.
+    pub fn only_space_events(&self, agent: AgentId) -> bool {
+        let of_space = |e: &kubiq_cells::DocEvent| e.server == kubiq_cells::SPACES;
+        self.pending.get(&agent).is_none_or(Vec::is_empty)
+            && (self.events.get(&agent)).is_some_and(|(_, held)| held.iter().all(of_space))
+    }
+
+    /// A subscription ended, or with no path all of them, because the conversation is going. What
+    /// waits from there goes too.
+    pub fn drop_space_events(&mut self, agent: AgentId, path: Option<&str>) {
+        let of = |doc: &str| path.is_none_or(|path| path == doc);
+        if let Some(missed) = self.missed.get_mut(&agent) {
+            missed.retain(|doc, _| !of(doc));
+            if missed.is_empty() {
+                self.missed.remove(&agent);
+            }
+        }
+        if let Some((_, held)) = self.events.get_mut(&agent) {
+            held.retain(|e| e.server != kubiq_cells::SPACES || !of(&e.doc));
+            if held.is_empty() {
+                self.events.remove(&agent);
+            }
+        }
+    }
+
+    /// The prompt for the events that wait, with a line for each space that sent too many.
+    fn compose_events(&self, agent: AgentId) -> String {
+        let missed = self.missed.get(&agent).into_iter().flatten();
+        let mut events: Vec<kubiq_cells::DocEvent> = missed
+            .map(|(path, count)| kubiq_cells::DocEvent {
+                doc: path.clone(),
+                server: kubiq_cells::SPACES.into(),
+                text: format!("{count} older events were dropped. space_events can have them."),
+            })
+            .collect();
+        if let Some((_, held)) = self.events.get(&agent) {
+            events.extend(held.iter().cloned());
+        }
+        kubiq_cells::compose_events(&events)
     }
 
     /// The refs waiting for `agent`, in the order they were queued.
@@ -185,7 +243,7 @@ impl DocQueue {
                 None => false,
             });
         }
-        let events = self.events.get(&agent).map(|(_, e)| e.as_slice()).unwrap_or(&[]);
+        let events = self.compose_events(agent);
         if views.is_empty() && events.is_empty() {
             self.pending.remove(&agent);
             self.events.remove(&agent);
@@ -196,12 +254,13 @@ impl DocQueue {
         } else {
             compose(&views, self.last_doc.get(&agent))
         };
-        text.push_str(&kubiq_cells::compose_events(events));
+        text.push_str(&events);
         if let Err(error) = send(&text) {
             return Delivery::Failed(error);
         }
         self.pending.remove(&agent);
         self.events.remove(&agent);
+        self.missed.remove(&agent);
         if views.is_empty() {
             return Delivery::Sent(text);
         }
@@ -392,6 +451,42 @@ mod tests {
             Delivery::Sent(text) => Some(text),
             _ => None,
         }
+    }
+
+    /// A space that sends without an end costs a busy agent 20 events and a line, and takes nothing
+    /// from another space or from a document.
+    #[test]
+    fn the_events_of_one_space_have_a_limit_and_a_count() {
+        let (agent, project) = (AgentId::generate(), ProjectId::generate());
+        let sidecar = Sidecar::default();
+        let mut queue = DocQueue::default();
+        let event = |server: &str, doc: &str, n: usize| kubiq_cells::DocEvent {
+            doc: doc.into(),
+            server: server.into(),
+            text: format!("number {n}."),
+        };
+        queue.push_event(agent, project, event("kubiq-runbook", "a.md", 900));
+        queue.push_event(agent, project, event(kubiq_cells::SPACES, "/other", 901));
+        for n in 0..SPACE_EVENTS + 7 {
+            queue.push_event(agent, project, event(kubiq_cells::SPACES, "/board", n));
+        }
+        let text = deliver(&mut queue, &sidecar, agent).unwrap();
+        let count = "`/board`: 7 older events were dropped";
+        assert!(text.contains(count), "{text}");
+        assert!(!text.contains("number 6.") && text.contains("number 7."));
+        assert!(text.contains("number 26."));
+        assert!(text.contains("number 900.") && text.contains("number 901."));
+        assert!(!queue.has(agent));
+        // The count starts again.
+        queue.push_event(agent, project, event(kubiq_cells::SPACES, "/board", 1));
+        let text = deliver(&mut queue, &sidecar, agent).unwrap();
+        assert!(!text.contains("dropped"));
+
+        queue.push_event(agent, project, event(kubiq_cells::SPACES, "/board", 1));
+        queue.drop_space_events(agent, Some("/other"));
+        assert!(queue.has(agent));
+        queue.drop_space_events(agent, Some("/board"));
+        assert!(!queue.has(agent));
     }
 
     #[test]

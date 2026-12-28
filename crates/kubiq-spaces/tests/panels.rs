@@ -5,6 +5,7 @@ mod common;
 use common::*;
 use kubiq_spaces::grants::LIVE;
 use kubiq_spaces::host::Policy;
+use kubiq_spaces::manifest::Pane;
 use kubiq_spaces::proto::{Direction, Event, Layout, LayoutChange, Region, Request};
 
 /// A space of line 0.3 with this script.
@@ -218,4 +219,81 @@ setTimeout(() => console.log("up"), 30);
         "{sent}"
     );
     assert!(!sent.contains("\"mine\""), "{sent}");
+}
+
+#[test]
+fn a_panel_opens_in_the_docks_on_demand() {
+    let toml = manifest("").replace("api = \"0.1\"", "api = \"0.6\"");
+    let dir = space(&[
+        ("space.toml", &toml),
+        (
+            "src/main.ts",
+            r##"
+import { ui, layout } from "kubiq";
+const g = globalThis as any;
+g.layout = layout;
+const [main, side, log] = ["main", "side", "log"].map((id) => ui.a2ui(id));
+g.side = side; g.log = log; g.main = main;
+layout.set({ centre: main, left: side });
+layout.on("close", (id) => console.log("closed", id));
+g.many = () => { for (let i = 0; i < 9; i++) layout.dock("right", { id: "p" + i, surface: log }); };
+"##,
+        ),
+    ]);
+    let mut h = Harness::new(Policy::AllowAll);
+    h.run(1, dir.path());
+    let mut after = |code: &str| {
+        h.send(Request::Eval {
+            instance: 1,
+            source: code.into(),
+            ask: None,
+        });
+        match h.wait(|e| matches!(e, Event::Layout { .. })) {
+            Event::Layout { layout, .. } => layout,
+            _ => unreachable!(),
+        }
+    };
+    let docks = |l: &Layout| -> Vec<(Pane, String, bool)> {
+        let all = l.docks.iter();
+        all.map(|d| (d.side, d.panel.id.clone(), d.panel.closable))
+            .collect()
+    };
+    let one = after("layout.dock('bottom', { id: 'log', title: 'Log', surface: log })");
+    assert_eq!(docks(&one), [(Pane::Bottom, "log".into(), true)]);
+    assert!(one.centre.is_some() && one.left.is_some());
+
+    // The same panel again comes to the front, and a new layout does not close it.
+    let raise = one.docks[0].raise;
+    let two = after("layout.dock('right', { id: 'log', surface: log, closable: false })");
+    assert_eq!(docks(&two), [(Pane::Right, "log".into(), false)]);
+    assert!(two.docks[0].raise > raise);
+    let three = after("layout.set({ centre: main })");
+    assert_eq!(three.docks, two.docks);
+    let four = after("layout.focus('log')");
+    assert!(four.docks[0].raise > two.docks[0].raise);
+    let five = after("layout.update('log', { title: 'New' })");
+    assert_eq!(five.docks[0].panel.title, "New");
+    assert_eq!(five.docks[0].raise, four.docks[0].raise);
+
+    // A panel stands in one place.
+    let six = after("layout.dock('left', main)");
+    assert_eq!(docks(&six).len(), 2);
+    assert!(six.centre.is_none());
+    let seven = after("layout.open('centre', { id: 'main', surface: main })");
+    assert_eq!(docks(&seven), [(Pane::Right, "log".into(), false)]);
+    assert!(after("layout.close('log')").docks.is_empty());
+
+    let full = after("many()");
+    assert_eq!(full.docks.len(), 8);
+    h.send(Request::Layout {
+        instance: 1,
+        change: LayoutChange::Close { panel: "p3".into() },
+    });
+    h.line("closed p3");
+    assert!(h.errors().iter().any(|e| e.contains("RangeError")));
+    let left = h.eval(
+        1,
+        "layout.update('p3', { title: 'x' }), layout.dock('right', { id: 'p9', surface: log })",
+    );
+    assert_eq!(left, "undefined");
 }

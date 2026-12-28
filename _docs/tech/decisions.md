@@ -7779,6 +7779,61 @@ second path through each of them. The folder, the Git and the panes of the syste
 
 **Cost:** a mode change can change the project. The title bar names the one on screen.
 
+### D337 — A space signs in through the system browser and a loopback endpoint of the host
+
+`oidc.authorize` runs the authorization code flow with PKCE. The host makes the state, the nonce and the PKCE
+pair, and listens on the loopback address while one sign-in runs. The window opens the page in the browser of
+the system after a yes in a dialog of Kubiq. The script gets the code and exchanges it with `http.fetch`.
+
+**Why:** the user signs in where the space cannot read the password, and each service accepts this flow for a
+native application (RFC 8252). The exchange in the script needs no knowledge of a provider in Kubiq.
+
+**Rejected:** a `kubiq://` callback scheme, because the system has no registration for it. An embedded web
+view, because RFC 8252 forbids it and the space could read the password. A permanent endpoint, because it is
+open all the time. An exchange by the host, because it needs knowledge of each provider.
+
+**Cost:** the script gets the tokens, so the row has a high risk. `form_post` and the implicit flow are not
+supported.
+
+### D338 — The manifest binds a space to a project or to the application, and the engine applies it
+
+`[space] scope` is `project` (the default) or `app`. A space of the application runs once in a window, stands
+under each project and with none, and has no `$project`. The rules of the application count for it. The window
+always sends the project in `Request::Open`. The engine reads the manifest at each load and drops the project
+for a space of the application.
+
+**Why:** the author knows if the code needs the files of a project, and the manifest is what the user reads
+before the space runs. The engine gives the folder, the rules and the answers of the user, so one place
+decides for all three. A reload with another scope needs no new instance.
+
+**Rejected:** a choice of the user at the start, because code that needs `$project` fails without it. A folder
+of its own for the spaces of the application, because a space then moves on disk when its scope changes, and a
+package has no such folder. A decision of the window, because the window knows the manifest only after the
+engine read it, and an agent and a test have no window.
+
+**Cost:** the window does not know the scope before the first load. A space that an agent opens in another
+project comes to the front only after that. Two instances of one path that become spaces of the application
+at a reload are one too many, and the window closes one.
+
+### D339 — Agents reach a running space with four general tools, in short formats, and get its events as turns
+
+A script exposes functions and events, and the user allows them on the card. `kubiq-spaces` has four tools for
+all running spaces: `space_functions`, `space_call`, `space_subscribe` and `space_events`. Arguments and
+results are YAML, JSON, TOML, TOON or a plain text. An event goes through the doc queue (`D207`) to a
+conversation of Kubiq between two turns. An agent in a terminal reads the events itself.
+
+**Why:** the servers of an agent are fixed when it starts, and a space can start later or change its functions.
+YAML and TOON have fewer tokens than JSON for the same data, and a function can return Markdown as it is. The
+doc queue waits for the end of a turn, so an event breaks no work of the agent.
+
+**Rejected:** an MCP server for each space, because an agent that runs does not see it. JSON only, because a
+table or a long text costs too many tokens. Events as text into a terminal, because they mix with what the user
+types there. An event that starts a harness, because a script then spends the money of the user.
+
+**Cost:** the names of the functions are not in the tool list of the agent, so it needs one more call to see
+them. A push starts a turn, so it has limits: 20 events wait, and 60 in 10 minutes end the subscription. An
+event during a call of the same agent is not sent to that agent.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

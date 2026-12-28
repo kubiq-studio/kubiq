@@ -50,7 +50,7 @@ impl Bench {
 
     fn owner(&self, project: &str) -> Result<ProjectId, String> {
         let project = id(project)?;
-        let place = self.shared.place(project, None);
+        let place = self.shared.place(project);
         Ok(place.ok_or("this is no project")?.owner)
     }
 

@@ -7,6 +7,7 @@
 pub mod api;
 pub mod canvas;
 pub mod canvas_layout;
+pub mod editor;
 pub mod grants;
 pub mod html_stats;
 pub mod limits;
@@ -28,6 +29,8 @@ pub mod assets;
 #[cfg(feature = "engine")]
 pub mod bundle;
 #[cfg(feature = "engine")]
+pub mod channel;
+#[cfg(feature = "engine")]
 pub mod connections;
 #[cfg(feature = "engine")]
 pub mod dialogs;
@@ -37,6 +40,8 @@ pub mod host;
 pub mod html;
 #[cfg(feature = "engine")]
 pub mod instances;
+#[cfg(feature = "engine")]
+pub mod oidc;
 #[cfg(feature = "engine")]
 pub mod package;
 #[cfg(feature = "engine")]

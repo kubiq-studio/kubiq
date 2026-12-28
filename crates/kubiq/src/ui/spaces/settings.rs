@@ -234,7 +234,11 @@ fn page(id: &str, app: &AppState, layer: Layer, cx: &mut Context<AppState>) -> A
     body.push(section_label("The spaces").into_any_element());
     // The library shows the built-in examples under the same switch.
     let examples = app.offers(Tier::Dev);
-    let shown = |space: &Listed| examples || space.kind != Kind::Example;
+    // The rules of a project do not count for a space of the application, so its page has none.
+    let shown = |space: &Listed| {
+        let counts = layer.project.is_none() || !space.is_app();
+        counts && (examples || space.kind != Kind::Example)
+    };
     match &list.listed {
         None => body.push(
             kit::loading(

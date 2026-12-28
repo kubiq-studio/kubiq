@@ -6,6 +6,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 use crate::agent_runs::{AgentHost, Runs};
 use crate::connections::Connections;
@@ -66,6 +67,8 @@ pub struct Live {
     pub gate: Gate,
     /// The values of secrets that went out.
     pub(crate) sent: Sent,
+    /// How many sign-ins began. A newer one ends the one before.
+    pub(crate) sign_ins: AtomicU64,
 }
 
 impl Live {

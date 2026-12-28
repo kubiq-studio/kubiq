@@ -17,7 +17,7 @@ use kubiq_spaces::scopes::Effective;
 use kubiq_spaces::work::{Progress, WorkOp, WorkReply};
 
 use crate::ui::spaces::setup::Probe;
-use crate::ui::spaces::view::{Phase, Send, SpaceView};
+use crate::ui::spaces::view::{OpenFile, Phase, Send, SpaceView};
 
 /// The time between two batches of events. The window draws at most once for each batch, whatever a
 /// script sends.
@@ -45,6 +45,9 @@ pub struct Hub {
     /// In the order of their tabs.
     pub open: Vec<(InstanceId, Entity<SpaceView>)>,
     pub active: Option<InstanceId>,
+    /// The spaces that an agent opened in a project that was not in front. One of the application
+    /// comes forward when its manifest says that it is one.
+    pub behind: BTreeSet<InstanceId>,
     /// The project in front. For a linked workspace it is the project that owns it.
     project: Option<ProjectId>,
     /// The folder that holds the project in front, when it is on this machine. A new space goes
@@ -60,6 +63,8 @@ pub struct Hub {
     dark: Option<bool>,
     /// Asks for the models of a harness, for the dialog of a start.
     pub probe: Option<Probe>,
+    /// Opens a file of a project in the editor of the window.
+    pub files: Option<OpenFile>,
 }
 
 impl Hub {
@@ -74,6 +79,7 @@ impl Hub {
             raise: None,
             open: Vec::new(),
             active: None,
+            behind: BTreeSet::new(),
             project: None,
             beside: None,
             projects: Vec::new(),
@@ -82,6 +88,7 @@ impl Hub {
             next: 1,
             dark: None,
             probe: None,
+            files: None,
         }
     }
 
@@ -170,7 +177,8 @@ impl Hub {
         self.rules.effective(project, id)
     }
 
-    /// The space of this path under this project, when it is open.
+    /// The space of this path under this project, when it is open. One of the application is under
+    /// each project.
     pub fn find(
         &self,
         path: &str,
@@ -179,13 +187,14 @@ impl Hub {
     ) -> Option<(InstanceId, Entity<SpaceView>)> {
         let of = |v: &Entity<SpaceView>| {
             let v = v.read(cx);
-            v.path == path && v.project == project
+            v.path == path && (v.is_app() || v.project == project)
         };
         self.open.iter().find(|(_, v)| of(v)).cloned()
     }
 
     /// Open a space under a project and bring it forward. One that is open already comes forward as
-    /// it is. The same path under another project is another space.
+    /// it is. The same path under another project is another space, unless it is one of the
+    /// application.
     pub fn open(
         &mut self,
         path: String,
@@ -201,10 +210,11 @@ impl Hub {
         let instance = self.next;
         self.next += 1;
         let send = self.send.clone();
-        let probe = self.probe.clone();
+        let (probe, files) = (self.probe.clone(), self.files.clone());
         let view = cx.new(|cx| {
             let mut view = SpaceView::new(instance, path.clone(), project, send, window, cx);
             view.probe = probe;
+            view.files = files;
             view
         });
         self.open.push((instance, view.clone()));
@@ -258,7 +268,7 @@ impl Hub {
         };
         let (path, project) = {
             let view = view.read(cx);
-            (view.path.clone(), view.project.map(|id| id.to_string()))
+            (view.path.clone(), view.opened_in.map(|id| id.to_string()))
         };
         let ended = view.read(cx).phase == Phase::Closed;
         view.update(cx, |view, cx| match ended {
@@ -286,6 +296,7 @@ impl Hub {
             return;
         };
         let (_, view) = self.open.remove(at);
+        self.behind.remove(&instance);
         view.update(cx, |v, _| v.close());
         if self.active == Some(instance) {
             self.active = self
@@ -353,12 +364,16 @@ impl Hub {
                 event => event,
             };
             let to = event.instance();
+            let read = matches!(event, Event::Opened { .. });
             let seen = page(&event).is_none_or(|p| last[&p] == i);
             if let Some((_, view)) = self.open.iter().find(|(id, _)| Some(*id) == to && seen) {
                 view.update(cx, |view, cx| view.take(event, window, cx));
                 if !touched.contains(view) {
                     touched.push(view.clone());
                 }
+            }
+            if let Some(id) = to.filter(|_| read) {
+                self.settle_app(id, cx);
             }
             i += 1;
             if begun.elapsed() >= time {
@@ -367,6 +382,27 @@ impl Hub {
         }
         for view in touched {
             view.update(cx, |view, cx| view.settle(window, cx));
+        }
+    }
+
+    /// The manifest of a space was read. One of the application runs once in the window, so a second
+    /// one of the same path closes, and the first one stands for it.
+    fn settle_app(&mut self, instance: InstanceId, cx: &mut Context<Self>) {
+        let behind = self.behind.remove(&instance);
+        let view = self.open.iter().find(|(id, _)| *id == instance);
+        let Some(view) = view.map(|(_, view)| view.read(cx)).filter(|v| v.is_app()) else {
+            return;
+        };
+        let path = view.path.clone();
+        let same = |v: &SpaceView| v.instance != instance && v.is_app() && v.path == path;
+        let first = self.open.iter().find(|(_, v)| same(v.read(cx)));
+        let first = first.map(|(id, _)| *id);
+        let front = behind || self.active == Some(instance);
+        if first.is_some() {
+            self.close(instance, cx);
+        }
+        if front && (behind || first.is_some()) {
+            self.show(first.unwrap_or(instance), cx);
         }
     }
 

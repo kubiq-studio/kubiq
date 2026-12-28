@@ -55,6 +55,9 @@ fn inside(s: &SpaceView) -> Layout {
 
 /// Do a change at once. The script hears it and may answer with a layout of its own.
 pub fn commit(layout: &mut Layout, change: &LayoutChange) {
+    if let LayoutChange::Close { panel } = change {
+        layout.docks.retain(|d| d.panel.id != *panel);
+    }
     let regions = [
         &mut layout.left,
         &mut layout.centre,

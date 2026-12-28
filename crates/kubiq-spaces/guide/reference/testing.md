@@ -31,8 +31,8 @@ permission allowed.
 An unknown field is an error. A row name in `allow` has one of these forms: `proc:<name>`,
 `http:<host>`, `fs:<root>:read`, `fs:<root>:write`, `web:connect:<origin>`, `web:resource:<origin>`,
 `web:live`, `kubiq:projects:current`, `kubiq:tasks:read`, `kubiq:agents:read`, `kubiq:agents:message`,
-`connections:<provider>:read`, `connections:<provider>:write`, `secrets:<name>`, `agents:chat`,
-`agents:headless`, `pick:files`, `shell:<name>`, `tools:<server>:read`, `tools:<server>:write`.
+`connections:<provider>:read`, `connections:<provider>:write`, `secrets:<name>`, `oidc:<name>`,
+`channel:functions`, `channel:events`, `agents:chat`, `agents:headless`, `pick:files`, `shell:<name>`, `tools:<server>:read`, `tools:<server>:write`.
 
 ## Permissions in a test
 
@@ -43,7 +43,7 @@ In Kubiq, a test gets a permission only when two conditions are true:
 
 Run the space with `space_run`, let the user answer the card, then run the test again. The report
 names each permission that the test allowed and the user did not. The rows of `kubiq`, `connections`,
-`secrets`, `agents`, `tools` and `pick` are different. A fake answers them, so `allow` alone decides. A scope that is off in the settings stays off:
+`secrets`, `agents`, `tools`, `pick`, `oidc` and `channel` are different. A fake answers them, so `allow` alone decides. A scope that is off in the settings stays off:
 [scopes.md](scopes.md). Outside Kubiq, the file alone decides.
 
 A test has its own data folder, which goes away after it. So `state` starts empty. Pages do not run in
@@ -70,6 +70,8 @@ Each step is an object with one key. A step that fails ends the test.
 | `{"pick": ["id"]}` | Answers the dialog of a selection. See below |
 | `{"confirm": true}` | Says yes, or with `false` no, to a confirm or to a site |
 | `{"start": true}` | Accepts, or with `false` cancels, the dialog that starts an agent. It keeps the values that the dialog opened with |
+| `{"signIn": {"code": "c1"}}` | Answers the dialog of a sign-in, and plays the service. The object has the parameters of the answer. `false` cancels |
+| `{"call": {"function", "args", "agent"}}` | Calls a function of `channel.expose`, as an agent does. See [below](#calls-of-agents) |
 | `{"answer": true}` | Answers the open dialog: `true` for a confirm, a text for a prompt, `null` for a cancel |
 | `{"layout": {"change"}}` | The user closes, chooses or resizes a panel |
 
@@ -122,7 +124,33 @@ it takes the name of the new file. An empty list cancels. A dialog of a `use` or
 { "pick": ["c1"] }
 ```
 
+The step `signIn` sends the answer and the state of this sign-in to the endpoint, as a browser does. No page
+opens. `{"error": "access_denied"}` is a no at the service. The token request uses `http.fetch`, which is
+real. `space_act` has no step `signIn`.
+
 `shell`, `proc` and `http` are real in a test, so they need the answer of the user.
+
+## Calls of agents
+
+The step `call` calls a function of [`channel.expose`](kubiq.md#functions-and-events-for-agents). `args` is
+`null` when it is absent, and `agent` is `test`. The answers are in `/returned`, in the order in which they
+came. The events that left are in `/emitted`. Each of the two keeps the last 50.
+
+```json
+{
+  "allow": ["channel:functions", "channel:events"],
+  "steps": [
+    { "call": { "function": "notes.add", "args": { "text": "Call Ada" }, "agent": "Reviewer" } },
+    { "expect": { "at": "/returned/0", "equals": { "ok": true, "value": { "id": 1 } } } },
+    { "expect": { "at": "/emitted/0", "equals": { "event": "notes.changed", "data": { "open": 1 } } } },
+    { "call": { "function": "notes.add", "args": { "text": 7 } } },
+    { "expect": { "at": "/returned/1/ok", "equals": false } }
+  ]
+}
+```
+
+With `ok` `false`, `value` is the text of the error. `space_act` has no step `call`, because an agent has the
+tool `space_call`.
 
 ## `expect`
 
@@ -139,7 +167,8 @@ A test tries an expectation again for 3 s, because a timer or a call may still r
 | `at` and `equals` | The value at this JSON Pointer of the screen is equal to `equals` |
 
 `at` points into the screen: `/surfaces`, `/layout`, `/commands`, `/status`, `/toasts`,
-`/dialogs`, `/console`.
+`/dialogs`, `/console`, and `/files` for the files that the space opened in the editor. For agents there are
+`/channel/functions`, `/channel/events`, `/returned` and `/emitted`. A list that is empty is not there.
 `text` sees A2UI and canvas surfaces, not pages.
 
 Write one file for each thing that a person comes to do. Keep the files with the space.

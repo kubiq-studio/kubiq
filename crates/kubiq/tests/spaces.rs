@@ -24,14 +24,14 @@ use kubiq_proto::spaces::{
     Event, Listed, Look, Request, SpacesEvent, SpacesRequest, WorkOp, WorkReply,
 };
 use kubiq_proto::work::{Activity, AgentId, WorkAgent, WorkSession};
-use kubiq_spaces::manifest::Manifest;
+use kubiq_spaces::manifest::{Manifest, Pane};
 use kubiq_spaces::permissions::{PermissionRow, Risk};
 use kubiq_spaces::proto::Source;
 use kubiq_spaces::proto::{
     Candidate, Dialog, Held, PickAsk, PickWhat, Quoted, Setup, SetupAsk, SetupDefinition,
     SetupHarness, Verb,
 };
-use kubiq_spaces::proto::{Layout, Panel, Region};
+use kubiq_spaces::proto::{DockedPanel, Layout, Panel, Region};
 use kubiq_spaces::work::{FileInfo, Files, Kind, Progress, Step, Taken};
 
 const PATH: &str = "/tmp/front/spaces/board";
@@ -1547,6 +1547,100 @@ fn a_side_panel_goes_and_comes_with_the_mode(cx: &mut TestAppContext) {
     assert_eq!(f.panels(cx), ["space-area", "space-right"]);
 }
 
+/// A panel of `layout.dock` stands in each mode where its space has a tab.
+#[gpui::test]
+fn a_panel_that_a_script_opens_stands_in_each_mode(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let instance = a_board(&f, f.front, cx);
+    let centre = f.state.read_with(cx, |app, cx| {
+        let hub = app.spaces.hub().unwrap().read(cx);
+        hub.front().unwrap().read(cx).layout.centre.clone()
+    });
+    let docks = |raise| Layout {
+        centre: centre.clone(),
+        docks: vec![DockedPanel {
+            side: Pane::Bottom,
+            panel: Panel {
+                id: "log".into(),
+                title: "Log".into(),
+                surface: "side-form".into(),
+                closable: true,
+                ..Panel::default()
+            },
+            raise,
+        }],
+        ..Layout::default()
+    };
+    let layout = docks(1);
+    f.engine(Event::Layout { instance, layout }, cx);
+    for mode in [RailMode::SPACES, RailMode::IDE, RailMode::EXPLORER] {
+        f.mode(mode, cx);
+        let panels = f.panels(cx);
+        assert!(panels.contains(&"space-bottom".to_string()), "{panels:?}");
+    }
+    let layout = docks(2);
+    f.engine(Event::Layout { instance, layout }, cx);
+    let layout = Layout {
+        centre: centre.clone(),
+        ..Layout::default()
+    };
+    f.engine(Event::Layout { instance, layout }, cx);
+    assert!(!f.panels(cx).contains(&"space-bottom".to_string()));
+}
+
+/// The event of a script or a page brings the file of the project of the space, at its line.
+#[gpui::test]
+fn a_space_opens_a_file_of_its_project(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let instance = a_board(&f, f.front, cx);
+    let event = Event::OpenFile {
+        instance,
+        path: "src/main.rs".into(),
+        line: Some(12),
+    };
+    f.engine(event, cx);
+    assert_eq!(f.rail_mode(cx), RailMode::IDE);
+    assert_eq!(edited(&f, cx).as_deref(), Some("src/main.rs"));
+}
+
+/// The browser of the system opens with the yes of the user, and not before it.
+#[gpui::test]
+fn a_sign_in_opens_the_browser_after_the_yes(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.mode(RailMode::SPACES, cx);
+    let instance = a_board(&f, f.front, cx);
+    let space = f.state.read_with(cx, |app, cx| {
+        app.spaces.hub().unwrap().read(cx).front().unwrap().clone()
+    });
+    let url = "https://login.a.com/authorize?state=s";
+    let ask = PickAsk {
+        what: PickWhat::SignIn {
+            origin: "https://login.a.com".into(),
+            url: Quoted(url.into()),
+        },
+        gives: "One sign-in.".into(),
+        reason: None,
+        candidates: Vec::new(),
+    };
+    let pick = Event::Pick {
+        instance,
+        pick: 1,
+        ask: Box::new(ask),
+    };
+    f.engine(pick, cx);
+    later(cx, 2000);
+    assert_eq!(cx.opened_url(), None);
+    f.said(cx);
+    f.act(cx, |_, window, cx| {
+        kubiq::ui::spaces::pick::confirm(&space, window, cx)
+    });
+    assert_eq!(cx.opened_url().as_deref(), Some(url));
+    let (asked, _) = f.said(cx);
+    let yes =
+        |r: &Request| matches!(r, Request::Picked { pick: 1, chosen, .. } if chosen.0.len() == 1);
+    assert!(asked.iter().any(yes));
+}
+
 /// A space says on which side it opens. The one that is written here is in the main view of the IDE.
 #[gpui::test]
 fn a_companion_stands_at_its_side(cx: &mut TestAppContext) {
@@ -1588,6 +1682,202 @@ fn a_package_keeps_its_side_in_the_ide(cx: &mut TestAppContext) {
     f.read(id, "pane = \"left\"", cx);
     f.mode(RailMode::IDE, cx);
     assert_eq!(f.panels(cx), ["space-area-left"]);
+}
+
+/// What the manifest of a space of the application has under `[space]`.
+const APP: &str = "scope = \"app\"";
+
+const MODES: [RailMode; 3] = [RailMode::SPACES, RailMode::IDE, RailMode::EXPLORER];
+
+fn take(f: &Fixture, project: ProjectId, cx: &mut TestAppContext) {
+    f.act(cx, |app, _, cx| app.take_project(project, cx));
+    f.state
+        .read_with(cx, |app, cx| assert_eq!(app.project(cx), Some(project)));
+}
+
+/// A space of the application is in view under each project, and with none.
+#[gpui::test]
+fn a_space_of_the_application_is_always_visible(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.show(f.front, cx);
+    let id = f.active(cx);
+    f.read(id, APP, cx);
+    assert_eq!(in_front(&f, cx), (PATH.to_string(), None));
+    let all = |what: &str, cx: &mut TestAppContext| {
+        for mode in MODES {
+            f.mode(mode, cx);
+            assert_eq!(f.panels(cx), ["space-area"], "{what} {mode:?}");
+        }
+    };
+    all("its own project", cx);
+    take(&f, f.other, cx);
+    all("another project", cx);
+    for project in [f.front, f.other] {
+        f.act(cx, |app, _, cx| app.close_project(project, true, cx));
+        assert_eq!(f.open_count(cx), 1);
+    }
+    f.state
+        .read_with(cx, |app, cx| assert_eq!(app.project(cx), None));
+    all("no project", cx);
+}
+
+/// One of a project is in the IDE of that project only, and it closes with it.
+#[gpui::test]
+fn a_space_of_a_project_stays_with_it(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.show(f.front, cx);
+    let id = f.active(cx);
+    f.read(id, "", cx);
+    f.mode(RailMode::IDE, cx);
+    assert_eq!(f.panels(cx), ["space-area"]);
+    take(&f, f.other, cx);
+    f.mode(RailMode::IDE, cx);
+    assert!(f.panels(cx).is_empty());
+    f.mode(RailMode::SPACES, cx);
+    assert_eq!(f.panels(cx), ["space-area"]);
+    let front = f.front;
+    f.act(cx, |app, _, cx| app.close_project(front, true, cx));
+    assert_eq!(f.open_count(cx), 0);
+}
+
+#[gpui::test]
+fn a_space_of_the_application_runs_once_for_all_projects(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.show(f.front, cx);
+    let first = f.active(cx);
+    f.read(first, APP, cx);
+    f.said(cx);
+    let open = |project, cx: &mut TestAppContext| {
+        f.code(cx, |code, window, cx| {
+            code.open(PATH.into(), project, window, cx)
+        })
+    };
+    open(Some(f.other), cx);
+    open(None, cx);
+    assert!(opened(&f.said(cx).0).is_empty());
+    assert_eq!((f.open_count(cx), f.active(cx)), (1, first));
+
+    // An agent of a project that is not in front brings it forward too.
+    f.mode(RailMode::IDE, cx);
+    f.show(f.other, cx);
+    assert_eq!((f.open_count(cx), f.rail_mode(cx)), (1, RailMode::SPACES));
+
+    // Two that ran for two projects become one when the manifest changes.
+    f.read(first, "", cx);
+    open(Some(f.other), cx);
+    let second = f.active(cx);
+    f.read(second, "", cx);
+    assert_eq!(f.open_count(cx), 2);
+    f.read(first, APP, cx);
+    f.read(second, APP, cx);
+    assert_eq!((f.open_count(cx), f.active(cx)), (1, first));
+}
+
+/// Nobody knows what a space is before its manifest is read. Then one of the application comes to the
+/// front, also when its agent works in another project.
+#[gpui::test]
+fn a_new_space_of_the_application_comes_to_the_front(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.mode(RailMode::SPACES, cx);
+    let front = Some(f.front);
+    f.code(cx, |code, window, cx| {
+        code.open("/tmp/front/spaces/list".into(), front, window, cx)
+    });
+    let list = f.active(cx);
+    f.read(list, "", cx);
+    for (more, forward) in [("", false), (APP, true)] {
+        f.show(f.other, cx);
+        assert_eq!(f.active(cx), list);
+        let board = f.state.read_with(cx, |app, cx| {
+            app.spaces.hub().unwrap().read(cx).open.last().unwrap().0
+        });
+        f.read(board, more, cx);
+        assert_eq!(f.active(cx) == board, forward, "{more}");
+        f.event(SpacesEvent::Stop { instance: board }, cx);
+    }
+}
+
+/// It is in view under each project, so an agent gets a picture of it there.
+#[gpui::test]
+fn a_picture_of_a_space_of_the_application_needs_no_project(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let id = a_board(&f, f.other, cx);
+    f.read(id, APP, cx);
+    ready(&f, id, cx);
+    let why = f.picture(id, None, cx);
+    assert!(why.contains(NO_PIXELS), "{why}");
+}
+
+/// The engine reads the scope at each load, and it gets the project of the first start again.
+#[gpui::test]
+fn a_space_keeps_the_project_that_it_opened_in(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.show(f.front, cx);
+    let id = f.active(cx);
+    f.read(id, APP, cx);
+    f.said(cx);
+    f.engine(Event::Closed { instance: id }, cx);
+    f.act(cx, |app, window, cx| {
+        let hub = app.spaces_hub(window, cx);
+        hub.update(cx, |hub, cx| hub.restart(id, cx));
+    });
+    let front = Some(f.front.to_string());
+    assert_eq!(opened(&f.said(cx).0), [(PATH.to_string(), front)]);
+    f.read(id, "", cx);
+    assert_eq!(in_front(&f, cx), (PATH.to_string(), Some(f.front)));
+}
+
+/// Only the spaces of the project count for the one that stands in the main view.
+#[gpui::test]
+fn a_space_of_the_application_leaves_the_main_view_to_the_project(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.mode(RailMode::SPACES, cx);
+    let front = Some(f.front);
+    f.code(cx, |code, window, cx| {
+        code.open("/registry/pods.kspace".into(), front, window, cx)
+    });
+    let pods = f.active(cx);
+    f.read(pods, &format!("{APP}\npane = \"left\""), cx);
+    f.show(f.front, cx);
+    let board = f.active(cx);
+    f.read(board, "pane = \"right\"", cx);
+    assert_eq!(f.panels(cx), ["space-area-left", "space-area-right"]);
+    f.mode(RailMode::IDE, cx);
+    assert_eq!(f.panels(cx), ["space-area", "space-area-left"]);
+}
+
+/// A space of the application opens a file of the project in front.
+#[gpui::test]
+fn a_space_of_the_application_opens_a_file_of_the_project_in_front(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.show(f.front, cx);
+    let instance = f.active(cx);
+    f.read(instance, APP, cx);
+    let file = || Event::OpenFile {
+        instance,
+        path: "src/main.rs".into(),
+        line: None,
+    };
+    let refused = |cx: &mut TestAppContext| {
+        f.state.read_with(cx, |app, cx| {
+            let hub = app.spaces.hub().unwrap().read(cx);
+            let console = &hub.front().unwrap().read(cx).console;
+            console
+                .iter()
+                .any(|l| l.text.contains("open in no project"))
+        })
+    };
+    take(&f, f.other, cx);
+    f.engine(file(), cx);
+    f.state
+        .read_with(cx, |app, cx| assert_eq!(app.project(cx), Some(f.other)));
+    assert_eq!(edited(&f, cx).as_deref(), Some("src/main.rs"));
+    assert!(!refused(cx));
+    for project in [f.front, f.other] {
+        f.act(cx, |app, _, cx| app.close_project(project, true, cx));
+    }
+    f.engine(file(), cx);
+    assert!(refused(cx));
 }
 
 #[gpui::test]

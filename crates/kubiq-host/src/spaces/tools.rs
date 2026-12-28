@@ -95,7 +95,7 @@ impl Tools {
             };
         };
         let id = project.parse().map_err(|_| "there is no such project.")?;
-        let place = self.shared.place(id, None);
+        let place = self.shared.place(id);
         let place = place.ok_or("there is no such project.")?;
         if place.folder.is_none() {
             return Err("the project is on another machine, out of reach of the tools.".into());
