@@ -246,6 +246,31 @@ export async function title(): Promise<unknown> {
   the page loads.
 * `browser_screenshot` is refused. Use `browser_get_content`.
 
+## Files in the editor
+
+A space can open a file of its project in the editor of Kubiq, from `api = "0.6"`. It needs no permission,
+because the space gets nothing back.
+
+```ts check
+import { editor, ui } from "kubiq";
+import { Column, Text, Button } from "kubiq/a2ui";
+
+const panel = ui.a2ui("where");
+panel.render(() => (
+  Column({ children: [
+    Text({ text: `The port is set in [main.ts, line 12](${editor.link("src/main.ts", 12)}).` }),
+    Button({ label: "Open the file", onClick: () => editor.open("src/main.ts", 12) }),
+  ] })
+));
+```
+
+* `editor.link(path, line?)` gives `kubiq://./files/src/main.ts#L12`. It works as the target of a link in the
+  Markdown of a `Text`, and as the `href` of an `<a>` in an HTML page: [html.md](html.md).
+* `editor.open(path, line?)` works only in the handler of an action of the user, as `ui.clipboard.write`.
+* A path is relative to the project. `$project/src/main.ts` is the same. A path that leaves the project is an
+  error.
+* A space that is open in no project opens no file, and the console says so.
+
 ## What there is not
 
 You cannot read what a selected agent says, answer a request of an agent, read or write a terminal, delete a

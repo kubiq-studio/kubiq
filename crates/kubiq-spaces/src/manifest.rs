@@ -130,6 +130,9 @@ pub struct Permissions {
     pub shell: Vec<Shell>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<Tools>,
+    // Since API 0.6.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub oidc: Vec<Oidc>,
 }
 
 impl Permissions {
@@ -216,6 +219,60 @@ pub struct Secret {
     /// later answer, so this is an ask of its own.
     #[serde(default)]
     pub body: bool,
+}
+
+/// A sign-in service. The user signs in there in the browser, and the answer comes to this machine.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Oidc {
+    pub name: String,
+    /// The hosts of the sign-in page, as in `[permissions.http]`.
+    pub hosts: Vec<String>,
+    /// Where the answer comes: `http://127.0.0.1/callback`, or with a port for a service that wants
+    /// the exact address. Without a port each sign-in takes a free one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect: Option<String>,
+}
+
+/// The parts of [`Oidc::redirect`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Redirect {
+    /// `127.0.0.1` or `localhost`.
+    pub host: String,
+    pub port: Option<u16>,
+    pub path: String,
+}
+
+impl Oidc {
+    pub const REDIRECT: &str = "http://127.0.0.1/callback";
+
+    pub fn redirect_text(&self) -> &str {
+        self.redirect.as_deref().unwrap_or(Self::REDIRECT)
+    }
+
+    /// `None` for an address that is not on this machine or that is not plain.
+    pub fn redirect(&self) -> Option<Redirect> {
+        let rest = self.redirect_text().strip_prefix("http://")?;
+        let (authority, path) = rest.split_at(rest.find('/')?);
+        let (host, port) = match authority.split_once(':') {
+            Some((host, port)) => {
+                let digits = port.bytes().all(|b| b.is_ascii_digit());
+                let number = port.parse::<u16>().ok().filter(|p| digits && *p >= 1024);
+                (host, Some(number?))
+            }
+            None => (authority, None),
+        };
+        let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.');
+        let good = matches!(host, "127.0.0.1" | "localhost")
+            && path.len() <= 128
+            && path.bytes().all(plain)
+            && !path.split('/').any(|part| part == "." || part == "..");
+        good.then(|| Redirect {
+            host: host.into(),
+            port,
+            path: path.into(),
+        })
+    }
 }
 
 /// The start of agents. The table itself is the ask.
@@ -690,6 +747,11 @@ impl Manifest {
                 texts.push(("permissions.secrets.label".into(), label, NAME_CHARS));
             }
         }
+        for oidc in &self.permissions.oidc {
+            for host in &oidc.hosts {
+                texts.push(("permissions.oidc.hosts".into(), host, ASK_CHARS));
+            }
+        }
         for shell in &self.permissions.shell {
             texts.push((
                 "permissions.shell.command".into(),
@@ -765,6 +827,7 @@ impl Manifest {
             })
             + self.permissions.connections.len()
             + self.permissions.secrets.len()
+            + self.permissions.oidc.len()
             + self.permissions.agents.as_ref().map_or(0, |a| {
                 usize::from(a.chat) + usize::from(a.headless)
             })
@@ -773,6 +836,7 @@ impl Manifest {
             // One row for the tools that only read, and one for the others.
             + 2 * self.permissions.tools.len();
         self.check_0_5(&mut out);
+        self.check_oidc(&mut out);
         if let Some(kubiq) = &self.permissions.kubiq {
             if kubiq.projects.is_none() {
                 out.push("permissions.kubiq: `projects` is missing. Write `projects = \"current\"` or `projects = \"all\"`. It sets the projects that are allowed.".into());
@@ -877,6 +941,46 @@ impl Manifest {
             }
         }
         out
+    }
+
+    /// The table that API 0.6 brought.
+    fn check_oidc(&self, out: &mut Vec<String>) {
+        let rows = &self.permissions.oidc;
+        let api = self.space.api.as_deref().and_then(crate::api::wanted);
+        if let Some((major, minor)) = api.filter(|api| *api < (0, 6) && !rows.is_empty()) {
+            out.push(format!(
+                "permissions.oidc needs API 0.6, and space.api is `{major}.{minor}`."
+            ));
+        }
+        let mut names = BTreeSet::new();
+        for row in rows {
+            let name = shown(&row.name);
+            if !plain_name(&row.name) {
+                out.push(format!(
+                    "permissions.oidc: `{name}` is not a name. Use letters, digits, `-`, `_` and `.`, 64 at most."
+                ));
+            } else if !names.insert(&row.name) {
+                out.push(format!("permissions.oidc: `{name}` is there twice."));
+            }
+            if row.hosts.is_empty() || row.hosts.len() > NAMES_CAP {
+                out.push(format!(
+                    "permissions.oidc: `hosts` of `{name}` must have from 1 to {NAMES_CAP} entries."
+                ));
+            }
+            for host in &row.hosts {
+                if crate::grants::HostPattern::parse(host).is_none() {
+                    out.push(format!(
+                        "permissions.oidc: `{}` of `{name}` is not a host. Write `login.example.com` or `*.example.com`.",
+                        shown(host)
+                    ));
+                }
+            }
+            if row.redirect().is_none() {
+                out.push(format!(
+                    "permissions.oidc: `redirect` of `{name}` must be `http://127.0.0.1` or `http://localhost`, with no port or one from 1024, and a plain path. Example: `http://localhost:8765/callback`."
+                ));
+            }
+        }
     }
 
     /// The tables that API 0.5 brought.
@@ -1253,6 +1357,41 @@ mod tests {
             let why = asks(text).unwrap_err();
             assert!(why.contains(want), "{text}: {why}");
         }
+    }
+
+    #[test]
+    fn a_sign_in_service_has_hosts_and_an_address_on_this_machine() {
+        let read = |api: &str, more: &str| {
+            Manifest::parse(&format!(
+                "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1.0.0\"\napi = \"{api}\"\n[[permissions.oidc]]\nname = \"idp\"\n{more}"
+            ))
+        };
+        let of = |redirect: &str| {
+            let more = format!("hosts = [\"login.a.com\"]\nredirect = \"{redirect}\"\n");
+            read("0.6", &more).map(|m| m.permissions.oidc[0].redirect().unwrap())
+        };
+        let usual = read("0.6", "hosts = [\"login.a.com\"]\n").unwrap();
+        let usual = usual.permissions.oidc[0].redirect().unwrap();
+        assert_eq!((usual.port, usual.path.as_str()), (None, "/callback"));
+        let fixed = of("http://localhost:8765/a/b").unwrap();
+        assert_eq!((fixed.host.as_str(), fixed.port), ("localhost", Some(8765)));
+        for bad in [
+            "https://127.0.0.1/a",
+            "http://a.com/a",
+            "http://127.0.0.1",
+            "http://127.0.0.1:80/a",
+            "http://127.0.0.1:+8765/a",
+            "http://127.0.0.1:/a",
+            "http://x@127.0.0.1/a",
+            "http://127.0.0.1/a?b=c",
+            "http://127.0.0.1/a#b",
+            "http://127.0.0.1/../a",
+        ] {
+            assert!(of(bad).unwrap_err().contains("`redirect`"), "{bad}");
+        }
+        assert!(read("0.6", "hosts = []\n").unwrap_err().contains("from 1"));
+        let old = read("0.5", "hosts = [\"login.a.com\"]\n").unwrap_err();
+        assert!(old.contains("needs API 0.6"), "{old}");
     }
 
     #[test]

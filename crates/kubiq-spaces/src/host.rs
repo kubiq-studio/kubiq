@@ -544,6 +544,8 @@ struct Instance {
     byte_tokens: f64,
     tokens_at: Instant,
     slow_said: Option<Instant>,
+    /// When a page last opened a file of the project.
+    link_at: Option<Instant>,
     /// The runtime in use has until then to run `space.onClose`. Then the new one takes over.
     swap_by: Option<Instant>,
     /// The inspector waits for the answer of the worker.
@@ -604,6 +606,7 @@ impl Instance {
             byte_tokens: BYTES_BURST,
             tokens_at: now,
             slow_said: None,
+            link_at: None,
             swap_by: None,
             inspecting: false,
             watch: (false, false),
@@ -1301,6 +1304,9 @@ impl Instance {
                     }
                 }
             }
+            Msg::Html(HtmlMessage::Emit { name, data, .. }) if name == PAGE_LINK => {
+                self.page_link(data.as_str().unwrap_or_default());
+            }
             Msg::Html(message) => {
                 let payload = match message {
                     HtmlMessage::Emit {
@@ -1325,6 +1331,26 @@ impl Instance {
             }
         }
         true
+    }
+
+    /// A click on a link to a file (`page.js`). A script of the page can send it too, so there is one
+    /// in a second at most.
+    fn page_link(&mut self, link: &str) {
+        let Some((path, line)) = crate::editor::parse(link) else {
+            return self.say(
+                Level::Warn,
+                "A link of a page names no file of the project. Make it with `editor.link`.",
+            );
+        };
+        if self.link_at.is_some_and(|at| at.elapsed() < LINK_EVERY) {
+            return;
+        }
+        self.link_at = Some(Instant::now());
+        self.emit(Event::OpenFile {
+            instance: self.id,
+            path,
+            line,
+        });
     }
 
     /// The next moment the loop has something to do without a message.
@@ -1740,6 +1766,10 @@ impl Instance {
         self.leave_home(None);
     }
 }
+
+/// The event of `page.js` for a click on a link to a file. The script of the space does not get it.
+const PAGE_LINK: &str = "kubiq:open";
+const LINK_EVERY: Duration = Duration::from_secs(1);
 
 /// A message that the limit of the inbox counts.
 fn counted(msg: &Msg) -> bool {

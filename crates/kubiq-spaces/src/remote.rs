@@ -230,6 +230,7 @@ fn power_of(op: &str) -> &'static str {
         Some("kubiq" | "projects") => "kubiq",
         Some("connections") => "connections",
         Some("secrets") => "secrets",
+        Some("oidc") => "oidc",
         Some("agents") => "agents",
         Some("shell") => "shell",
         Some("tools") => "tools",

@@ -200,7 +200,7 @@ pub fn lines() -> &'static [Line] {
                 ],
             ),
             v0(
-                file!("v0", "api.json").1,
+                "{\"version\":\"0.5.0\"}",
                 ["all.ts", "kit.ts"],
                 &[
                     file!("v0", "work.ts"),
@@ -216,6 +216,28 @@ pub fn lines() -> &'static [Line] {
                     file!("v0", "shell.ts"),
                     file!("v0", "tools.ts"),
                     file!("v0", "all.ts"),
+                ],
+            ),
+            v0(
+                file!("v0", "api.json").1,
+                ["space.ts", "kit.ts"],
+                &[
+                    file!("v0", "work.ts"),
+                    file!("v0", "kubiq.ts"),
+                    file!("v0", "kit.ts"),
+                    file!("v0", "scopes.ts"),
+                    file!("v0", "main.ts"),
+                    file!("v0", "files.ts"),
+                    file!("v0", "projects.ts"),
+                    file!("v0", "runs.ts"),
+                    file!("v0", "connections.ts"),
+                    file!("v0", "secrets.ts"),
+                    file!("v0", "shell.ts"),
+                    file!("v0", "tools.ts"),
+                    file!("v0", "all.ts"),
+                    file!("v0", "oidc.ts"),
+                    file!("v0", "editor.ts"),
+                    file!("v0", "space.ts"),
                 ],
             ),
         ]

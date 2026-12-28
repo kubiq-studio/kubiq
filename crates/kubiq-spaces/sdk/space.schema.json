@@ -131,6 +131,20 @@
             }
           }
         },
+        "oidc": {
+          "type": "array",
+          "description": "Sign-in services. The user signs in there in the browser, and the answer comes to this machine. Needs api 0.6.",
+          "items": {
+            "type": "object",
+            "required": ["name", "hosts"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "hosts": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "The hosts of the sign-in page, as in `[permissions.http].hosts`." },
+              "redirect": { "type": ["string", "null"], "description": "Where the answer comes: `http://127.0.0.1` or `http://localhost`, with no port or one from 1024, and a plain path. The default is `http://127.0.0.1/callback`, with a free port each time." }
+            }
+          }
+        },
         "agents": {
           "type": ["object", "null"],
           "description": "The start of agents. Needs `projects` in `[permissions.kubiq]`, and api 0.5.",

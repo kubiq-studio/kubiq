@@ -46,6 +46,7 @@ fn heading(what: &PickWhat) -> (String, &'static str) {
         PickWhat::Store => ("Use a store", "Allow"),
         PickWhat::Tab => ("Use a browser tab", "Allow"),
         PickWhat::Site { .. } => ("Use a site in the browser", "Allow"),
+        PickWhat::SignIn { .. } => ("Sign in with your browser", "Open browser"),
         PickWhat::Setup { .. } => ("Start an agent", "Start"),
         PickWhat::Confirm { verb, .. } => match verb {
             Verb::Run => ("Run this step", "Run"),
@@ -72,6 +73,7 @@ fn none(what: &PickWhat) -> String {
         PickWhat::File { .. }
         | PickWhat::Secret { .. }
         | PickWhat::Site { .. }
+        | PickWhat::SignIn { .. }
         | PickWhat::Setup { .. }
         | PickWhat::Confirm { .. } => String::new(),
     }
@@ -137,7 +139,7 @@ pub fn dialog(
             !s.secret.read(cx).value().is_empty()
         }
         // The title can be cut when the name of the space is long, so the origin stands here.
-        PickWhat::Site { origin } => {
+        PickWhat::Site { origin } | PickWhat::SignIn { origin, .. } => {
             body = body.child(field("Site", origin));
             true
         }
@@ -391,6 +393,14 @@ pub fn confirm(space: &Entity<SpaceView>, window: &mut Window, cx: &mut App) {
         }
         PickWhat::File { select, name, .. } => (*select, name.clone()),
         PickWhat::Site { .. } | PickWhat::Confirm { .. } => {
+            return space.update(cx, |s, cx| s.choose(vec!["yes".into()], window, cx));
+        }
+        PickWhat::SignIn { url, .. } => {
+            let url = url.0.clone();
+            // The host checked the address. The browser gets nothing else than a web page here.
+            if url.starts_with("https://") || url.starts_with("http://") {
+                cx.open_url(&url);
+            }
             return space.update(cx, |s, cx| s.choose(vec!["yes".into()], window, cx));
         }
         PickWhat::Setup { .. } => return space.update(cx, |s, cx| s.answer_setup(window, cx)),

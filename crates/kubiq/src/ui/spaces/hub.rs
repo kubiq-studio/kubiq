@@ -17,7 +17,7 @@ use kubiq_spaces::scopes::Effective;
 use kubiq_spaces::work::{Progress, WorkOp, WorkReply};
 
 use crate::ui::spaces::setup::Probe;
-use crate::ui::spaces::view::{Phase, Send, SpaceView};
+use crate::ui::spaces::view::{OpenFile, Phase, Send, SpaceView};
 
 /// The time between two batches of events. The window draws at most once for each batch, whatever a
 /// script sends.
@@ -60,6 +60,8 @@ pub struct Hub {
     dark: Option<bool>,
     /// Asks for the models of a harness, for the dialog of a start.
     pub probe: Option<Probe>,
+    /// Opens a file of a project in the editor of the window.
+    pub files: Option<OpenFile>,
 }
 
 impl Hub {
@@ -82,6 +84,7 @@ impl Hub {
             next: 1,
             dark: None,
             probe: None,
+            files: None,
         }
     }
 
@@ -201,10 +204,11 @@ impl Hub {
         let instance = self.next;
         self.next += 1;
         let send = self.send.clone();
-        let probe = self.probe.clone();
+        let (probe, files) = (self.probe.clone(), self.files.clone());
         let view = cx.new(|cx| {
             let mut view = SpaceView::new(instance, path.clone(), project, send, window, cx);
             view.probe = probe;
+            view.files = files;
             view
         });
         self.open.push((instance, view.clone()));

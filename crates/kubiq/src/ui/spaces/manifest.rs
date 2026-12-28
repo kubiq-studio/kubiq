@@ -21,7 +21,7 @@ use gpui_component::IconName;
 use gpui_component::input::{EditorState, InputEvent, InputState, Position};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::spaces::SpaceSettings;
-use kubiq_spaces::manifest::{Access, AgentAccess, Limits, Manifest, Pane, Proc, Scope};
+use kubiq_spaces::manifest::{Access, AgentAccess, Limits, Manifest, Oidc, Pane, Proc, Scope};
 use kubiq_spaces::manifest_edit::{self, Diagnosis, diagnose, entry};
 use kubiq_spaces::permissions::PermissionRow;
 use kubiq_spaces::scopes::{Effective, wanted};
@@ -1054,6 +1054,50 @@ impl ManifestForm {
         out
     }
 
+    fn oidc(
+        &mut self,
+        m: &Manifest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let base = owned(&["permissions", "oidc"]);
+        let services = &m.permissions.oidc;
+        let mut out = Vec::new();
+        for (ix, one) in services.iter().enumerate() {
+            let row = under(&base, entry(ix));
+            let at = |key: &str| under(&row, key);
+            let redirect = one.redirect.as_deref().unwrap_or_default();
+            let usual = Oidc::REDIRECT;
+            let name = self.field(at("name"), How::Must, &one.name, "company", window, cx);
+            let hosts = self.list(&at("hosts"), &one.hosts, "login.example.com", window, cx);
+            let redirect = self.field(at("redirect"), How::May, redirect, usual, window, cx);
+            let mut rows = vec![
+                line(
+                    "Name",
+                    "The name of the service in the script.",
+                    name,
+                    Vec::new(),
+                ),
+                line("Hosts", "The hosts of the sign-in page.", hosts, Vec::new()),
+                line(
+                    "Redirect",
+                    "The address on this machine for the answer. Without a port, each sign-in takes a free one.",
+                    redirect,
+                    Vec::new(),
+                ),
+            ];
+            rows.extend(self.remove_all(&row, "Remove the service", cx));
+            out.push(boxed(rows));
+        }
+        let mut names = (1..).map(|n| format!("service-{n}"));
+        let name = names.find(|name| !services.iter().any(|s| s.name == *name));
+        let next = under(&base, entry(services.len()));
+        let row = json!({"name": name, "hosts": ["login.example.com"]});
+        out.extend(self.add_row("manifest-add-oidc", "Add sign-in service", next, row, cx));
+        out.extend(self.faults("permissions.oidc", &[]));
+        out
+    }
+
     fn agents(
         &mut self,
         m: &Manifest,
@@ -1373,6 +1417,7 @@ impl ManifestForm {
             form_group("Permissions: selected files", self.picks(m, cx)),
             form_group("Permissions: connections", self.connections(m, window, cx)),
             form_group("Permissions: secrets", self.secrets(m, window, cx)),
+            form_group("Permissions: sign-in", self.oidc(m, window, cx)),
             form_group("Permissions: start agents", self.agents(m, window, cx)),
             form_group("Permissions: shell", self.shell(m, window, cx)),
             form_group("Permissions: tools", self.tools(m, window, cx)),

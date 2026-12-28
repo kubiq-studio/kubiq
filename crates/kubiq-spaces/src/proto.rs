@@ -258,6 +258,14 @@ pub enum Event {
         instance: InstanceId,
         text: String,
     },
+    /// Open a file of the project in the editor of Kubiq. `path` is relative to the project and
+    /// plain ([`crate::paths::normalize`]). The host sent it in a step that a person started.
+    OpenFile {
+        instance: InstanceId,
+        path: String,
+        #[serde(default)]
+        line: Option<u32>,
+    },
     Dialog {
         instance: InstanceId,
         dialog: u64,
@@ -400,6 +408,7 @@ impl Event {
             | Event::Status { instance, .. }
             | Event::Toast { instance, .. }
             | Event::Clipboard { instance, .. }
+            | Event::OpenFile { instance, .. }
             | Event::Dialog { instance, .. }
             | Event::Pick { instance, .. }
             | Event::PickOver { instance, .. }
@@ -429,6 +438,7 @@ impl Event {
             Event::Status { .. } => "Status",
             Event::Toast { .. } => "Toast",
             Event::Clipboard { .. } => "Clipboard",
+            Event::OpenFile { .. } => "OpenFile",
             Event::Dialog { .. } => "Dialog",
             Event::Pick { .. } => "Pick",
             Event::PickOver { .. } => "PickOver",
@@ -461,6 +471,20 @@ pub struct Layout {
     pub centre: Option<Region>,
     pub right: Option<Region>,
     pub bottom: Option<Region>,
+    /// Panels that the script opened in the docks of the window (`layout.dock`). They stand there in
+    /// each mode of the window.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub docks: Vec<DockedPanel>,
+}
+
+/// A panel in the docks of the Kubiq window, on one side of it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DockedPanel {
+    pub side: crate::manifest::Pane,
+    pub panel: Panel,
+    /// It grows each time that the script opens the panel or brings it to the front.
+    pub raise: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -660,6 +684,13 @@ pub enum PickWhat {
     Setup {
         start: Box<SetupAsk>,
     },
+    /// Yes or no for a sign-in page in the browser of the user. After a yes the window opens `url`
+    /// there, and then answers. Any text in the answer is the yes.
+    SignIn {
+        origin: String,
+        /// It holds the state of the sign-in, so only the window of the user gets it.
+        url: Quoted,
+    },
     /// Yes or no for one step that a tool does next. Any text in the answer is the yes.
     Confirm {
         /// Words of Kubiq about the step.
@@ -684,6 +715,7 @@ impl PickWhat {
             | PickWhat::File { .. }
             | PickWhat::Secret { .. }
             | PickWhat::Tab
+            | PickWhat::SignIn { .. }
             | PickWhat::Confirm { .. } => false,
         }
     }

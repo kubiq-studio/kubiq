@@ -3,6 +3,21 @@
 One section for each version, the newest first. `docs/api-versioning.md` says which number goes up.
 A section names each thing that changed or went away, with the before and the after.
 
+## 0.6.0
+
+Sign-in at a service, files in the editor, and panels in the docks at any time.
+
+- **Sign-in.** `oidc.authorize(name, options)` signs the user in with OpenID Connect or OAuth 2.0, with the
+  authorization code flow and PKCE, in the browser of the system. `[[permissions.oidc]]` and the scope `oidc`.
+  The script gets the code and exchanges it itself. In a test, the step `signIn` answers it.
+- **Editor.** `editor.link(path, line?)` makes a link to a file of the project, for the Markdown of a `Text`
+  and for `<a>` in a page. `editor.open(path, line?)` opens the file in an action of the user. No permission.
+- **Docks.** `layout.dock(side, panel)` opens a panel in the docks of the window and brings it to the front,
+  8 at most.
+
+`PermissionError.permission` has a new word: `oidc`.
+No name changed and nothing went away, so a space moves from 0.5 with one edit: `api = "0.6"`.
+
 ## 0.5.0
 
 What the user selects, and more of Kubiq. Each part has a table of its own in the manifest and a scope.

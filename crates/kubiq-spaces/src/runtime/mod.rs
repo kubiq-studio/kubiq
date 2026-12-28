@@ -728,6 +728,19 @@ pub fn send(book: &mut Book, instance: InstanceId, kind: &str, text: &str) -> Re
             }
             Event::Clipboard { instance, text }
         }
+        "openFile" => {
+            if !book.by_user {
+                return Err("editor.open works only in the handler of an action of the user: a click, a key or a command. Call it before the first `await` that waits for something else.".into());
+            }
+            let path = value["path"].as_str().and_then(crate::editor::clean);
+            let path = path.ok_or("editor.open takes the path of a file in the project.")?;
+            let line = value["line"].as_u64().and_then(|n| u32::try_from(n).ok());
+            Event::OpenFile {
+                instance,
+                path,
+                line: line.filter(|n| *n > 0),
+            }
+        }
         "status" => Event::Status {
             instance,
             items: serde_json::from_value(value).map_err(bad)?,

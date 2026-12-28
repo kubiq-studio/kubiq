@@ -48,6 +48,9 @@ pub struct Mirror {
     pub pick: Option<Picking>,
     pub ready: bool,
     pub crashed: Option<String>,
+    /// The files that the space opened in the editor, as `src/a.ts` or `src/a.ts:12`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
     /// The bytes that came for the surfaces since they were last counted.
     #[serde(skip)]
     fed: usize,
@@ -152,6 +155,9 @@ fn draw(doc: &mut Doc, ops: &[Op]) -> Option<Vec<String>> {
     doc.view = view.or(doc.view);
     selected
 }
+
+/// The last files of [`Mirror::files`].
+const FILES_KEPT: usize = 50;
 
 impl Mirror {
     /// A control wrote into the data model, or a dialog got its answer. The host does not say it back.
@@ -266,6 +272,12 @@ impl Mirror {
             Event::Commands { commands, .. } => self.commands = commands.clone(),
             Event::Status { items, .. } => self.status = items.clone(),
             Event::Toast { text, .. } => self.toasts.push(text.clone()),
+            Event::OpenFile { path, line, .. } => {
+                let at = line.map(|n| format!(":{n}")).unwrap_or_default();
+                self.files.push(format!("{path}{at}"));
+                let extra = self.files.len().saturating_sub(FILES_KEPT);
+                self.files.drain(..extra);
+            }
             Event::Console { line, .. } => self.console.push(line.clone()),
             Event::Ready { .. } => {
                 self.ready = true;

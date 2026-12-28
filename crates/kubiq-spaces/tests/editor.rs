@@ -1,0 +1,115 @@
+//! Links to files of the project, from a script and from a page.
+
+mod common;
+
+use common::{Harness, manifest, space};
+use kubiq_spaces::host::Policy;
+use kubiq_spaces::html::HtmlMessage;
+use kubiq_spaces::proto::{Event, Request};
+use serde_json::json;
+
+const SCRIPT: &str = r##"
+import { commands, editor, ui } from "kubiq";
+(globalThis as any).editor = editor;
+const page = ui.html("page", "web/index.html");
+page.on("kubiq:open", () => console.log("the script heard it"));
+commands.add({ id: "open", title: "Open", run: () => editor.open("$project/src/a b.ts", 12) });
+commands.add({ id: "late", title: "Late", run: () => {
+  setTimeout(() => { try { editor.open("a.ts"); } catch (e: any) { console.log("late:", e.message); } }, 1);
+} });
+"##;
+
+fn started() -> (tempfile::TempDir, Harness) {
+    let toml = manifest("").replace("api = \"0.1\"", "api = \"0.6\"");
+    let dir = space(&[
+        ("space.toml", &toml),
+        ("src/main.ts", SCRIPT),
+        ("web/index.html", "<h1>page</h1>"),
+    ]);
+    let mut h = Harness::new(Policy::AllowAll);
+    h.run(1, dir.path());
+    (dir, h)
+}
+
+fn command(h: &Harness, id: &str) {
+    h.send(Request::Command {
+        instance: 1,
+        id: id.into(),
+    });
+}
+
+#[track_caller]
+fn opened(h: &mut Harness) -> (String, Option<u32>) {
+    match h.wait(|e| matches!(e, Event::OpenFile { .. })) {
+        Event::OpenFile { path, line, .. } => (path, line),
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn a_link_reads_back_as_its_path() {
+    let (_dir, mut h) = started();
+    for (call, path, line) in [
+        ("editor.link('src/main.ts')", "src/main.ts", None),
+        (
+            "editor.link('$project/./a (1)/b#c%.ts', 12)",
+            "a (1)/b#c%.ts",
+            Some(12),
+        ),
+        ("editor.link('è/ü.md', 1)", "è/ü.md", Some(1)),
+    ] {
+        let link = h.eval(1, call);
+        assert!(!link.contains(['(', ')', ' ']), "{link}");
+        let read = kubiq_spaces::editor::parse(&link);
+        assert_eq!(read, Some((path.to_string(), line)), "{link}");
+    }
+    for bad in [
+        "'/etc/passwd'",
+        "'../a'",
+        "'a/../../b'",
+        "''",
+        "'a\\\\b'",
+        "'a', 0",
+        "'a', 1.5",
+    ] {
+        let why = h.eval(1, &format!("editor.link({bad})"));
+        assert!(why.contains("TypeError"), "{bad}: {why}");
+    }
+}
+
+#[test]
+fn a_file_opens_only_in_an_action_of_the_user() {
+    let (_dir, mut h) = started();
+    command(&h, "open");
+    assert_eq!(opened(&mut h), ("src/a b.ts".into(), Some(12)));
+    command(&h, "late");
+    h.line("late: editor.open works only in the handler");
+}
+
+#[test]
+fn a_page_opens_a_file_and_the_script_does_not_hear_it() {
+    let (_dir, mut h) = started();
+    let click = |h: &Harness, link: &str| {
+        h.html.from_page(HtmlMessage::Emit {
+            instance: 1,
+            surface: "page".into(),
+            name: "kubiq:open".into(),
+            data: json!(link),
+        });
+    };
+    click(&h, "kubiq://./files/../secret");
+    h.line("names no file of the project");
+    click(&h, "kubiq://./files/src/a.ts#L3");
+    assert_eq!(opened(&mut h), ("src/a.ts".into(), Some(3)));
+    // A script of the page can send as many as it wants. One in a second counts.
+    for _ in 0..20 {
+        click(&h, "kubiq://./files/src/b.ts");
+    }
+    h.eval(1, "1");
+    let files = h
+        .seen
+        .iter()
+        .filter(|e| matches!(e, Event::OpenFile { .. }));
+    assert_eq!(files.count(), 1);
+    assert!(!h.dump().contains("the script heard it"));
+}

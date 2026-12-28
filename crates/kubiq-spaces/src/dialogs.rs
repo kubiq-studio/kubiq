@@ -212,6 +212,11 @@ impl Dialogs {
         self.changed.notify_all();
     }
 
+    /// Did the runtime go?
+    pub(crate) fn closed(&self) -> bool {
+        self.lock().closed
+    }
+
     /// Wait until `ready` gives something, the runtime goes, or the time is up.
     fn wait<T>(
         &self,

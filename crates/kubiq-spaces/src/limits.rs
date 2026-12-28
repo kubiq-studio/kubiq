@@ -64,6 +64,9 @@ pub const CELL_VALUES: usize = 500;
 /// The data of a form, in values.
 pub const VALUES: usize = 500_000;
 
+/// The panels of `layout.dock` of one space.
+pub const DOCKS: usize = 8;
+
 /// What one more surface in a panel, in a form or in a node costs, in the unit of [`LAYOUT`].
 pub const SURFACE_WORK: usize = 20;
 
@@ -318,6 +321,11 @@ pub fn layout_ok(layout: &Layout) -> Result<(), String> {
     for (name, region) in regions {
         let Some(region) = region else { continue };
         walk(name, region, 0)?;
+    }
+    if layout.docks.len() > DOCKS {
+        return Err(format!(
+            "`layout.dock` holds {DOCKS} panels at one time. Close one before you open another."
+        ));
     }
     Ok(())
 }

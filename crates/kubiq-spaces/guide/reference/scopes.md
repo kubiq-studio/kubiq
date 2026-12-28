@@ -28,6 +28,7 @@ permission. The manifest asks, the user answers the card, and the scopes stand a
 | `shell` | Run shell lines | `shell` |
 | `tools-read` | Read with the tools of Kubiq | `tools` that only read |
 | `tools-write` | Change with the tools of Kubiq | `tools` that can change something |
+| `oidc` | Sign in at a service | `oidc` |
 
 ## Who turns a scope off
 

@@ -4,8 +4,10 @@
 //! All of them are extension panels of the window, so the user moves and closes them as any other
 //! panel. The tab of a space stands in the mode of spaces for every space of the window, and in the
 //! IDE for the spaces of the project in front. A space says in its manifest on which side its tab
-//! opens. The panels of a script and the tools are those of the space in front.
+//! opens. The panels of the layout of a script and the tools are those of the space in front. The panels
+//! that a script opens itself (`layout.dock`) stand beside the tab of their space in each mode.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::app::AppState;
@@ -25,7 +27,7 @@ use gpui::{
 };
 use gpui_component::IconName;
 use kubiq_spaces::manifest::Pane;
-use kubiq_spaces::proto::{InstanceId, Layout, LayoutChange, Panel, Region, Request};
+use kubiq_spaces::proto::{DockedPanel, InstanceId, Layout, LayoutChange, Panel, Region, Request};
 
 use crate::ui::spaces::dev::{self, TOOLS, Tool};
 use crate::ui::spaces::hub::Hub;
@@ -110,6 +112,15 @@ fn pane_spec(pane: Pane) -> SlotId {
         Pane::Left => SPACE_AREA_LEFT,
         Pane::Right => SPACE_AREA_RIGHT,
         Pane::Bottom => SPACE_AREA_BOTTOM,
+    }
+}
+
+fn dock_spec(side: Pane) -> SlotId {
+    match side {
+        Pane::Centre => SPACE_CENTRE,
+        Pane::Left => SPACE_LEFT,
+        Pane::Right => SPACE_RIGHT,
+        Pane::Bottom => SPACE_BOTTOM,
     }
 }
 
@@ -319,6 +330,8 @@ struct Want {
     space: Entity<SpaceView>,
     body: Body,
     front: bool,
+    /// [`kubiq_spaces::proto::DockedPanel::raise`], for a panel of `layout.dock`.
+    raise: Option<u32>,
 }
 
 /// The panels of the spaces, held in step with the docks of one window.
@@ -329,6 +342,8 @@ pub struct Docks {
     hub: Entity<Hub>,
     held: Vec<Held>,
     watched: Vec<(InstanceId, Subscription)>,
+    /// The last raise of each panel of `layout.dock`. A switch of the mode is no new one.
+    raised: HashMap<(InstanceId, String), u32>,
 }
 
 impl Docks {
@@ -342,6 +357,7 @@ impl Docks {
             hub: hub.clone(),
             held: Vec::new(),
             watched: Vec::new(),
+            raised: HashMap::new(),
         }
     }
 
@@ -419,6 +435,22 @@ impl Docks {
             .or(areas.first())
             .cloned();
         let number = self.number;
+        let docks = areas.iter().flat_map(|(space, _)| {
+            let s = space.read(cx);
+            opened(&s.layout).into_iter().map(|d| Want {
+                key: format!(
+                    "{}/{number}-{}/{}",
+                    dock_spec(d.side).0,
+                    s.instance,
+                    d.panel.id
+                ),
+                space: space.clone(),
+                body: Body::Script(d.panel),
+                front: false,
+                raise: Some(d.raise),
+            })
+        });
+        let docks: Vec<Want> = docks.collect();
         let mut out: Vec<Want> = areas
             .into_iter()
             .map(|(space, pane)| Want {
@@ -426,7 +458,9 @@ impl Docks {
                 space,
                 body: Body::Area,
                 front: false,
+                raise: None,
             })
+            .chain(docks)
             .collect();
         let Some((space, pane)) = front else {
             return out;
@@ -442,6 +476,7 @@ impl Docks {
                         space: space.clone(),
                         body: Body::Script(panel),
                         front,
+                        raise: None,
                     }),
             );
         }
@@ -452,6 +487,7 @@ impl Docks {
             space: space.clone(),
             body: Body::Tool(*tool),
             front: false,
+            raise: None,
         }));
         out
     }
@@ -463,6 +499,7 @@ impl Docks {
         let open = self.hub.read(cx).open.clone();
         let runs = |id: InstanceId| open.iter().any(|(o, _)| *o == id);
         self.watched.retain(|(id, _)| runs(*id));
+        self.raised.retain(|(id, _), _| runs(*id));
         for (id, view) in &open {
             if !self.watched.iter().any(|(w, _)| w == id) {
                 let heard = cx.observe(view, |this, _, cx| this.sync(cx));
@@ -506,6 +543,7 @@ impl Docks {
             space,
             body,
             front,
+            raise: again,
         } in &wants
         {
             let docked = app.read(cx).spaces.docked.get(key).cloned();
@@ -547,10 +585,16 @@ impl Docks {
                 }),
             }
             let id = space.read(cx).instance;
+            let again = match (again, body) {
+                (Some(n), Body::Script(panel)) => {
+                    self.raised.insert((id, panel.id.clone()), *n) != Some(*n)
+                }
+                _ => false,
+            };
             let here = app.read(cx).ext_open_here(key, cx);
             let reveal = match body {
                 Body::Area => raise == Some(id),
-                Body::Script(_) => comes,
+                Body::Script(_) => comes || again,
                 // The bottom dock of a mode can be closed when the tools come to it.
                 Body::Tool(tool) => {
                     let dev = &space.read(cx).dev;
@@ -629,6 +673,24 @@ impl Docks {
     }
 }
 
+/// The panels of `layout.dock`. A region that holds a panel of the same id goes first, because two
+/// panels of one id would be one panel of the window.
+fn opened(layout: &Layout) -> Vec<DockedPanel> {
+    let regions = [&layout.left, &layout.centre, &layout.right, &layout.bottom];
+    let inside: Vec<&str> = (regions.into_iter().flatten())
+        .flat_map(|r| r.all_panels())
+        .map(|p| p.id.as_str())
+        .collect();
+    let mut out: Vec<DockedPanel> = Vec::new();
+    for one in &layout.docks {
+        let id = one.panel.id.as_str();
+        if !inside.contains(&id) && out.iter().all(|d| d.panel.id != id) {
+            out.push(one.clone());
+        }
+    }
+    out
+}
+
 /// The panels of a script that stand in the docks: the side, the panel, and whether it is in front.
 fn scripts(layout: &Layout) -> Vec<(SlotId, Panel, bool)> {
     let sides: [(SlotId, &Option<Region>); 4] = [
@@ -690,6 +752,7 @@ mod tests {
             centre: region(&[("d", None), ("e", yes)]),
             right: region(&[("a", yes), ("f", None)]),
             bottom: region(&[("g", None)]),
+            ..Layout::default()
         };
         let expected = [
             (SPACE_LEFT.0, "a", true),
@@ -709,6 +772,28 @@ mod tests {
             ..Layout::default()
         };
         assert_eq!(taken(&layout), [(SPACE_LEFT.0, "b".to_string(), false)]);
+    }
+
+    #[test]
+    fn a_panel_of_an_id_stands_in_one_place() {
+        let dock = |side, id: &str| DockedPanel {
+            side,
+            panel: Panel {
+                id: id.into(),
+                ..Panel::default()
+            },
+            raise: 1,
+        };
+        let layout = Layout {
+            left: region(&[("a", None)]),
+            docks: vec![
+                dock(Pane::Right, "a"),
+                dock(Pane::Right, "b"),
+                dock(Pane::Bottom, "b"),
+            ],
+            ..Layout::default()
+        };
+        assert_eq!(opened(&layout), [dock(Pane::Right, "b")]);
     }
 
     #[test]

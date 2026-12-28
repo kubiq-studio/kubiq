@@ -20,6 +20,8 @@ again on each call.
 | A line of the shell | `[[permissions.shell]]`, from `api = "0.5"` | `shell`: [program.md](program.md#a-line-of-the-shell) |
 | Agents that the space starts | `[permissions.agents]`, from `api = "0.5"` | `agents.start`: [kubiq.md](kubiq.md#agents) |
 | The tools of Kubiq | `[[permissions.tools]]`, from `api = "0.5"` | `tools`: [kubiq.md](kubiq.md#tools) |
+| A sign-in at a service | `[[permissions.oidc]]`, from `api = "0.6"` | `oidc.authorize`: [below](#sign-in-at-a-service) |
+| Files of the project in the editor | none | `editor.link`, `editor.open`: [kubiq.md](kubiq.md#files-in-the-editor) |
 | The clipboard, write only | none, in a step of the user | `ui.clipboard.write(text)` |
 
 ## Ask for the least
@@ -190,6 +192,106 @@ export async function ask(prompt: string): Promise<string> {
 * The secrets belong to this code and this id. Another author or another folder has other ones. The user can
   see and remove them with the Permissions button.
 * A server can send the value back in a form that the host does not find. Name only hosts that you trust.
+
+## Sign in at a service
+
+`oidc.authorize` signs the user in with OpenID Connect or OAuth 2.0, from `api = "0.6"`. It uses the
+authorization code flow with PKCE (S256), in the browser of the system. Your script gets the code and gets
+the tokens itself.
+
+```toml
+[permissions.http]
+hosts = ["login.example.com"]     # the host of the token endpoint
+
+[[permissions.oidc]]
+name = "company"
+hosts = ["login.example.com"]     # the hosts of the sign-in page
+# redirect = "http://localhost:8765/callback"   # for a service that needs the exact address
+
+[[permissions.secrets]]           # only to keep the refresh token
+name = "company"
+hosts = ["login.example.com"]
+body = true                       # the refresh sends it in a body. A High row on the card
+```
+
+```ts check
+import { oidc, http, secrets } from "kubiq";
+
+const CLIENT_ID = "my-client-id";
+const TOKEN_URL = "https://login.example.com/oauth2/token";
+const FORM = { "content-type": "application/x-www-form-urlencoded" };
+
+type Tokens = { access_token: string; id_token?: string; refresh_token?: string };
+
+/** The payload of a JWT. The API has no `atob`. */
+function claims(token: string): Record<string, unknown> {
+  const abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const bytes: number[] = [];
+  let bits = 0;
+  let have = 0;
+  for (const c of token.split(".")[1] ?? "") {
+    bits = ((bits << 6) | abc.indexOf(c)) & 0xffffff;
+    have += 6;
+    if (have >= 8) {
+      have -= 8;
+      bytes.push((bits >> have) & 0xff);
+    }
+  }
+  return JSON.parse(new TextDecoder().decode(new Uint8Array(bytes)));
+}
+
+async function tokens(body: string): Promise<Tokens> {
+  const res = await http.fetch(TOKEN_URL, { method: "POST", headers: FORM, body });
+  if (!res.ok) throw new Error(`The token endpoint answered ${res.status}`);
+  return res.json<Tokens>();
+}
+
+// Encoded, because the mark of `secrets.use` goes into the form as it is.
+async function keep(t: Tokens): Promise<string> {
+  if (t.refresh_token) await secrets.set("company", encodeURIComponent(t.refresh_token));
+  return t.access_token;
+}
+
+export async function signIn(): Promise<string> {
+  const answer = await oidc.authorize("company", {
+    url: "https://login.example.com/oauth2/authorize",
+    clientId: CLIENT_ID,
+    scope: "openid profile offline_access",
+    reason: "To read your tickets",
+  });
+  const t = await tokens(new URLSearchParams({
+    grant_type: "authorization_code",
+    code: answer.code,
+    redirect_uri: answer.redirectUri,
+    client_id: CLIENT_ID,
+    code_verifier: answer.codeVerifier,
+  }).toString());
+  // The ID token came from the token endpoint over https. Its `nonce` ties it to this sign-in.
+  if (!t.id_token || claims(t.id_token).nonce !== answer.nonce) throw new Error("The ID token is not of this sign-in.");
+  return keep(t);
+}
+
+export async function refresh(): Promise<string> {
+  if (!(await secrets.has("company"))) return signIn();
+  const fixed = new URLSearchParams({ grant_type: "refresh_token", client_id: CLIENT_ID }).toString();
+  return keep(await tokens(`${fixed}&refresh_token=${secrets.use("company")}`));
+}
+```
+
+* Call `signIn` from an action of the user. Kubiq shows a dialog each time, and no yes is remembered. The
+  button of the dialog opens the sign-in page.
+* Register the redirect address at the service. The default is `http://127.0.0.1/callback`, with a free port
+  for each sign-in. A service that needs the exact address takes a fixed port, from 1024, in `redirect`.
+  A port that is not free is an error before the dialog.
+* `url` is on a host of the row, over `https`. `http` works only for a local address that the row names.
+* Kubiq writes `client_id`, `scope`, `response_type`, `redirect_uri`, `state`, `nonce` and the PKCE
+  challenge. Do not put them, `request`, `request_uri` or `response_mode` into `url` or `params`.
+* The user has 5 minutes at the service, and `timeoutMs` can raise it to 10. After that the code of the error
+  is `timeout`.
+* A cancel in the dialog is a `PermissionError` with `permission` `dialog`. A no at the service
+  (`access_denied`) is one with `oidc`. A newer sign-in of the space ends the one before.
+* Exchange the code one time, and soon. The host of the token endpoint is in `[permissions.http]`.
+* `form_post` and the implicit flow are not supported.
 
 ## Files that the user selects
 

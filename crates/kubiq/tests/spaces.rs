@@ -24,14 +24,14 @@ use kubiq_proto::spaces::{
     Event, Listed, Look, Request, SpacesEvent, SpacesRequest, WorkOp, WorkReply,
 };
 use kubiq_proto::work::{Activity, AgentId, WorkAgent, WorkSession};
-use kubiq_spaces::manifest::Manifest;
+use kubiq_spaces::manifest::{Manifest, Pane};
 use kubiq_spaces::permissions::{PermissionRow, Risk};
 use kubiq_spaces::proto::Source;
 use kubiq_spaces::proto::{
     Candidate, Dialog, Held, PickAsk, PickWhat, Quoted, Setup, SetupAsk, SetupDefinition,
     SetupHarness, Verb,
 };
-use kubiq_spaces::proto::{Layout, Panel, Region};
+use kubiq_spaces::proto::{DockedPanel, Layout, Panel, Region};
 use kubiq_spaces::work::{FileInfo, Files, Kind, Progress, Step, Taken};
 
 const PATH: &str = "/tmp/front/spaces/board";
@@ -1545,6 +1545,100 @@ fn a_side_panel_goes_and_comes_with_the_mode(cx: &mut TestAppContext) {
     assert!(inside(cx));
     f.mode(RailMode::SPACES, cx);
     assert_eq!(f.panels(cx), ["space-area", "space-right"]);
+}
+
+/// A panel of `layout.dock` stands in each mode where its space has a tab.
+#[gpui::test]
+fn a_panel_that_a_script_opens_stands_in_each_mode(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let instance = a_board(&f, f.front, cx);
+    let centre = f.state.read_with(cx, |app, cx| {
+        let hub = app.spaces.hub().unwrap().read(cx);
+        hub.front().unwrap().read(cx).layout.centre.clone()
+    });
+    let docks = |raise| Layout {
+        centre: centre.clone(),
+        docks: vec![DockedPanel {
+            side: Pane::Bottom,
+            panel: Panel {
+                id: "log".into(),
+                title: "Log".into(),
+                surface: "side-form".into(),
+                closable: true,
+                ..Panel::default()
+            },
+            raise,
+        }],
+        ..Layout::default()
+    };
+    let layout = docks(1);
+    f.engine(Event::Layout { instance, layout }, cx);
+    for mode in [RailMode::SPACES, RailMode::IDE, RailMode::EXPLORER] {
+        f.mode(mode, cx);
+        let panels = f.panels(cx);
+        assert!(panels.contains(&"space-bottom".to_string()), "{panels:?}");
+    }
+    let layout = docks(2);
+    f.engine(Event::Layout { instance, layout }, cx);
+    let layout = Layout {
+        centre: centre.clone(),
+        ..Layout::default()
+    };
+    f.engine(Event::Layout { instance, layout }, cx);
+    assert!(!f.panels(cx).contains(&"space-bottom".to_string()));
+}
+
+/// The event of a script or a page brings the file of the project of the space, at its line.
+#[gpui::test]
+fn a_space_opens_a_file_of_its_project(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let instance = a_board(&f, f.front, cx);
+    let event = Event::OpenFile {
+        instance,
+        path: "src/main.rs".into(),
+        line: Some(12),
+    };
+    f.engine(event, cx);
+    assert_eq!(f.rail_mode(cx), RailMode::IDE);
+    assert_eq!(edited(&f, cx).as_deref(), Some("src/main.rs"));
+}
+
+/// The browser of the system opens with the yes of the user, and not before it.
+#[gpui::test]
+fn a_sign_in_opens_the_browser_after_the_yes(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.mode(RailMode::SPACES, cx);
+    let instance = a_board(&f, f.front, cx);
+    let space = f.state.read_with(cx, |app, cx| {
+        app.spaces.hub().unwrap().read(cx).front().unwrap().clone()
+    });
+    let url = "https://login.a.com/authorize?state=s";
+    let ask = PickAsk {
+        what: PickWhat::SignIn {
+            origin: "https://login.a.com".into(),
+            url: Quoted(url.into()),
+        },
+        gives: "One sign-in.".into(),
+        reason: None,
+        candidates: Vec::new(),
+    };
+    let pick = Event::Pick {
+        instance,
+        pick: 1,
+        ask: Box::new(ask),
+    };
+    f.engine(pick, cx);
+    later(cx, 2000);
+    assert_eq!(cx.opened_url(), None);
+    f.said(cx);
+    f.act(cx, |_, window, cx| {
+        kubiq::ui::spaces::pick::confirm(&space, window, cx)
+    });
+    assert_eq!(cx.opened_url().as_deref(), Some(url));
+    let (asked, _) = f.said(cx);
+    let yes =
+        |r: &Request| matches!(r, Request::Picked { pick: 1, chosen, .. } if chosen.0.len() == 1);
+    assert!(asked.iter().any(yes));
 }
 
 /// A space says on which side it opens. The one that is written here is in the main view of the IDE.

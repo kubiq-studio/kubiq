@@ -9,6 +9,7 @@
 //!   "steps": [ {"click": "Add one"}, {"expect": {"text": "Count: 1"}} ] }
 //! ```
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -78,8 +79,16 @@ pub struct Setup {
 }
 
 /// The rows that open something of Kubiq. A test stands for Kubiq itself, so nothing real is behind
-/// them. A file that a test selects comes out of the space.
-const FAKED: [&str; 6] = ["kubiq", "connections", "secrets", "agents", "tools", "pick"];
+/// them. A file that a test selects comes out of the space. The step `signIn` stands for the service.
+const FAKED: [&str; 7] = [
+    "kubiq",
+    "connections",
+    "secrets",
+    "agents",
+    "tools",
+    "pick",
+    "oidc",
+];
 
 /// The rules of the real house, for a run that names no project.
 struct Fixed(Effective);
@@ -468,8 +477,10 @@ impl Run {
             "pick" => {
                 let (pick, ask) = self.patient(|mirror| {
                     let open = mirror.pick.as_ref();
-                    let other =
-                        |what: &PickWhat| yes_or_no(what) || matches!(what, PickWhat::Setup { .. });
+                    let other = |what: &PickWhat| {
+                        yes_or_no(what)
+                            || matches!(what, PickWhat::Setup { .. } | PickWhat::SignIn { .. })
+                    };
                     let open = open.filter(|p| !other(&p.ask.what));
                     let open = open.ok_or("no dialog for a selection is open")?;
                     Ok((open.id, open.ask.clone()))
@@ -504,6 +515,34 @@ impl Run {
                 };
                 self.mirror.typed(&request);
                 self.send(request);
+            }
+            "signIn" => {
+                let (pick, url) = self.patient(|mirror| {
+                    let open = mirror.pick.as_ref();
+                    let found = open.and_then(|p| match &p.ask.what {
+                        PickWhat::SignIn { url, .. } => Some((p.id, url.0.clone())),
+                        _ => None,
+                    });
+                    found.ok_or("no dialog for a sign-in is open".into())
+                })?;
+                let answer: Option<BTreeMap<String, String>> = match body {
+                    Value::Bool(false) => None,
+                    _ => Some(serde_json::from_value(body.clone()).map_err(|_| {
+                        "`signIn` takes the parameters of the answer, such as {\"code\": \"c1\"}, or `false`"
+                    })?),
+                };
+                let request = Request::Picked {
+                    instance: 1,
+                    pick,
+                    chosen: Chosen(answer.iter().map(|_| "yes".to_string()).collect()),
+                    remember: false,
+                    setup: None,
+                };
+                self.mirror.typed(&request);
+                self.send(request);
+                if let Some(answer) = answer {
+                    crate::oidc::redirect(&url, &answer)?;
+                }
             }
             "confirm" => {
                 let yes = body.as_bool().ok_or("`confirm` takes `true` or `false`")?;

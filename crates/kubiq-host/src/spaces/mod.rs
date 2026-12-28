@@ -827,6 +827,8 @@ fn take(lives: &Lives, event: &Event) {
                 PickWhat::Setup { start } => **start = Default::default(),
                 // A tab of the user can be on it.
                 PickWhat::Site { origin } => origin.clear(),
+                // It holds the state of the sign-in.
+                PickWhat::SignIn { url, .. } => url.0.clear(),
                 _ => {}
             }
             live.mirror.apply(&Event::Pick {

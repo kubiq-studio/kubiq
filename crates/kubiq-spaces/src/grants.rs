@@ -212,6 +212,9 @@ pub fn connection_key(provider: &str, access: Access) -> String {
 pub fn secret_key(name: &str) -> String {
     format!("secrets:{name}")
 }
+pub fn oidc_key(name: &str) -> String {
+    format!("oidc:{name}")
+}
 pub fn shell_key(name: &str) -> String {
     format!("shell:{name}")
 }
@@ -472,7 +475,7 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
     out
 }
 
-/// The rows of the tables that API 0.5 brought. Each hash holds the whole table, and the places
+/// The rows of the tables that API 0.5 and 0.6 brought. Each hash holds the whole table, and the places
 /// where the space can send what it gets.
 fn asks_0_5(
     manifest: &Manifest,
@@ -533,6 +536,20 @@ fn asks_0_5(
             description: secret.label.clone(),
             ..row
         });
+    }
+    for oidc in &p.oidc {
+        out.push(ask(
+            oidc_key(&oidc.name),
+            "oidc",
+            format!(
+                "Open a sign-in page of {} in your browser, after your yes each time, and receive the answer at {}. The script gets the sign-in code. With it, it can act as you at the service, as far as the sign-in page says.{}",
+                oidc.hosts.join(", "),
+                oidc.redirect_text(),
+                outlets.leak("The code and the tokens")
+            ),
+            Risk::High,
+            &serde_json::json!(["oidc", oidc, outlets.0]),
+        ));
     }
     if let Some(agents) = &p.agents {
         let kubiq = p.kubiq.as_ref();
@@ -738,6 +755,7 @@ fn scopes_of(manifest: &Manifest, key: &str) -> Vec<SpaceScope> {
         "connections" if rest.ends_with(":write") => vec![Connections, ConnectionsWrite],
         "connections" => vec![Connections],
         "secrets" => vec![Secrets],
+        "oidc" => vec![Oidc],
         "agents" if key == AGENTS_HEADLESS => vec![Projects, AgentsStart, AgentsHeadless],
         "agents" => vec![Projects, AgentsStart],
         "shell" => vec![Shell],

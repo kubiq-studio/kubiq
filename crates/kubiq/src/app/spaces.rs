@@ -18,7 +18,7 @@ use kubiq_spaces::work::{WorkOp, WorkReply, of_project};
 use super::explorer::relative_to_root;
 use super::{AppState, HostRef};
 use crate::state::RailMode;
-use crate::state::nav::Locus;
+use crate::state::nav::{Destination, Locus, View};
 use crate::state::settings::{Status, Tier};
 use crate::state::windows::WindowRegistry;
 use crate::ui::spaces::agent;
@@ -27,6 +27,7 @@ use crate::ui::spaces::docks::Docked;
 use crate::ui::spaces::hub::Hub;
 use crate::ui::spaces::setup::Probe;
 use crate::ui::spaces::shell::Shell;
+use crate::ui::spaces::view::OpenFile;
 
 /// What one window holds of spaces. Empty until the window first needs them.
 #[derive(Default)]
@@ -89,8 +90,17 @@ impl AppState {
                 account,
             })
         });
+        let app = cx.weak_entity();
+        let files: OpenFile = Rc::new(move |project, path, line, cx| {
+            let mut to = Destination::new(project, View::Ide { key: path });
+            to.locus = line.map(|line| Locus::Line { line });
+            let _ = app.update(cx, |app, cx| app.navigate(to, cx));
+        });
         let hub = cx.new(|cx| Hub::connected(send, rx, window, cx));
-        hub.update(cx, |hub, _| hub.probe = Some(probe));
+        hub.update(cx, |hub, _| {
+            hub.probe = Some(probe);
+            hub.files = Some(files);
+        });
         self.spaces.events = Some(tx);
         self.spaces.hub = Some(hub.clone());
         self.tell_spaces(cx);

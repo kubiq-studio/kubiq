@@ -712,7 +712,7 @@ fn prepare(env: &Env, op: &str, args: &Value) -> Result<Asking, CallError> {
 }
 
 /// A text of the script for the dialog: on one line, with nothing that cannot be seen.
-fn words(args: &Value, key: &str) -> Option<String> {
+pub(crate) fn words(args: &Value, key: &str) -> Option<String> {
     plain(args.get(key)?.as_str()?)
 }
 

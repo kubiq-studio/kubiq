@@ -133,6 +133,26 @@ is refused. `SSH_AUTH_SOCK` lets the program use the keys of the agent of the us
 - Each secret value that went out is taken out of every later answer of `http.fetch` and `connections.fetch`,
   until the space closes. An open space sends 32 different values at most.
 
+### Sign-in
+
+- `oidc.authorize` shows a dialog of Kubiq each time, and no yes is remembered. The browser of the system
+  opens only after that yes.
+- The sign-in page is on a host of the row, over `https`, or over `http` for a local address that the row names.
+- The endpoint listens on the loopback address of this machine, and only while one sign-in runs. It opens
+  before the dialog, so a port that is not free is an error before the user signs in.
+- It takes one answer: a `GET` with the path of the row and the state of this sign-in. It refuses another
+  request, and also a parameter that is there twice.
+- The host makes the state, the nonce and the PKCE pair. `url` and `params` cannot set `state`, `nonce`,
+  `redirect_uri`, `response_type`, `response_mode`, `client_id`, `scope`, `request`, `request_uri` or the
+  challenge.
+- The script does not get the address of the sign-in page, so it does not get the state. An agent does not get
+  the address and cannot answer the dialog.
+- The script gets the code, the verifier and then the tokens. It can act at the service as far as the sign-in
+  allows, and it can send the tokens to each place that its other rows allow. The card says so, with a high
+  risk.
+- Kubiq does not check the ID token. The script compares the `nonce` claim.
+- Another program on this machine can take a fixed port first. Then the sign-in does not start.
+
 ### Agents and tools
 
 - An agent of a space runs in a named permission mode. A harness with no mode that asks is refused. A

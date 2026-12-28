@@ -148,6 +148,8 @@ work.render(
 
 * `<Text>{count} files</Text>` and `<Text text={`${count} files`} />` are the same. A component inside `Text` is
   an error. A `Text` with nothing to draw is named in the console.
+* A link in the Markdown of a `Text` to `editor.link(path, line)` opens that file of the project
+  ([kubiq.md](kubiq.md#files-in-the-editor)).
 * `Stat value={8} unit="of 11"` shows `8` large and `of 11` small.
 
 ## Forms

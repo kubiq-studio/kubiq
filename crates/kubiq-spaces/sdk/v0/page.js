@@ -279,6 +279,14 @@
     return null;
   };
 
+  // A click on a link to a file of the project (`editor.link`). The host opens the file.
+  document.addEventListener("click", (e) => {
+    const link = e.isTrusted && e.button === 0 && e.target instanceof Element && e.target.closest("a[href^='kubiq://./files/']");
+    if (!link) return;
+    e.preventDefault();
+    push({ k: "emit", name: "kubiq:open", data: link.getAttribute("href") }, true);
+  });
+
   // ── the interface ─────────────────────────────────────────────────────────
 
   const need = (fn) => {

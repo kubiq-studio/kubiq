@@ -58,6 +58,13 @@ api = "0.4"
   the space. So the space must also work without docks.
 * A panel in a dock has a × only when it is `closable`. Listen to `layout.on("close", …)`.
 * Under 760 pixels of width the side regions and the groups become tabs of the centre.
+* `layout.dock(side, panel)`, from `api = "0.6"`, opens a panel in the docks of the window at any time and
+  brings it to the front. `side` is `left`, `right`, `bottom` or `centre`. A panel with the same `id` moves
+  there.
+* The panel of `layout.dock` stands in the Spaces, IDE and Explorer modes. The IDE and the Explorer show it
+  for a space of the project in front. `layout.set` does not close it, unless it names the same `id`.
+* A space holds 8 panels of `layout.dock` at one time. `layout.close`, `focus`, `update` and `on("close")`
+  work for them. `closable` is `true` when the panel does not say it.
 
 ## A live form in a canvas box
 

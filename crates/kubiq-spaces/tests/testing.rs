@@ -234,7 +234,7 @@ add("connection", () => connections.pick({ provider: "github" }));
 #[test]
 fn an_act_does_not_answer_the_picker() {
     let mirror = kubiq_spaces::mirror::Mirror::default();
-    for step in ["pick", "picked", "unpick", "confirm", "start"] {
+    for step in ["pick", "picked", "unpick", "confirm", "start", "signIn"] {
         let step = serde_json::json!({ step: ["c1"] });
         let why = kubiq_spaces::testing::act(&mirror, 1, &step).unwrap_err();
         assert!(why.contains("there is no step"), "{why}");

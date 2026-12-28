@@ -220,6 +220,16 @@ declare module "kubiq" {
        */
       split?: "row" | "column";
     }): void;
+    /**
+     * Open a panel in the docks of the Kubiq window, on that side, and bring it to the front. Call it at
+     * any time, for example in the handler of a button. A panel with the same `id` moves there. The
+     * panel stands where the space has a tab: in Spaces, and in the IDE and the Explorer of its project,
+     * also when the space itself is not in front. `layout.set` closes it only when it has a panel with
+     * the same `id`. The user can close it, and then `on("close")` runs.
+     * `closable` is `true` when the panel does not say it. 8 panels at one time.
+     * @since 0.6
+     */
+    dock(side: "left" | "right" | "bottom" | "centre", panel: Panel | Surface): void;
     close(panel: string): void;
     focus(panel: string): void;
     update(panel: string, patch: Partial<Panel>): void;
@@ -392,6 +402,67 @@ declare module "kubiq" {
      * 32 different values at most.
      */
     use(name: string): string;
+  };
+
+  /**
+   * The end of a sign-in. Exchange it for tokens one time, and soon.
+   * @since 0.6
+   */
+  interface SignIn {
+    readonly code: string;
+    /** Send this same address with the code. */
+    readonly redirectUri: string;
+    /** The `code_verifier` of PKCE. Send it with the code. */
+    readonly codeVerifier: string;
+    /** The `nonce` claim of the ID token must have this value. */
+    readonly nonce: string;
+    /** What else the service sent, for example `iss`. */
+    readonly params: Record<string, string>;
+  }
+
+  /**
+   * A sign-in with OpenID Connect or OAuth 2.0, in the browser of the user. Needs
+   * `[[permissions.oidc]]`, which names the service. Kubiq holds the endpoint for the answer on this
+   * machine.
+   * @since 0.6
+   */
+  export const oidc: {
+    /**
+     * Ask the user in a dialog of Kubiq, open the sign-in page, and wait for the code. Kubiq adds
+     * `response_type`, `redirect_uri`, `state`, `nonce` and the challenge of PKCE, and checks the state
+     * of the answer. Get the tokens with `http.fetch` then. A cancel is a `PermissionError` with
+     * `permission` `dialog`, and a no at the service is one with `oidc`. A newer sign-in ends this one.
+     */
+    authorize(name: string, options: {
+      /** The authorization endpoint of the service. It can have a query. */
+      url: string;
+      clientId: string;
+      /** `openid` when it is absent. */
+      scope?: string;
+      /** More parameters, for example `prompt` or `audience`. */
+      params?: Record<string, string>;
+      reason?: string;
+      /** The time that the user has at the service. 5 minutes, and 10 at most. */
+      timeoutMs?: number;
+    }): Promise<SignIn>;
+  };
+
+  /**
+   * Files of the project in the editor of Kubiq. It needs no permission, because the space gets nothing
+   * back. A path is relative to the project: `src/main.ts`. `$project/src/main.ts` is the same.
+   * @since 0.6
+   */
+  export const editor: {
+    /**
+     * A link that opens the file on a click. Use it as the target of a link in the Markdown of a `Text`
+     * component, or as the `href` of an `<a>` in an HTML page.
+     */
+    link(path: string, line?: number): string;
+    /**
+     * Open the file now, at a line when there is one. Only while the space handles an action of the
+     * user, as `ui.clipboard.write`.
+     */
+    open(path: string, line?: number): void;
   };
 
   /**
@@ -582,7 +653,7 @@ declare module "kubiq" {
    * The names of the scopes: `http`, `web`, `web-live`, `fs-read`, `fs-write`, `proc`, `proc-stream`,
    * `projects`, `projects-all`, `tasks-read`, `tasks-write`, `agents-read`, `clipboard`. Since 0.5
    * also `fs-pick`, `connections`, `connections-write`, `secrets`, `agents-message`, `agents-start`,
-   * `agents-headless`, `shell`, `tools-read`, `tools-write`.
+   * `agents-headless`, `shell`, `tools-read`, `tools-write`. Since 0.6 also `oidc`.
    * @since 0.4
    */
   type ScopeId = string;
@@ -608,8 +679,8 @@ declare module "kubiq" {
   type PowerError = Error & { readonly code: ErrorCode };
   /**
    * The error of the codes `denied` and `not-granted`. `permission` is `fs`, `http`, `proc` or `kubiq`,
-   * and since 0.5 also `pick`, `connections`, `secrets`, `agents`, `shell`, `tools`, or `dialog` for a
-   * dialog of Kubiq that the user cancelled. After three cancels in a row in one minute, each dialog of
+   * and since 0.5 also `pick`, `connections`, `secrets`, `agents`, `shell`, `tools`, since 0.6 also
+   * `oidc`, or `dialog` for a dialog of Kubiq that the user cancelled. After three cancels in a row in one minute, each dialog of
    * the space is refused for one minute.
    */
   export class PermissionError extends Error {

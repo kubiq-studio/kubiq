@@ -7779,6 +7779,22 @@ second path through each of them. The folder, the Git and the panes of the syste
 
 **Cost:** a mode change can change the project. The title bar names the one on screen.
 
+### D337 — A space signs in through the system browser and a loopback endpoint of the host
+
+`oidc.authorize` runs the authorization code flow with PKCE. The host makes the state, the nonce and the PKCE
+pair, and listens on the loopback address while one sign-in runs. The window opens the page in the browser of
+the system after a yes in a dialog of Kubiq. The script gets the code and exchanges it with `http.fetch`.
+
+**Why:** the user signs in where the space cannot read the password, and each service accepts this flow for a
+native application (RFC 8252). The exchange in the script needs no knowledge of a provider in Kubiq.
+
+**Rejected:** a `kubiq://` callback scheme, because the system has no registration for it. An embedded web
+view, because RFC 8252 forbids it and the space could read the password. A permanent endpoint, because it is
+open all the time. An exchange by the host, because it needs knowledge of each provider.
+
+**Cost:** the script gets the tokens, so the row has a high risk. `form_post` and the implicit flow are not
+supported.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

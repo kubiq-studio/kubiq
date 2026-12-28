@@ -1,5 +1,5 @@
 {
- "version": "0.5.0",
+ "version": "0.6.0",
  "surface": {
   "globals": {
    "TextDecoder": {
@@ -1062,6 +1062,32 @@
     "kind": "type",
     "type": "\"auto\" | \"top\" | \"right\" | \"bottom\" | \"left\""
    },
+   "SignIn": {
+    "kind": "interface",
+    "members": {
+     "code": {
+      "type": "string",
+      "readonly": true
+     },
+     "codeVerifier": {
+      "type": "string",
+      "readonly": true
+     },
+     "nonce": {
+      "type": "string",
+      "readonly": true
+     },
+     "params": {
+      "type": "Record<string, string>",
+      "readonly": true
+     },
+     "redirectUri": {
+      "type": "string",
+      "readonly": true
+     }
+    },
+    "since": "0.6"
+   },
    "Surface": {
     "kind": "interface",
     "members": {
@@ -1208,6 +1234,18 @@
     },
     "since": "0.5"
    },
+   "editor": {
+    "kind": "const",
+    "members": {
+     "link": {
+      "type": "(path: string, line?: number) => string"
+     },
+     "open": {
+      "type": "(path: string, line?: number) => void"
+     }
+    },
+    "since": "0.6"
+   },
    "fs": {
     "kind": "const",
     "members": {
@@ -1251,6 +1289,10 @@
      "close": {
       "type": "(panel: string) => void"
      },
+     "dock": {
+      "type": "(side: \"left\" | \"right\" | \"bottom\" | \"centre\", panel: Panel | Surface) => void",
+      "since": "0.6"
+     },
      "focus": {
       "type": "(panel: string) => void"
      },
@@ -1267,6 +1309,15 @@
       "type": "(panel: string, patch: Partial<Panel>) => void"
      }
     }
+   },
+   "oidc": {
+    "kind": "const",
+    "members": {
+     "authorize": {
+      "type": "(name: string, options: { url: string; clientId: string; scope?: string; params?: Record<string, string>; reason?: string; timeoutMs?: number }) => Promise<SignIn>"
+     }
+    },
+    "since": "0.6"
    },
    "proc": {
     "kind": "const",

@@ -159,6 +159,11 @@ function sendStatus(): void {
 const REGIONS = ["left", "centre", "right", "bottom"] as const;
 let current: Record<string, any> = {};
 let layoutSet = false;
+/** The panels of `layout.dock`. `layout.set` does not change them. */
+const DOCKS = 8;
+let docks: { side: string; panel: any; raise: number }[] = [];
+/** A later number says that the panel comes to the front again. It never goes back in one run. */
+let raises = 0;
 const layoutListeners = { activate: new Set<Function>(), close: new Set<Function>() };
 
 function panel(p: any): any {
@@ -184,7 +189,7 @@ function region(r: any): any {
 }
 
 function sendLayout(): void {
-  send("layout", current);
+  send("layout", { ...current, docks });
 }
 
 /** Every stack of panels in a region. */
@@ -226,7 +231,13 @@ function splitAt(r: any, stack: any, next: any, direction: string): any {
   return r;
 }
 
+const docked = (id: string) => docks.find((d) => d.panel.id === id);
+
 function dropPanel(id: string): boolean {
+  if (docked(id)) {
+    docks = docks.filter((d) => d.panel.id !== id);
+    return true;
+  }
   const hit = find(id);
   if (!hit) return false;
   const [name, r, at] = hit;
@@ -241,6 +252,8 @@ export const layout = {
     const out: Record<string, any> = {};
     for (const name of REGIONS) out[name] = region(next[name] ?? (name === "centre" ? next.center : undefined));
     current = out;
+    // A panel stands in one place. The newest call says where.
+    docks = docks.filter((d) => !find(d.panel.id));
     layoutSet = true;
     schedule(undefined, sendLayout);
   },
@@ -263,16 +276,39 @@ export const layout = {
     layoutSet = true;
     schedule(undefined, sendLayout);
   },
+  dock(where: string, p: any): void {
+    const side = where === "center" ? "centre" : where;
+    if (!REGIONS.includes(side as any)) throw new TypeError(`"${where}" is not a side.`);
+    const next = panel(isSurface(p) ? { surface: p, closable: true } : { ...p, closable: p?.closable ?? true });
+    const old = docked(next.id);
+    if (!old && docks.length >= DOCKS) throw new RangeError(`layout.dock holds ${DOCKS} panels at one time. Close one before you open another.`);
+    if (old) Object.assign(old, { side, panel: next, raise: ++raises });
+    else {
+      dropPanel(next.id);
+      docks.push({ side, panel: next, raise: ++raises });
+    }
+    schedule(undefined, sendLayout);
+  },
   close(id: string): void {
     if (dropPanel(id)) schedule(undefined, sendLayout);
   },
   focus(id: string): void {
+    const dock = docked(id);
+    if (dock) {
+      dock.raise = ++raises;
+      return schedule(undefined, sendLayout);
+    }
     const hit = find(id);
     if (!hit) return;
     hit[1].active = id;
     schedule(undefined, sendLayout);
   },
   update(id: string, patch: any): void {
+    const dock = docked(id);
+    if (dock) {
+      dock.panel = panel({ ...dock.panel, ...patch, id, surface: patch.surface ?? dock.panel.surface });
+      return schedule(undefined, sendLayout);
+    }
     const hit = find(id);
     if (!hit) return;
     const old = hit[1].panels[hit[2]];
@@ -286,6 +322,9 @@ export const layout = {
     return () => { set.delete(fn); };
   },
 };
+
+// The older versions of 0.x have this same file, and not the names that came later.
+if (Number(String(info.api).split(".")[1]) < 6) delete (layout as any).dock;
 
 function layoutChange(change: any): void {
   if (change.type === "activate") {
@@ -309,7 +348,7 @@ function layoutChange(change: any): void {
 /** A space that never sets a layout gets its top surfaces as tabs in the centre. */
 function defaultLayout(): void {
   if (layoutSet) return;
-  const tops = [...registry.values()].filter((s) => !embedded.has(s.id));
+  const tops = [...registry.values()].filter((s) => !embedded.has(s.id) && !docks.some((d) => d.panel.surface === s.id));
   if (!tops.length) return;
   current = { left: null, centre: region(tops), right: null, bottom: null };
   sendLayout();
@@ -422,7 +461,7 @@ function dispatch(kind: string, json: string): string | undefined {
     case "inspect":
       return stringify({
         surfaces: [...registry.values()].map((s) => ({ id: s.id, kind: s.kind, embedded: embedded.has(s.id), ...s._inspect() })),
-        layout: current,
+        layout: { ...current, docks },
         commands: [...commandList.keys()],
         timers: timerCount(),
         pendingCalls: pending.size,

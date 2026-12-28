@@ -540,6 +540,10 @@ provider = "github"
 [[permissions.secrets]]
 name = "a"
 hosts = ["a.com"]
+[[permissions.oidc]]
+name = "a"
+hosts = ["a.com"]
+redirect = "http://127.0.0.1/a"
 [permissions.agents]
 [permissions.pick]
 [[permissions.shell]]

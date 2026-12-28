@@ -66,6 +66,8 @@ const MESSAGES_MAX: usize = 200;
 /// The letters of a message that the Messages tab keeps.
 const BODY: usize = 4000;
 
+/// Opens a file of a project in the editor: the project, the path in it, and the line.
+pub type OpenFile = Rc<dyn Fn(ProjectId, String, Option<u32>, &mut App)>;
 pub type Send = Rc<dyn Fn(Request)>;
 
 /// The start of a message as JSON, and its whole size. The rest is counted and not kept.
@@ -184,6 +186,8 @@ pub struct SpaceView {
     pub(super) setup_search: Entity<InputState>,
     /// Whoever holds the space gives this.
     pub probe: Option<setup::Probe>,
+    /// Whoever holds the space gives this too.
+    pub files: Option<OpenFile>,
     /// When the dialog of Kubiq or the card came on screen. It is dead when none is drawn.
     pub(super) shown: Option<WeakEntity<Shown>>,
     /// Waits for the dialog of another space to go.
@@ -367,6 +371,7 @@ impl SpaceView {
             setup: None,
             setup_search: cx.new(|cx| InputState::new(window, cx)),
             probe: None,
+            files: None,
             shown: None,
             behind: None,
             more_below: false,
@@ -699,6 +704,7 @@ impl SpaceView {
                 self.toast(tone, text, id, cx);
             }
             Event::Clipboard { text, .. } => self.copy(text, cx),
+            Event::OpenFile { path, line, .. } => self.open_file(path, line, cx),
             Event::Dialog { dialog, spec, .. } => {
                 self.dialogs.push_back((dialog, spec));
                 if self.dialogs.len() == 1 {
@@ -1402,6 +1408,23 @@ impl SpaceView {
         // Of the interface and not of the space: a person sees each time that the clipboard changed.
         self.toast(Tone::Info, "Copied".into(), Some("copied".into()), cx);
         cx.notify();
+    }
+
+    /// Show a file of the project of this space in the editor.
+    pub fn open_file(&mut self, path: String, line: Option<u32>, cx: &mut Context<Self>) {
+        let (Some(files), Some(project)) = (self.files.clone(), self.project) else {
+            let text = format!("`{path}` cannot open. This space is open in no project.");
+            return self.log(Level::Warn, text, cx);
+        };
+        // The window is in the middle of its own change, and the editor is a part of it.
+        cx.defer(move |cx| files(project, path, line, cx));
+    }
+
+    /// A click on a link in a text of the space. Only a link to a file does something.
+    pub fn follow(&mut self, link: &str, cx: &mut Context<Self>) {
+        if let Some((path, line)) = kubiq_spaces::editor::parse(link) {
+            self.open_file(path, line, cx);
+        }
     }
 
     /// Run a command by its key. A canvas asks before it takes a key, and a field takes its own

@@ -5,9 +5,9 @@ kind: feature
 status: current
 summary: Spaces, the small TypeScript applications that run inside Kubiq — the Spaces mode that runs them, the project in which each one is written, the registry of signed versions, the consent card and the scopes that the settings turn off, the manifest editor, the tests of a space, and the `kubiq-spaces` tools of an agent.
 read_when: you are changing how a space runs, what it may do, the Spaces mode, how a space is edited or published, the settings of spaces, the manifest editor, the space API, a space test or the `kubiq-spaces` tools
-updated: 2026-12-27
-verified: 2026-12-27
-code_anchors: [crates/kubiq-spaces/src/lib.rs, crates/kubiq-spaces/src/host.rs, crates/kubiq-spaces/src/scopes.rs, crates/kubiq-spaces/src/testing.rs, crates/kubiq-spaces/src/work.rs, crates/kubiq-spaces/src/workshop.rs, crates/kubiq-spaces/src/manifest_edit.rs, crates/kubiq-spaces/src/assets.rs, crates/kubiq-proto/src/spaces.rs, crates/kubiq-host/src/spaces/mod.rs, crates/kubiq-host/src/spaces/bench.rs, crates/kubiq-host/src/mcp/spaces.rs, crates/kubiq/src/app/spaces.rs, crates/kubiq/src/app/space_picture.rs, crates/kubiq/src/ui/spaces/places.rs, crates/kubiq/src/ui/spaces/hub.rs, crates/kubiq/src/ui/spaces/code.rs, crates/kubiq/src/ui/spaces/docks.rs, crates/kubiq/src/ui/spaces/settings.rs, crates/kubiq/src/ui/spaces/manifest.rs, crates/kubiq-spaces/src/picks.rs, crates/kubiq-spaces/src/connections.rs, crates/kubiq-spaces/src/secrets.rs, crates/kubiq-spaces/src/shell.rs, crates/kubiq-spaces/src/tools.rs, crates/kubiq-spaces/src/agent_runs.rs, crates/kubiq-spaces/src/grants.rs, crates/kubiq-host/src/spaces/connections.rs, crates/kubiq-host/src/spaces/secrets.rs, crates/kubiq-host/src/spaces/tools.rs, crates/kubiq-host/src/spaces/agent_runs.rs, crates/kubiq/src/ui/spaces/pick.rs, crates/kubiq/src/ui/spaces/setup.rs, crates/kubiq/src/ui/spaces/step.rs, crates/kubiq-spaces/src/dialogs.rs, crates/kubiq-spaces/src/instances.rs, crates/kubiq-host/src/spaces/instances.rs, crates/kubiq-host/src/mcp/space_user.rs, crates/kubiq-host/src/mcp/sql/space.rs, crates/kubiq-host/src/mcp/store/space.rs, crates/kubiq-host/src/mcp/browser/space.rs, crates/kubiq/src/app/browser/space.rs]
+updated: 2026-12-28
+verified: 2026-12-28
+code_anchors: [crates/kubiq-spaces/src/lib.rs, crates/kubiq-spaces/src/host.rs, crates/kubiq-spaces/src/scopes.rs, crates/kubiq-spaces/src/testing.rs, crates/kubiq-spaces/src/work.rs, crates/kubiq-spaces/src/workshop.rs, crates/kubiq-spaces/src/manifest_edit.rs, crates/kubiq-spaces/src/assets.rs, crates/kubiq-proto/src/spaces.rs, crates/kubiq-host/src/spaces/mod.rs, crates/kubiq-host/src/spaces/bench.rs, crates/kubiq-host/src/mcp/spaces.rs, crates/kubiq/src/app/spaces.rs, crates/kubiq/src/app/space_picture.rs, crates/kubiq/src/ui/spaces/places.rs, crates/kubiq/src/ui/spaces/hub.rs, crates/kubiq/src/ui/spaces/code.rs, crates/kubiq/src/ui/spaces/docks.rs, crates/kubiq/src/ui/spaces/settings.rs, crates/kubiq/src/ui/spaces/manifest.rs, crates/kubiq-spaces/src/picks.rs, crates/kubiq-spaces/src/connections.rs, crates/kubiq-spaces/src/secrets.rs, crates/kubiq-spaces/src/shell.rs, crates/kubiq-spaces/src/tools.rs, crates/kubiq-spaces/src/agent_runs.rs, crates/kubiq-spaces/src/grants.rs, crates/kubiq-host/src/spaces/connections.rs, crates/kubiq-host/src/spaces/secrets.rs, crates/kubiq-host/src/spaces/tools.rs, crates/kubiq-host/src/spaces/agent_runs.rs, crates/kubiq/src/ui/spaces/pick.rs, crates/kubiq/src/ui/spaces/setup.rs, crates/kubiq/src/ui/spaces/step.rs, crates/kubiq-spaces/src/dialogs.rs, crates/kubiq-spaces/src/instances.rs, crates/kubiq-host/src/spaces/instances.rs, crates/kubiq-host/src/mcp/space_user.rs, crates/kubiq-host/src/mcp/sql/space.rs, crates/kubiq-host/src/mcp/store/space.rs, crates/kubiq-host/src/mcp/browser/space.rs, crates/kubiq/src/app/browser/space.rs, crates/kubiq-spaces/src/oidc.rs, crates/kubiq-spaces/src/editor.rs, crates/kubiq/src/ui/spaces/view.rs, crates/kubiq/src/ui/spaces/surface.rs]
 depends_on: [tech-transport, tech-architecture, feat-workbench]
 review_cycle: monthly
 ---
@@ -58,6 +58,11 @@ row, with the name of the space, its commands and its buttons.
 - **The side panels of a space are panels of the docks**, 8 at most, while the space is in the main view of the
   Spaces mode. In the other modes, and for a companion, they stand inside the tab of the space. `dock: false`
   keeps a panel there always.
+- **`layout.dock(side, panel)` opens a panel in the docks at any time** and brings it to the front. The side is
+  `left`, `right`, `bottom` or `centre`. The panel stands in the Spaces, IDE and Explorer modes, where the
+  space has its tab. A space holds 8 of them. `layout.set` does not close one, unless it names the same id.
+  `closable` is `true` when the panel does not say it, and `close`, `focus`, `update` and `on("close")` work
+  for it.
 - **The developer tools are tabs of the bottom dock**: Console, Inspector and Checks. The
   Inspector has three tabs of its own: Inspector, Messages and Stats. One
   button of the space shows and hides them. The × of a tool hides that tool.
@@ -182,7 +187,8 @@ yes of the user (`D323`).
 
 ### More of Kubiq
 
-Each power needs a row in the manifest, a yes on the consent card and a scope that is on. API 0.5 adds them.
+Each power needs a row in the manifest, a yes on the consent card and a scope that is on. API 0.5 adds them,
+and API 0.6 adds `oidc`.
 
 | Power | What it gives | What bounds it |
 |---|---|---|
@@ -191,6 +197,16 @@ Each power needs a row in the manifest, a yes on the consent card and a scope th
 | `shell` | A line of the manifest, run by `/bin/sh -c` | A parameter is a variable that matches its expression. Not on Windows |
 | `tools` | Tools of the MCP servers of Kubiq and of an edition | Each tool by name. The rules of agents (`D320`). Paths and links are checked. Runs and writes need a confirm |
 | `agents` | Texts to a selected agent, and own agents | A dialog for each start. A harness with a mode that asks (`D321`). 4 at once, 20 starts an hour |
+| `oidc` | A sign-in at a service that the manifest names (`D337`) | A row with a high risk. A dialog each time. The hosts of the sign-in page. The script gets the code and the tokens |
+
+- **A sign-in** uses the authorization code flow with PKCE (S256), in the browser of the system. The answer comes
+  to `http://127.0.0.1/callback` with a free port, or to the `redirect` of the row. The endpoint opens before
+  the dialog and takes one `GET` with the state of this sign-in. The user has 5 minutes, and 10 at most. A newer
+  sign-in of the space ends the one before. `form_post` and the implicit flow are not supported.
+- **A space opens a file of its project in the editor** with no permission. `editor.link` makes a
+  `kubiq://./files/` link for the Markdown of a `Text` or for `<a>` in an HTML page. A page opens one file a
+  second at most. `editor.open` works only in an action of the user. A space that is open in no project opens
+  no file, and the console says so.
 
 - **An agent of a space** runs on the same conversation code as a chat of the user. Its title is the name of
   the space. A chat is a tab that stays. A headless agent has no tab, answers no to each permission request,
@@ -310,6 +326,9 @@ loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `
   `secrets.rs`, `shell.rs`, `tools.rs`, `instances.rs` and `agent_runs.rs`. The host does the work in
   `spaces/connections.rs`, `spaces/secrets.rs`, `spaces/tools.rs`, `spaces/instances.rs` and
   `spaces/agent_runs.rs`.
+- **The sign-in and the files of API 0.6.** `oidc.rs` makes the address, holds the endpoint and reads the
+  answer. `editor.rs` reads the links. `ui/spaces/pick.rs` opens the browser. `SpaceView::open_file()` and
+  `follow()` in `ui/spaces/view.rs` open the file.
 - **Tools.** A call goes through `mcp::server::Desk`, the dispatch of the MCP listener. The tables `READS`,
   `WRITES` and `REFUSED` in `tools.rs` classify each tool, and a test of the host compares them with the
   catalogue.
@@ -348,6 +367,8 @@ loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `
 | A publish is refused | The dialog says why. The registry and the manifest do not change |
 | A selected connection is removed | The next call of it is refused |
 | The user cancels a dialog that a call needs | The call fails with `denied` and the permission `dialog`. Nothing changes |
+| No answer of a sign-in in time | The call fails with `timeout`. A no at the service (`access_denied`) is `denied` with the permission `oidc` |
+| The port of a sign-in is not available | The call fails before the dialog |
 | What a confirm showed changes before the yes | It does not run |
 | The harness of an own agent does not start | `agents.start` fails with a sentence. The harness error stays in the transcript |
 | No keychain, or it is locked | `secrets` fails and says so. A secret is kept nowhere else |
@@ -359,7 +380,7 @@ loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `
 ## Related docs
 
 - [Transport contract](../tech/transport-contract.md) — the message rows
-- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314`, `D317` to `D323`
+- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314`, `D317` to `D323`, `D337`
 - [Workbench](./workbench.md) — the modes and the panels
 
 ## Next steps
