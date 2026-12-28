@@ -2895,6 +2895,7 @@ fn apply_answer() -> kubiq_proto::ask::AskOutcome {
         chosen: vec![crate::mcp::sql::confirm::APPLY.to_string()],
         other: None,
         notes: None,
+        fields: Vec::new(),
     }])
 }
 
@@ -2969,6 +2970,7 @@ fn explain_with_analyze_waits_for_the_users_confirm() {
         chosen: vec![crate::mcp::sql::confirm::REJECT.to_string()],
         other: None,
         notes: None,
+        fields: Vec::new(),
     }]);
     assert!(reach.writes.decide(request, &rejected));
     assert!(reach.writes.decide(second, &rejected));

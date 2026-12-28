@@ -334,6 +334,7 @@ fn a_question(header: &str, multi: bool) -> AskQuestion {
         header: header.to_string(),
         options: vec![option("Left"), option("Right")],
         multi_select: multi,
+        fields: Vec::new(),
     }
 }
 
@@ -801,6 +802,105 @@ fn an_approval_with_five_options_is_answered_by_keyboard(cx: &mut TestAppContext
         _ => None,
     });
     assert_eq!(chosen, Some(vec!["Don't accept".to_string()]));
+}
+
+/// The user changes the fields of a proposal, and what is in them goes back with the choice. The
+/// draft outlives the dialog, as every other one does.
+#[gpui::test]
+fn a_proposal_goes_back_with_what_the_user_changed(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.show(cx);
+    let ask = AskId::generate();
+    let mut question = a_question("Projects", false);
+    question.fields = [("Name", "api"), ("Folder", "/srv/api")]
+        .map(|(label, value)| kubiq_proto::ask::AskField {
+            label: label.to_string(),
+            value: value.to_string(),
+        })
+        .to_vec();
+    fixture.asks(ask, vec![question], cx);
+    fixture.with_window(cx, |state, window, cx| {
+        let shown = |state: &AppState, cx: &gpui::App| {
+            state
+                .ask_field_inputs
+                .iter()
+                .map(|input| input.read(cx).value().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(state, cx), ["api", "/srv/api"]);
+        state.ask_field_inputs[1]
+            .clone()
+            .update(cx, |input, cx| input.set_value("/srv/api-2", window, cx));
+    });
+    cx.run_until_parked();
+    fixture.with_window(cx, |state, _, cx| {
+        state.retype_ask_field(1, "/srv/api-2".to_string(), cx);
+        state.toggle_ask_option(0, cx);
+    });
+    fixture.said();
+    fixture.with_window(cx, |state, window, cx| state.confirm_ask(window, cx));
+    let fields = fixture
+        .said()
+        .into_iter()
+        .find_map(|message| match message {
+            Message::AnswerAsk {
+                outcome: AskOutcome::Answered(answers),
+                ..
+            } => Some(answers[0].fields.clone()),
+            _ => None,
+        });
+    let values: Vec<String> = fields.unwrap().into_iter().map(|it| it.value).collect();
+    assert_eq!(values, ["api", "/srv/api-2"]);
+}
+
+/// The Info panel asks what the agent does now, again while it is up, and stops with it. An answer
+/// for another agent is dropped.
+#[gpui::test]
+fn the_info_panel_asks_while_it_is_up(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.show(cx);
+    let agent = fixture.agent;
+    let asked = |fixture: &Fixture| {
+        fixture
+            .said()
+            .into_iter()
+            .filter(|it| matches!(it, Message::InspectAgent { agent_id } if *agent_id == agent))
+            .count()
+    };
+    let pass = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    };
+    fixture.said();
+    fixture.with_window(cx, |state, _, cx| state.open_conversation_info(agent, cx));
+    cx.run_until_parked();
+    assert_eq!(asked(&fixture), 1);
+    pass(cx);
+    assert_eq!(asked(&fixture), 1);
+    let say = |agent_id, cx: &mut TestAppContext| {
+        fixture.host.send(
+            bus::To::Everyone,
+            Message::AgentInspected {
+                agent_id,
+                inspection: Box::new(kubiq_proto::work::AgentInspection {
+                    state: "needs_you".to_string(),
+                    ..Default::default()
+                }),
+            },
+        );
+        cx.run_until_parked();
+    };
+    say(AgentId::generate(), cx);
+    fixture.with_window(cx, |state, _, _| assert!(state.inspection.is_none()));
+    say(agent, cx);
+    fixture.with_window(cx, |state, _, cx| {
+        assert_eq!(state.inspection.as_ref().unwrap().1.state, "needs_you");
+        state.dismiss_conversation_info(cx);
+    });
+    fixture.said();
+    pass(cx);
+    assert_eq!(asked(&fixture), 0);
 }
 
 /// A background agent whose chat is not open rings the bell with its question, and its row says that

@@ -19,7 +19,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use kubiq_proto::ask::{AskOption, AskOutcome, AskQuestion};
+use kubiq_proto::ask::{AskField, AskOption, AskOutcome, AskQuestion};
 use kubiq_proto::ids::{AskId, ProjectId, TaskId};
 use kubiq_proto::messages::AgentReach;
 use kubiq_proto::work::{AgentBudget, AgentId, AgentLease, MAIL_PREFIX, MISSION_PREFIX};
@@ -207,11 +207,17 @@ pub fn card(what: String, again: &str, body: &str) -> AskQuestion {
         header: "Agents".to_string(),
         options,
         multi_select: false,
+        fields: Vec::new(),
     }
 }
 
-/// The card of a proposal. It has no choice with a time.
-pub fn proposal(what: String, choices: [&str; 2], body: &str) -> AskQuestion {
+/// The card of a proposal. It has no choice with a time. `fields` is what the user can change.
+pub fn proposal(
+    what: String,
+    choices: [&str; 2],
+    body: &str,
+    fields: Vec<AskField>,
+) -> AskQuestion {
     let option = |label: &str, description: &str| AskOption {
         label: label.to_string(),
         description: description.to_string(),
@@ -225,6 +231,7 @@ pub fn proposal(what: String, choices: [&str; 2], body: &str) -> AskQuestion {
             option(choices[1], "Nothing happens."),
         ],
         multi_select: false,
+        fields,
     }
 }
 
@@ -478,6 +485,8 @@ impl Crew {
 
     /// `agent` and every agent under it that this run of Kubiq holds.
     pub fn family(&mut self, agent: AgentId) -> Vec<AgentId> {
+        // An agent that nobody asked about yet is not in the map.
+        self.member(agent);
         let all: Vec<AgentId> = self.members.keys().copied().collect();
         all.into_iter()
             .filter(|id| *id == agent || self.ancestors(*id).contains(&agent))
@@ -513,6 +522,17 @@ impl Crew {
 
     pub fn owner(&self, ask: AskId) -> Option<AgentId> {
         self.pending.get(&ask).map(|it| it.agent)
+    }
+
+    /// Put what the user changed on a card into its action.
+    pub fn edit(&mut self, ask: AskId, outcome: &AskOutcome) {
+        if let AskOutcome::Answered(answers) = outcome
+            && let Some(answer) = answers.first()
+            && let Some(row) = self.pending.get_mut(&ask)
+            && let Action::Create(proposal) = &mut row.action
+        {
+            proposal.edit(&answer.fields);
+        }
     }
 
     /// Record the user's choice. `false` for a dialog that is not one of these cards.
@@ -677,6 +697,7 @@ mod tests {
             chosen: vec![label.to_string()],
             other: None,
             notes: None,
+            fields: Vec::new(),
         }])
     }
 

@@ -1251,7 +1251,8 @@ pub const SERVERS: &[ServerSpec] = &[
                     "properties": {
                         "source": {"type": "string", "enum": ["folder", "clone", "new"], "description": "folder: a folder that is there. clone: a repository. new: a folder that Kubiq makes."},
                         "folder": {"type": "string", "description": "The absolute path of the project. For clone and new it must not be there, or it must be empty."},
-                        "url": {"type": "string", "description": "The https or ssh address, for clone. An https address is read with no account."},
+                        "url": {"type": "string", "description": "The https or ssh address, for clone. For https, Kubiq uses the user's connection to that server, if there is one."},
+                        "connection": {"type": "string", "description": "For clone, when the user has several connections to that server: the name of one."},
                         "git": {"type": "boolean", "default": true, "description": "For new: also run git init."},
                         "name": {"type": "string", "description": "Default: the name of the folder."},
                         "reason": {"type": "string", "description": "Why, for the user."},

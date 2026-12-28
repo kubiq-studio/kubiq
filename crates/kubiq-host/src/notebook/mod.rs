@@ -1727,6 +1727,7 @@ fn gate_question(p: &Pending) -> kubiq_proto::ask::AskQuestion {
             option(GATE_DENY, "Do not run them."),
         ],
         multi_select: false,
+        fields: Vec::new(),
     }
 }
 

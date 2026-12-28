@@ -16,7 +16,7 @@
 //! it; what was typed under it rides back in [`AskAnswer::other`] rather than as a label, because
 //! no agent wrote it.
 
-use kubiq_proto::ask::{AskAnswer, AskClosed, AskQuestion};
+use kubiq_proto::ask::{AskAnswer, AskClosed, AskField, AskQuestion};
 use kubiq_proto::ids::AskId;
 use kubiq_proto::work::AgentId;
 
@@ -29,6 +29,8 @@ pub struct AskDraft {
     pub other: String,
     /// Whatever else the user wanted to say about this question.
     pub notes: String,
+    /// The text of each field of the question, in step with them.
+    pub fields: Vec<String>,
 }
 
 /// Where an ask has got to. Only [`AskStage::Waiting`] can still be answered; every other reading
@@ -92,7 +94,13 @@ impl AskRecord {
         batch_at: usize,
         batch_of: usize,
     ) -> Self {
-        let drafts = vec![AskDraft::default(); questions.len()];
+        let drafts = questions
+            .iter()
+            .map(|question| AskDraft {
+                fields: question.fields.iter().map(|it| it.value.clone()).collect(),
+                ..Default::default()
+            })
+            .collect();
         Self {
             ask_id,
             questions,
@@ -200,6 +208,15 @@ impl AskRecord {
                     other: (wrote && !draft.other.trim().is_empty())
                         .then(|| draft.other.trim().to_string()),
                     notes: (!draft.notes.trim().is_empty()).then(|| draft.notes.trim().to_string()),
+                    fields: question
+                        .fields
+                        .iter()
+                        .zip(draft.fields)
+                        .map(|(field, value)| AskField {
+                            label: field.label.clone(),
+                            value: value.trim().to_string(),
+                        })
+                        .collect(),
                 }
             })
             .collect()

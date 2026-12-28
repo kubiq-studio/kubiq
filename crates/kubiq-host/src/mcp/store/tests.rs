@@ -203,6 +203,7 @@ fn access_none_hides_read_reads_and_write_changes() {
         chosen: vec![APPLY_LABEL.to_string()],
         other: None,
         notes: None,
+        fields: Vec::new(),
     }]);
     assert!(reach.writes.decide(ask_id, &outcome));
     let Answering::Settled(settled) = armed.answer(ask_id, &outcome) else {

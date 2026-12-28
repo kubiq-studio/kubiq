@@ -116,7 +116,9 @@ if there is none, and the user can change it as any other. It has the reach *Ope
 may start the definitions that have the worker tag at that moment. The agent is an ordinary
 conversation, so its menu, its approval cards and its restore after a restart are those of a chat.
 Its row is in *Running agents*, under `Kubiq`, and a click on its name opens the page. One window at
-a time has the agent. In another window the page offers **Go to it**. With isolation off, only the
+a time has the agent. In another window the page offers **Go to it**. **Its tasks** and **Its wiki**, at
+the end of the tab strip, open the board and the wiki that the agent writes for itself. Another mode
+shows the project of the user again (`D329`). With isolation off, only the
 prompt of the agent keeps it away from the files of other projects.
 
 **The right column shows the projects and the activity.** A project block has the colour dot, the

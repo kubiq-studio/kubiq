@@ -468,6 +468,8 @@ impl AppState {
                 .auto_grow(3, 8)
         });
 
+        let ask_field_inputs = std::array::from_fn(|_| cx.new(|cx| InputState::new(window, cx)));
+
         // The connect modal's fields. Cleared when a flow is cancelled or captured, and kept
         // when one fails, so "Try again" is a retry rather than a re-type.
         let connect_instance_input =
@@ -1651,6 +1653,18 @@ impl AppState {
                 }
             },
         ));
+        for (at, input) in ask_field_inputs.iter().enumerate() {
+            subscriptions.push(cx.subscribe_in(
+                input,
+                window,
+                move |this, input, event: &InputEvent, _window, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let typed = input.read(cx).value().to_string();
+                        this.retype_ask_field(at, typed, cx);
+                    }
+                },
+            ));
+        }
         subscriptions.push(cx.subscribe_in(
             &ask_notes_input,
             window,
@@ -1834,6 +1848,8 @@ impl AppState {
             feedback_description.read(cx).focus_handle(cx),
             ask_other_input.read(cx).focus_handle(cx),
             ask_notes_input.read(cx).focus_handle(cx),
+            ask_field_inputs[0].read(cx).focus_handle(cx),
+            ask_field_inputs[1].read(cx).focus_handle(cx),
             sink_search.read(cx).focus_handle(cx),
             sink_harness_name.read(cx).focus_handle(cx),
             sink_harness_exec.read(cx).focus_handle(cx),
@@ -2127,6 +2143,8 @@ impl AppState {
             composer_rows: vec![None; COMPOSER_SLOTS],
             composer_drag: None,
             conversation_info: None,
+            inspection: None,
+            inspecting: None,
             dump_copy_pending: None,
             file_filter,
             file_name,
@@ -2226,6 +2244,7 @@ impl AppState {
             feedback_description,
             ask_other_input,
             ask_notes_input,
+            ask_field_inputs,
             ask_focus: cx.focus_handle(),
             connect_instance_input,
             connect_scroll: gpui::ScrollHandle::new(),

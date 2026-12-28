@@ -4613,6 +4613,21 @@ pub enum Message {
         agent_id: AgentId,
         go_on: bool,
     },
+    /// Stop this agent and every agent under it: the running turns are cancelled, and no message of
+    /// another agent starts one again before the user prompts that agent (`D327`).
+    StopAgentFamily {
+        agent_id: AgentId,
+    },
+    /// Ask what an agent does now. The answer is an `AgentInspected`, or nothing for an agent that
+    /// this window does not drive.
+    InspectAgent {
+        agent_id: AgentId,
+    },
+    /// Host → UI: the answer to [`Message::InspectAgent`].
+    AgentInspected {
+        agent_id: AgentId,
+        inspection: Box<crate::work::AgentInspection>,
+    },
     /// Give a conversation a new name, from a window that asked to. Written onto
     /// [`WorkAgent::title`](crate::work::WorkAgent::title) on the host's live record and broadcast
     /// as `AgentChanged`, so a rename shows up on every surface rather than only the one it was

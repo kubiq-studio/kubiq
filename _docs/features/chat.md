@@ -395,7 +395,8 @@ side channel joined by id. With the conversation on screen and no other dialog u
 otherwise a notification is raised and the transcript carries an "Ask for feedback" row
 (`ui::ask::transcript_entry`) whose button reopens the dialog with its draft intact — closing never touches
 a draft. The modal is a tab strip, one tab per question, each a column of option cards (single or multi by
-the question's flag) plus "Other" and a notes field. Confirm sends `AnswerAsk` with picks by label; "Chat
+the question's flag) plus "Other" and a notes field. The card of a proposed project also has its name
+and its folder above the options, and the user can change both (`AskQuestion::fields`, `D321`). Confirm sends `AnswerAsk` with picks by label; "Chat
 about this" sends it with nothing answered and lets the user type. Either leaves `AskStage::Waiting`; after
 that, and after an `AskEnded` for a timeout or gone conversation, the dialog reopens read-only (questions
 and what was chosen). No marker beside an option's label: the card's fill and edge are the pick

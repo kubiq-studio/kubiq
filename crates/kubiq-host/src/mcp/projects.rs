@@ -11,8 +11,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use kubiq_proto::ask::AskField;
 use kubiq_proto::bus::Voice;
-use kubiq_proto::ids::ProjectId;
+use kubiq_proto::ids::{ConnectionId, ProjectId};
 use kubiq_proto::messages::{AgentReach, Message};
 use kubiq_proto::projects::ProjectHealth;
 use serde_json::{Value, json};
@@ -50,7 +51,13 @@ pub enum Source {
     /// A folder that is there.
     Folder,
     /// A repository to clone.
-    Clone { url: String },
+    Clone {
+        url: String,
+        /// The label of the connection that the agent asked for.
+        asked: Option<String>,
+        /// The connection that lends its access, by id and label. The coordinator finds it.
+        via: Option<(ConnectionId, String)>,
+    },
     /// A folder that Kubiq makes.
     New { git: bool },
 }
@@ -64,6 +71,36 @@ pub struct Proposal {
     pub reason: String,
     /// The titles of its first tasks.
     pub tasks: Vec<String>,
+}
+
+const NAME: &str = "Name";
+const FOLDER: &str = "Folder";
+
+impl Proposal {
+    /// What the user can change on the card.
+    pub fn fields(&self) -> Vec<AskField> {
+        let field = |label: &str, value: String| AskField {
+            label: label.to_string(),
+            value,
+        };
+        vec![
+            field(NAME, self.name.clone()),
+            field(FOLDER, self.path.display().to_string()),
+        ]
+    }
+
+    /// Take what the user left in the fields. An empty field changes nothing.
+    pub fn edit(&mut self, fields: &[AskField]) {
+        for field in fields {
+            let value = field.value.trim();
+            match field.label.as_str() {
+                _ if value.is_empty() => {}
+                NAME => self.name = value.to_string(),
+                FOLDER => self.path = PathBuf::from(value),
+                _ => {}
+            }
+        }
+    }
 }
 
 pub fn reach(asks: flume::Sender<AgentsAsk>, wake: Voice, kb: Arc<Kb>) -> ServiceReach {
@@ -239,13 +276,7 @@ fn overview(
 
 fn proposal(arguments: &Value) -> Result<Proposal, String> {
     let path = PathBuf::from(needed(arguments, "folder")?);
-    let plain = path.is_absolute()
-        && !path
-            .components()
-            .any(|part| matches!(part, std::path::Component::ParentDir));
-    if !plain {
-        return Err("'folder' must be an absolute path with no '..'".to_string());
-    }
+    is_plain(&path)?;
     let leaf = path
         .file_name()
         .and_then(|it| it.to_str())
@@ -258,6 +289,8 @@ fn proposal(arguments: &Value) -> Result<Proposal, String> {
         },
         ("clone", Some(url)) if kubiq_proto::repos::is_fetchable_url(url) => Source::Clone {
             url: url.to_string(),
+            asked: agents::text(arguments, "connection").map(str::to_string),
+            via: None,
         },
         ("clone", Some(_)) => return Err("Kubiq can clone an https or an ssh address".to_string()),
         ("clone", None) => return Err("the source 'clone' needs a 'url'".to_string()),
@@ -291,9 +324,18 @@ fn proposal(arguments: &Value) -> Result<Proposal, String> {
     Ok(proposal)
 }
 
+fn is_plain(path: &Path) -> Result<(), String> {
+    let up = |part| matches!(part, std::path::Component::ParentDir);
+    match path.is_absolute() && !path.components().any(up) {
+        true => Ok(()),
+        false => Err("the folder must be an absolute path with no '..'".to_string()),
+    }
+}
+
 /// Whether the folder is what the source needs. Asked for the proposal, and again when the user
-/// accepts. Nothing is ever overwritten.
+/// accepts, because the user can change it. Nothing is ever overwritten.
 pub fn fits(proposal: &Proposal) -> Result<(), String> {
+    is_plain(&proposal.path)?;
     let folder = proposal.path.display();
     if proposal.source == Source::Folder {
         return match proposal.path.is_dir() {

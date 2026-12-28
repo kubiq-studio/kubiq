@@ -103,6 +103,7 @@ impl StoreWrite {
                 },
             ],
             multi_select: false,
+            fields: Vec::new(),
         }
     }
 }

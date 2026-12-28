@@ -920,6 +920,7 @@ fn armed_question() -> kubiq_proto::ask::AskQuestion {
             },
         ],
         multi_select: false,
+        fields: Vec::new(),
     }
 }
 

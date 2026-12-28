@@ -473,6 +473,7 @@ impl Runbooks {
                     ),
                 ],
                 multi_select: false,
+                fields: Vec::new(),
             },
         });
     }

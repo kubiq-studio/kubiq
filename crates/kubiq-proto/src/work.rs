@@ -927,6 +927,60 @@ impl AgentBudget {
     }
 }
 
+/// What an agent does now, for the user to read. The `agent_inspect` tool answers an agent from the
+/// same facts. What nobody reported is empty.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AgentInspection {
+    /// `working`, `idle`, `needs_you`, `failed`, `unloaded`, `starting` or `not_started`.
+    pub state: String,
+    pub turn_seconds: Option<u64>,
+    /// Since the harness last said something.
+    pub last_event_seconds: Option<u64>,
+    pub open_tools: Vec<OpenTool>,
+    pub last_error: Option<String>,
+    pub compactions: u32,
+    pub cost_usd: Option<f64>,
+    pub process: Option<AgentProcess>,
+    pub folder: Option<String>,
+    pub branch: Option<String>,
+    pub uncommitted_files: Option<u64>,
+    /// The title of its task.
+    pub task: Option<String>,
+    /// The entries of its own to-do list that are done, and all of them.
+    pub todo: Option<(u32, u32)>,
+}
+
+/// A tool call that runs now.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OpenTool {
+    pub title: String,
+    pub seconds: u64,
+    pub by_subagent: bool,
+}
+
+/// The process of a harness, with everything it started. The arguments and the environment are
+/// never here, because either can hold a secret.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentProcess {
+    pub pid: u32,
+    pub name: String,
+    pub uptime_seconds: u64,
+    /// Of the whole tree. 100 is one core.
+    pub cpu_percent: f64,
+    /// Of the whole tree.
+    pub memory_bytes: u64,
+    pub child_count: usize,
+    pub children: Vec<ChildProcess>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChildProcess {
+    pub pid: u32,
+    pub name: String,
+    pub cpu_percent: f64,
+    pub memory_bytes: u64,
+}
+
 /// One approval with a time limit. It is in memory only, on the host.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AgentLease {

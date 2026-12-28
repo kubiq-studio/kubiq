@@ -11,6 +11,7 @@ use crate::mission::{Launch, LaunchOutcome, Notice, Origin};
 use kubiq_proto::ids::TaskId;
 use kubiq_proto::messages::{AgentDefinition, AgentReach, SystemPromptPick, agent_preamble};
 use kubiq_proto::mission::LaunchRole;
+use kubiq_proto::notifications::{Family, KubiqLink, NotificationRequest};
 use kubiq_proto::work::{AgentControl, MISSION_PREFIX, mail_sender};
 
 /// What an agent reads when the user must approve its action.
@@ -96,9 +97,41 @@ impl Coordinator {
         action: Action,
     ) -> Result<Value, String> {
         if self.has_lease(caller, &action) {
-            return self.run_action(client, caller, action);
+            let done = self.run_action(client, caller, action.clone())?;
+            self.note_leased(caller, &action);
+            return Ok(done);
         }
         self.file_action(caller, action)
+    }
+
+    /// Write an action that ran under a lease in the notification history, with no sound.
+    pub(super) fn note_leased(&mut self, caller: AgentId, action: &Action) {
+        let text = format!(
+            "Your approval with a time limit allowed {}.",
+            self.about(action)
+        );
+        let request = NotificationRequest::info(Family::Agents, text)
+            .with_actor(self.handle_of(caller))
+            .with_category("approval")
+            .with_link(KubiqLink::Agent(caller))
+            .quietly();
+        let replies = self.notifications.raise(request);
+        self.answer(self.conversation_owners[&caller].0, replies);
+    }
+
+    /// An action, as a few words inside a sentence.
+    fn about(&self, action: &Action) -> String {
+        match action {
+            Action::Start(start) => format!("the start of \u{201c}{}\u{201d}", start.definition),
+            Action::Message { to, .. } => format!("the message to {}", self.handle_of(*to)),
+            Action::Call(call) => {
+                format!("{} in {}", call.tool, self.name_of_project(call.project))
+            }
+            Action::Open { project, .. } => {
+                format!("the opening of {}", self.name_of_project(*project))
+            }
+            Action::Create(new) => format!("the creation of {}", new.name),
+        }
     }
 
     pub(super) fn has_lease(&self, caller: AgentId, action: &Action) -> bool {
@@ -217,17 +250,7 @@ impl Coordinator {
         let mut lines = Vec::new();
         for (action, choice) in decided {
             let (_, again, _) = self.describe(caller, &action);
-            let about = match &action {
-                Action::Start(start) => format!("the start of \u{201c}{}\u{201d}", start.definition),
-                Action::Message { to, .. } => format!("the message to {}", self.handle_of(*to)),
-                Action::Call(call) => {
-                    format!("{} in {}", call.tool, self.name_of_project(call.project))
-                }
-                Action::Open { project, .. } => {
-                    format!("the opening of {}", self.name_of_project(*project))
-                }
-                Action::Create(new) => format!("the creation of {}", new.name),
-            };
+            let about = self.about(&action);
             if let Choice::No { said } = &choice {
                 let said = said
                     .as_deref()
@@ -471,16 +494,26 @@ impl Coordinator {
                 member.added = member.spent;
             }
         });
-        let family = match go_on && !member.stopped {
-            // Nothing was stopped.
-            true => Vec::new(),
-            false => self.crew.family(agent),
-        };
-        for id in family {
-            if go_on {
+        if !go_on {
+            self.hold_family(agent);
+        } else if member.stopped {
+            for id in self.crew.family(agent) {
                 self.user_spoke_to(id);
-                continue;
             }
+        }
+        self.publish_control(agent);
+    }
+
+    pub(super) fn stop_family(&mut self, client: ClientId, agent: AgentId) {
+        if self.drives(client, agent) {
+            self.hold_family(agent);
+        }
+    }
+
+    /// Cancel the turns of an agent and of every agent under it. No mail starts one of them again
+    /// before the user prompts it.
+    fn hold_family(&mut self, agent: AgentId) {
+        for id in self.crew.family(agent) {
             self.crew.change(id, |member| {
                 member.held = true;
                 member.owes = false;
@@ -492,7 +525,33 @@ impl Coordinator {
                 self.drive(client, id, |conversation| conversation.cancel());
             }
         }
-        self.publish_control(agent);
+    }
+
+    /// Answer the Info panel. The process table and git are read on a thread of their own.
+    pub(super) fn inspect_agent(&mut self, client: ClientId, agent: AgentId) {
+        if !self.drives(client, agent) {
+            return;
+        }
+        let (_, project) = self.conversation_owners[&agent];
+        let id = agent.to_string();
+        let Some(row) = self
+            .agent_rows(project, false)
+            .into_iter()
+            .find(|it| it.id == id)
+        else {
+            return;
+        };
+        let (asker, _) = self.sinks(client);
+        let read = move || {
+            asker.send(Message::AgentInspected {
+                agent_id: agent,
+                inspection: Box::new(crate::mcp::agents::inspection(&row)),
+            });
+        };
+        let named = std::thread::Builder::new().name("kubiq-inspect".to_string());
+        if let Err(error) = named.spawn(read) {
+            tracing::warn!("agent {agent}: the inspection did not start: {error}");
+        }
     }
 
     /// Write the report of each background agent that ended its turn without one.

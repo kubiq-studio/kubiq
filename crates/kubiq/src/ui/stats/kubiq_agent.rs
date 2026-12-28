@@ -4,14 +4,36 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div,
 use gpui_component::IconName;
 
 use crate::app::AppState;
+use crate::state::RailMode;
 use crate::state::agents::KUBIQ_SLOT;
 use crate::theme;
 use crate::ui::conversation::{self, ConversationView};
 use crate::ui::empty::empty_page;
-use crate::ui::kit::primary_button;
+use crate::ui::kit::{ghost_button, primary_button};
 
 const WHAT: &str = "It sees the agents, the tasks and the wiki of every open project. It can write \
                     tasks, message agents and start them, and you approve each of these.";
+
+/// The way to the agent's own board and wiki, at the end of the tab strip.
+pub(super) fn places(cx: &mut Context<AppState>) -> AnyElement {
+    let place = |id, label, mode, cx: &mut Context<AppState>| {
+        ghost_button(
+            id,
+            None,
+            label,
+            cx.listener(move |this, _, _, cx| {
+                this.show_kubiq_place(mode, cx);
+            }),
+        )
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(place("kubiq-agent-tasks", "Its tasks", RailMode::TASKS, cx))
+        .child(place("kubiq-agent-wiki", "Its wiki", RailMode::KB, cx))
+        .into_any_element()
+}
 
 pub(super) fn render(
     app: &AppState,

@@ -315,6 +315,7 @@ impl PendingWrite {
                 },
             ],
             multi_select: false,
+            fields: Vec::new(),
         }
     }
 }
@@ -547,6 +548,7 @@ mod tests {
             chosen: vec![label.to_string()],
             other: None,
             notes: None,
+            fields: Vec::new(),
         }])
     }
 
@@ -682,6 +684,7 @@ mod tests {
             chosen: vec![APPLY.to_string()],
             other: Some("only the first one".to_string()),
             notes: None,
+            fields: Vec::new(),
         }]);
         assert_eq!(
             decision(&outcome),

@@ -245,6 +245,7 @@ mod tests {
                 },
             ],
             multi_select: false,
+            fields: Vec::new(),
         }
     }
 
@@ -254,6 +255,7 @@ mod tests {
             chosen: vec![label.to_string()],
             other: None,
             notes: None,
+            fields: Vec::new(),
         }])
     }
 

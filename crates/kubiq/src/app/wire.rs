@@ -2132,6 +2132,11 @@ impl AppState {
                 self.kubiq_agent_answered(project_id, error, cx)
             }
 
+            Message::AgentInspected {
+                agent_id,
+                inspection,
+            } => self.agent_inspected(agent_id, *inspection, cx),
+
             // The host started a mission's planner for this window (addressed to one client).
             Message::MissionPlannerStarted {
                 project_id,

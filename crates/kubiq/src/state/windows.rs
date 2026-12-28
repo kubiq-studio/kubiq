@@ -33,13 +33,18 @@ pub struct WindowSlot {
     /// Which of `projects` the window is currently pointed at.
     pub active: usize,
     /// The project of the Kubiq agent, when this window holds it (`D322`). It is not one of
-    /// `projects`, so no list draws it and the window never points at it.
+    /// `projects`, so no list draws it.
     pub system: Option<ProjectId>,
+    /// The window points at [`Self::system`], for its board or its wiki (`D329`). `active` keeps
+    /// the project to go back to.
+    pub on_system: bool,
 }
 
 impl WindowSlot {
     pub fn active_project(&self) -> Option<ProjectId> {
-        self.projects.get(self.active).copied()
+        self.system
+            .filter(|_| self.on_system)
+            .or_else(|| self.projects.get(self.active).copied())
     }
 
     pub fn holds(&self, project: ProjectId) -> bool {
@@ -315,6 +320,7 @@ impl WindowRegistry {
             projects: project.into_iter().collect(),
             active: 0,
             system: None,
+            on_system: false,
         });
     }
 
@@ -336,6 +342,7 @@ impl WindowRegistry {
             Some(slot) => {
                 slot.projects.push(project);
                 slot.active = slot.projects.len() - 1;
+                slot.on_system = false;
                 true
             }
             None => false,
@@ -371,6 +378,14 @@ impl WindowRegistry {
             && let Some(at) = slot.projects.iter().position(|p| *p == project)
         {
             slot.active = at;
+            slot.on_system = false;
+        }
+    }
+
+    /// Point a window at the system project it holds, or back at its own.
+    pub fn point_at_system(&mut self, id: WindowId, on: bool) {
+        if let Some(slot) = self.windows.iter_mut().find(|w| w.id == id) {
+            slot.on_system = on && slot.system.is_some();
         }
     }
 
@@ -391,6 +406,7 @@ impl WindowRegistry {
             .position(|p| owners.get(p).copied().unwrap_or(*p) == owner)?;
         let before = std::mem::replace(&mut slot.projects[at], root);
         slot.active = at;
+        slot.on_system = false;
         Some(before)
     }
 

@@ -28,10 +28,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use kubiq_proto::bus::Voice;
-use kubiq_proto::conversation::{PlanStatus, StopReason, ToolKind, ToolStatus};
+use kubiq_proto::conversation::{PlanEntry, PlanStatus, StopReason, ToolKind, ToolStatus};
 use kubiq_proto::ids::{ProjectId, TaskId};
 use kubiq_proto::messages::{AgentReach, Message};
-use kubiq_proto::work::{AgentId, Status};
+use kubiq_proto::work::{AgentId, AgentInspection, AgentProcess, ChildProcess, OpenTool, Status};
 use serde_json::{Map, Value, json};
 
 use super::ServiceReach;
@@ -626,7 +626,13 @@ fn runtime(row: &AgentRow, known: Option<&Digest>, digest: &Digest, reads: bool)
         ),
         ("last_stop", json!(digest.last_stop.map(stop_word))),
         ("last_error", json!(digest.last_error)),
-        ("process", row.pid.and_then(process).unwrap_or_default()),
+        (
+            "process",
+            row.pid
+                .and_then(process)
+                .and_then(|it| serde_json::to_value(it).ok())
+                .unwrap_or_default(),
+        ),
         (
             "launch",
             object([
@@ -672,6 +678,55 @@ fn stop_word(stop: StopReason) -> &'static str {
     }
 }
 
+/// The working tree that the agent runs in.
+fn checkout(row: &AgentRow) -> Option<std::path::PathBuf> {
+    let repo = git2::Repository::discover(&row.cwd).ok()?;
+    repo.workdir().map(std::path::Path::to_path_buf)
+}
+
+/// What the Info panel of the interface shows, from the facts that `agent_inspect` reads.
+pub fn inspection(row: &AgentRow) -> AgentInspection {
+    let known = row.digest.as_ref().map(Shared::snapshot);
+    let state = state(row, known.as_ref()).to_string();
+    let digest = known.unwrap_or_default();
+    let since = |at: i64| seconds_since(at) as u64;
+    let checkout = checkout(row);
+    let done = |entry: &&PlanEntry| entry.status == PlanStatus::Completed;
+    AgentInspection {
+        state,
+        turn_seconds: digest.turn_since.map(since),
+        last_event_seconds: digest.last_event.map(since),
+        open_tools: digest
+            .open
+            .iter()
+            .map(|tool| OpenTool {
+                title: tool.title.clone(),
+                seconds: since(tool.since),
+                by_subagent: tool.by_subagent,
+            })
+            .collect(),
+        last_error: digest.last_error.clone(),
+        compactions: digest.compactions,
+        cost_usd: digest.cost_usd,
+        process: row.pid.and_then(process),
+        folder: (!row.cwd.is_empty()).then(|| row.cwd.clone()),
+        branch: checkout
+            .as_deref()
+            .and_then(crate::git::worktree::head_branch),
+        uncommitted_files: checkout
+            .as_deref()
+            .and_then(crate::git::worktree::changes)
+            .map(|it| it as u64),
+        task: row.task.as_ref().map(|(_, title, _)| title.clone()),
+        todo: (!digest.plan.is_empty()).then(|| {
+            (
+                digest.plan.iter().filter(done).count() as u32,
+                digest.plan.len() as u32,
+            )
+        }),
+    }
+}
+
 fn context(row: &AgentRow, facts: &AgentFacts, digest: &Digest, rows: &[AgentRow]) -> Value {
     let window = digest.context.map(|(used, size)| {
         let known = size > 0;
@@ -695,9 +750,7 @@ fn context(row: &AgentRow, facts: &AgentFacts, digest: &Digest, rows: &[AgentRow
         .filter(|child| child.parent.as_deref() == Some(row.id.as_str()))
         .map(|child| address(child, facts))
         .collect();
-    let checkout = git2::Repository::discover(&row.cwd)
-        .ok()
-        .and_then(|repo| repo.workdir().map(std::path::Path::to_path_buf));
+    let checkout = checkout(row);
     object([
         ("context_window", window.unwrap_or_default()),
         (
@@ -789,7 +842,7 @@ fn transcript(digest: &Digest, last: usize) -> Value {
 
 /// The process tree below `root`, read now. Names only: an argument list or an environment can hold
 /// a secret. `None` for a process that is gone.
-fn process(root: u32) -> Option<Value> {
+fn process(root: u32) -> Option<AgentProcess> {
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
     let kind = ProcessRefreshKind::nothing()
         .with_cpu()
@@ -816,35 +869,26 @@ fn process(root: u32) -> Option<Value> {
     let cpu = |value: f32| (f64::from(value) * 10.0).round() / 10.0;
     let own = system.process(root)?;
     let found: Vec<_> = tree.iter().filter_map(|pid| system.process(*pid)).collect();
-    let children: Vec<Value> = found
+    let children = found
         .iter()
         .skip(1)
         .take(MAX_CHILDREN)
-        .map(|child| {
-            json!({
-                "pid": child.pid().as_u32(),
-                "name": child.name().to_string_lossy(),
-                "cpu_percent": cpu(child.cpu_usage()),
-                "memory_bytes": child.memory(),
-            })
+        .map(|child| ChildProcess {
+            pid: child.pid().as_u32(),
+            name: child.name().to_string_lossy().into_owned(),
+            cpu_percent: cpu(child.cpu_usage()),
+            memory_bytes: child.memory(),
         })
         .collect();
-    Some(object([
-        ("pid", json!(root.as_u32())),
-        ("name", json!(own.name().to_string_lossy())),
-        ("uptime_seconds", json!(own.run_time())),
-        // Of the whole tree. 100 is one core.
-        (
-            "cpu_percent",
-            json!(cpu(found.iter().map(|it| it.cpu_usage()).sum())),
-        ),
-        (
-            "memory_bytes",
-            json!(found.iter().map(|it| it.memory()).sum::<u64>()),
-        ),
-        ("child_count", json!(found.len().saturating_sub(1))),
-        ("children", json!(children)),
-    ]))
+    Some(AgentProcess {
+        pid: root.as_u32(),
+        name: own.name().to_string_lossy().into_owned(),
+        uptime_seconds: own.run_time(),
+        cpu_percent: cpu(found.iter().map(|it| it.cpu_usage()).sum()),
+        memory_bytes: found.iter().map(|it| it.memory()).sum(),
+        child_count: found.len().saturating_sub(1),
+        children,
+    })
 }
 
 #[cfg(test)]
@@ -1054,7 +1098,7 @@ mod tests {
             .unwrap();
         let mut read = Value::Null;
         for _ in 0..20 {
-            read = process(child.id()).unwrap();
+            read = serde_json::to_value(process(child.id()).unwrap()).unwrap();
             if read["child_count"] == json!(1) {
                 break;
             }

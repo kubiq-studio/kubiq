@@ -91,11 +91,12 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 this.set_stats_tab(tab, cx);
             }),
             None,
-            Some(
-                mono(tab.note(), theme::text_faint())
+            Some(match tab {
+                StatsTab::Kubiq if app.holds_kubiq_project(cx) => kubiq_agent::places(cx),
+                _ => mono(tab.note(), theme::text_faint())
                     .text_size(theme::font(theme::Family::Chrome, theme::Role::Meta))
                     .into_any_element(),
-            ),
+            }),
         ))
         .child(page)
         .into_any_element()

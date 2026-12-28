@@ -17,7 +17,8 @@ use crate::mcp::catalogue::{
 use crate::mcp::cross::{Access, Call, CrossReach, Entry, Named, access, inside, needs_folder};
 use crate::mcp::projects::{ProjectRow, Proposal, Source, fits, make};
 use crate::mcp::registry::AgentFacts;
-use kubiq_proto::ids::CloneId;
+use kubiq_proto::connectors::Connection;
+use kubiq_proto::ids::{CloneId, ConnectionId};
 use kubiq_proto::messages::AgentReach;
 use kubiq_proto::mission::Phase;
 use kubiq_proto::projects::StorageMode;
@@ -167,7 +168,11 @@ impl Coordinator {
             arguments: named.arguments,
             project,
         });
-        if access != Access::Write || self.has_lease(caller, &action) {
+        if access != Access::Write {
+            return Ok(Entry::Go(Box::new(self.project_facts(project))));
+        }
+        if self.has_lease(caller, &action) {
+            self.note_leased(caller, &action);
             return Ok(Entry::Go(Box::new(self.project_facts(project))));
         }
         self.file_action(caller, action).map(Entry::Filed)
@@ -302,10 +307,13 @@ impl Coordinator {
     pub(super) fn propose_create(
         &mut self,
         caller: AgentId,
-        project: Proposal,
+        mut project: Proposal,
     ) -> Result<Value, String> {
         self.wide_facts(caller)?;
         self.is_new(&project)?;
+        if let Source::Clone { url, asked, via } = &mut project.source {
+            *via = connection_for(&self.settings.host().connections, url, asked.as_deref())?;
+        }
         self.file_action(caller, Action::Create(project))
     }
 
@@ -347,12 +355,20 @@ impl Coordinator {
                             false => "",
                         }
                     ),
+                    Vec::new(),
                 ))
             }
             Action::Create(new) => {
                 let source = match &new.source {
                     Source::Folder => "a folder that is there".to_string(),
-                    Source::Clone { url } => format!("a clone of {url}"),
+                    Source::Clone { url, via, .. } => match via {
+                        Some((_, label)) => {
+                            format!(
+                                "a clone of {url}, with your connection \u{201c}{label}\u{201d}"
+                            )
+                        }
+                        None => format!("a clone of {url}"),
+                    },
                     Source::New { git: true } => "a new folder, with git init".to_string(),
                     Source::New { git: false } => "a new folder".to_string(),
                 };
@@ -373,6 +389,7 @@ impl Coordinator {
                     ),
                     CREATE,
                     &body,
+                    new.fields(),
                 ))
             }
             _ => None,
@@ -466,13 +483,20 @@ impl Coordinator {
     ) -> Result<(), String> {
         self.is_new(&new)?;
         match &new.source {
-            Source::Clone { url } => {
+            Source::Clone { url, via, .. } => {
                 let clone_id = CloneId::generate();
                 let parent = new.path.parent().ok_or("the folder has no parent")?;
                 let folder = new.path.file_name().and_then(|it| it.to_str());
                 let request = CloneRequest {
                     clone_id,
-                    source: RepoSource::Url(url.clone()),
+                    source: match via {
+                        Some((connection, _)) => RepoSource::Connection {
+                            connection: *connection,
+                            repo: String::new(),
+                            clone_url: url.clone(),
+                        },
+                        None => RepoSource::Url(url.clone()),
+                    },
                     branch: None,
                     shallow: false,
                     parent: parent.display().to_string(),
@@ -567,5 +591,71 @@ impl Coordinator {
             "The user accepted. The project was created with {count} first tasks, and"
         );
         self.open_behind(client, agent, project, done);
+    }
+}
+
+/// The connection that lends its access to the clone of `url`. With no name it is the only one that
+/// signs in to that server, and none for a server that no connection signs in to.
+fn connection_for(
+    connections: &[Connection],
+    url: &str,
+    asked: Option<&str>,
+) -> Result<Option<(ConnectionId, String)>, String> {
+    let fits: Vec<&Connection> = connections
+        .iter()
+        .filter(|it| crate::repos::lend::is_own_host(it, url))
+        .filter(|it| asked.is_none_or(|name| it.label == name))
+        .collect();
+    match (fits.as_slice(), asked) {
+        ([one], _) => Ok(Some((one.id, one.label.clone()))),
+        ([], None) => Ok(None),
+        ([], Some(name)) => Err(format!(
+            "no connection '{name}' signs in to the server of {url}"
+        )),
+        (several, _) => Err(format!(
+            "several connections sign in to that server. Name one in 'connection': {}",
+            several
+                .iter()
+                .map(|it| it.label.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One connection to the server is used without a word. Several need a name, and a connection
+    /// never goes to a server that is not its own.
+    #[test]
+    fn a_clone_uses_the_connection_of_its_own_server() {
+        let github = |label: &str| -> Connection {
+            serde_json::from_value(json!({
+                "id": ConnectionId::generate(),
+                "provider": "github",
+                "label": label,
+                "instance": null,
+                "auth": "token",
+                "account": "ada",
+            }))
+            .unwrap()
+        };
+        let label = |found: Option<(ConnectionId, String)>| found.map(|it| it.1);
+        let url = "https://github.com/a/b.git";
+        let one = [github("work")];
+        assert_eq!(
+            label(connection_for(&one, url, None).unwrap()).as_deref(),
+            Some("work")
+        );
+        let elsewhere = "https://example.com/a/b.git";
+        assert_eq!(connection_for(&one, elsewhere, None).unwrap(), None);
+        assert!(connection_for(&one, elsewhere, Some("work")).is_err());
+        let two = [github("work"), github("home")];
+        let error = connection_for(&two, url, None).unwrap_err();
+        assert!(error.contains("work, home"), "{error}");
+        let found = connection_for(&two, url, Some("home")).unwrap();
+        assert_eq!(label(found).as_deref(), Some("home"));
     }
 }

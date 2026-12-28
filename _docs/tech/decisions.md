@@ -7550,11 +7550,14 @@ An agent whose definition has the reach `kubiq` works in each open project. No s
   `ProjectsHeld`. The agent hears of the result only then. A project never moves from another window.
 - **`project_create` overwrites nothing.** The folder of a clone or of a new project must be absent or empty, checked at
   the proposal and again at the user's **Create**.
+- **The user can change the name and the folder on the card** (`AskQuestion::fields`). Only the host fills the fields
+  in: the tool `ask_user_question` offers none.
+- **A clone over https uses the connection of the user for that server**, and the card names it. The agent names one
+  only when several connections sign in there. `is_own_host` keeps a token on its own server (`D305`).
 
 **Why:** a second set of tools for the same boards is a second set of rules. One table shows what crosses.
 
-**Cost:** the card shows the arguments of a tool as JSON. The user cannot edit a proposal: the agent must propose
-again. A clone over https has no account, so a private repository needs ssh or the user's own clone.
+**Cost:** the card shows the arguments of a tool as JSON. On a proposal the user changes only the name and the folder.
 
 ### D322 — The Kubiq agent runs in a system project that no list shows
 
@@ -7562,8 +7565,8 @@ A conversation belongs to a project, and the agent over every project belongs to
 
 - **The host makes the project at the first use.** `OpenKubiqAgent` makes `<config root>/kubiq-agent/` and a record
   with `system: true`. An install that never opens the page has neither. The record cannot be forgotten.
-- **A window holds it beside its projects and not among them** (`WindowSlot::system`). So the rail, the picker, the
-  counts and the active project need no exception. What counts agents reads `AppState::held_projects`.
+- **A window holds it beside its projects and not among them** (`WindowSlot::system`). So the rail, the picker and the
+  counts need no exception. What counts agents reads `AppState::held_projects`.
 - **The definition is an ordinary global one**, `Kubiq`, written at the first start. What the user changes in it stays.
   It gets the ids of the worker definitions as its `delegates`, because an empty list lets it start nobody.
 - **Its chat is a page of the Dashboard** with a composer slot of its own. The first chat tab of the system project
@@ -7573,7 +7576,7 @@ A conversation belongs to a project, and the agent over every project belongs to
 **Why:** an optional `ProjectId` changes the contract, each store and each screen. A project gives the agent its own
 board, wiki and history with no new code. A separate field on the slot cannot leak into a list that somebody adds.
 
-**Cost:** the agent comes back after a restart only when its page opens. No screen shows its own board or wiki.
+**Cost:** the agent comes back after a restart only when its page opens. `D329` shows its own board and wiki.
 
 ### D323 — A token budget covers an agent and every agent under it
 
@@ -7648,6 +7651,40 @@ A script, or a subagent of a harness, can have no MCP connection. The command is
 
 **Cost:** each process that the agent starts can read the bearer, a package script included. The harness asks for the
 shell command and not for the tool, so its own rule for one tool does not hold there. The user accepts this with the tick.
+
+### D327 — Stop family holds each agent, and an action under a lease leaves a record
+
+- **`StopAgentFamily` cancels the turn of an agent and of each agent under it, and holds them.** No message starts a
+  held agent. A prompt of the user to that agent does. The same code stops a family at its token budget (`D323`).
+- **An action that a lease let run is written in the notification history, with no sound.** It names the action, and a
+  click goes to the agent. A call that needs no approval writes nothing.
+
+**Why:** to stop only the parent leaves its children at work, and their reports start it again. A lease removes the
+card, so the user needs another place to see what it let through.
+
+**Cost:** after a stop the user prompts each child that must go on. A lease that covers many calls fills the history,
+which has a limit.
+
+### D328 — The Info panel shows the live state of an agent, from the facts of `agent_inspect`
+
+The window sends `InspectAgent` when the panel opens, and then every two seconds until it closes. The host answers
+`AgentInspected` from the digest and the row that the tool reads, on a thread of its own for the process table and git.
+
+**Why:** a person and an agent must not read two different accounts of one run. The values change with no event, so a
+push has nothing to start it.
+
+**Cost:** one read of the process table every two seconds while the panel is up.
+
+### D329 — The window points at the system project for its board and its wiki only
+
+**Its tasks** and **Its wiki** on the page of the Kubiq agent open the normal screens. `WindowSlot::on_system` makes the
+system project the active one, and `WindowSlot::active` keeps the project of the user. Each other mode goes back to it
+first (`AppState::leave_kubiq_project`).
+
+**Why:** the board and the wiki read the project on screen in many places. A second way to name a project there is a
+second path through each of them. The folder, the Git and the panes of the system project are of no use to the user.
+
+**Cost:** a mode change can change the project. The title bar names the one on screen.
 
 ## Related docs
 

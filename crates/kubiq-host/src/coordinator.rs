@@ -5127,6 +5127,7 @@ impl Coordinator {
                 self.store_mcp.writes.decide(ask_id, &outcome);
                 // An agent's action is told to it as a result, so its card adds no answer to the
                 // batch's own prose (`D319`).
+                self.crew.edit(ask_id, &outcome);
                 let outcome = match self.crew.decide(ask_id, crate::crew::choice(&outcome)) {
                     true => kubiq_proto::ask::AskOutcome::Chat,
                     false => outcome,
@@ -5342,6 +5343,11 @@ impl Coordinator {
             Message::RevokeAgentLeases { agent_id } => self.revoke_leases(client, agent_id),
             Message::AnswerAgentBudget { agent_id, go_on } => {
                 self.answer_budget(client, agent_id, go_on)
+            }
+            Message::StopAgentFamily { agent_id } => self.stop_family(client, agent_id),
+            Message::InspectAgent { agent_id } => self.inspect_agent(client, agent_id),
+            Message::AgentInspected { .. } => {
+                tracing::warn!("the host was sent an inspection, which only it may send");
             }
             Message::RenameConversation { agent_id, name } => {
                 self.rename_conversation(client, agent_id, name);
@@ -15496,6 +15502,7 @@ mod tests {
                 },
             ],
             multi_select: false,
+            fields: Vec::new(),
         }
     }
 
@@ -15541,6 +15548,7 @@ mod tests {
                     chosen: vec!["Left".to_string()],
                     other: None,
                     notes: None,
+                    fields: Vec::new(),
                 }]),
             },
         );
@@ -15585,6 +15593,7 @@ mod tests {
                     chosen: vec!["Left".to_string()],
                     other: None,
                     notes: None,
+                    fields: Vec::new(),
                 }]),
             },
         );
@@ -15629,6 +15638,7 @@ mod tests {
                     chosen: vec!["Left".to_string()],
                     other: None,
                     notes: None,
+                    fields: Vec::new(),
                 }]),
             },
         );
@@ -15647,6 +15657,7 @@ mod tests {
                     chosen: vec!["Right".to_string()],
                     other: None,
                     notes: None,
+                    fields: Vec::new(),
                 }]),
             },
         );
@@ -15686,6 +15697,7 @@ mod tests {
                     chosen: vec!["Left".to_string()],
                     other: None,
                     notes: None,
+                    fields: Vec::new(),
                 }]),
             },
         );
@@ -15781,6 +15793,7 @@ mod tests {
                     chosen: vec!["Left".to_string()],
                     other: None,
                     notes: None,
+                    fields: Vec::new(),
                 }]),
             },
         );
@@ -15984,6 +15997,7 @@ mod tests {
                         chosen: vec![label.to_string()],
                         other: None,
                         notes: None,
+                        fields: Vec::new(),
                     },
                 ]),
             },
@@ -16140,6 +16154,10 @@ mod tests {
         assert!(told(&two_got).contains("second"));
         let sent = act(&mut coordinator, one, send("third")).unwrap();
         assert_eq!(sent["status"], "queued", "the lease covers it");
+        let raised = coordinator.notifications.list();
+        let said = format!("{:?}", raised[0].message());
+        assert!(said.contains("allowed the message to"), "{said}");
+        assert!(said.contains("muted: true"), "{said}");
         assert_eq!(coordinator.control_of(one).leases[0].to, Some(two));
 
         coordinator.dispatch(client.id(), Message::RevokeAgentLeases { agent_id: one });
@@ -16599,6 +16617,7 @@ done
                         chosen: vec![label.to_string()],
                         other: None,
                         notes: None,
+                        fields: Vec::new(),
                     },
                 ]),
             },
@@ -16959,6 +16978,117 @@ done
         assert_eq!(filed["status"], "waiting_for_the_user");
     }
 
+    /// What the user changes on the card is what Kubiq makes. A folder that does not fit is refused
+    /// after the change too.
+    #[test]
+    fn the_user_changes_a_proposal_before_it_is_made() {
+        use crate::mcp::projects::{Proposal, Source};
+        let (mut coordinator, client) = test_coordinator();
+        let dir = tempfile::TempDir::new().unwrap();
+        let there = dir.path().canonicalize().unwrap();
+        let (agent, _, _, got) = an_agent_over(&mut coordinator, &client, &there);
+        let mut create = |folder: &str, name: &str| {
+            let new = Proposal {
+                name: "first".to_string(),
+                path: there.join("first"),
+                source: Source::New { git: false },
+                reason: "it is needed".to_string(),
+                tasks: Vec::new(),
+            };
+            act(
+                &mut coordinator,
+                agent,
+                crate::mcp::agents::Act::Create(new),
+            )
+            .unwrap();
+            let raised = coordinator.armed.fire(agent);
+            let mut fields = raised[0].questions[0].fields.clone();
+            assert_eq!(fields[0].value, "first");
+            fields[0].value = name.to_string();
+            fields[1].value = folder.to_string();
+            coordinator.dispatch(
+                client.id(),
+                Message::AnswerAsk {
+                    agent_id: agent,
+                    ask_id: raised[0].ask_id,
+                    outcome: kubiq_proto::ask::AskOutcome::Answered(vec![
+                        kubiq_proto::ask::AskAnswer {
+                            question: 0,
+                            chosen: vec!["Create".to_string()],
+                            other: None,
+                            notes: None,
+                            fields,
+                        },
+                    ]),
+                },
+            );
+        };
+        create("not/absolute", "second");
+        create(&there.join("second").display().to_string(), "Second");
+        assert!(told(&got).contains("must be an absolute path"));
+        assert!(!there.join("first").exists());
+        assert!(there.join("second").is_dir());
+        assert!(
+            coordinator
+                .project_rows()
+                .iter()
+                .any(|row| row.name == "Second")
+        );
+    }
+
+    /// Stop family holds the agent and each agent under it, and leaves the others.
+    #[test]
+    fn stop_family_holds_every_agent_under_it() {
+        let (mut coordinator, client) = test_coordinator();
+        let (boss, _, _) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let (child, _, child_got) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let (other, _, _) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        coordinator.crew.change(child, |it| it.parent = Some(boss));
+        coordinator.crew.change(other, |it| it.hops = 1);
+        coordinator.dispatch(client.id(), Message::StopAgentFamily { agent_id: boss });
+        for (agent, held) in [(boss, true), (child, true), (other, false)] {
+            assert_eq!(coordinator.crew.member(agent).held, held);
+        }
+        let text = "go on".to_string();
+        act(
+            &mut coordinator,
+            boss,
+            crate::mcp::agents::Act::Send { to: child, text },
+        )
+        .unwrap();
+        coordinator.flush_mail();
+        assert!(
+            !told(&child_got).contains("go on"),
+            "only the user starts it again"
+        );
+    }
+
+    /// The Info panel gets what the tool answers, and only for an agent of its own window.
+    #[test]
+    fn a_window_inspects_its_own_agent() {
+        let (mut coordinator, client) = test_coordinator();
+        let (agent, _, _) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        client.from_host().try_iter().for_each(drop);
+        coordinator.dispatch(client.id(), Message::InspectAgent { agent_id: agent });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let inspection = loop {
+            assert!(std::time::Instant::now() < deadline);
+            match client
+                .from_host()
+                .recv_timeout(std::time::Duration::from_secs(1))
+            {
+                Ok(Message::AgentInspected {
+                    agent_id,
+                    inspection,
+                }) if agent_id == agent => {
+                    break inspection;
+                }
+                _ => {}
+            }
+        };
+        assert!(!inspection.state.is_empty());
+    }
+
     /// A clone that fails tells the agent why, and leaves nothing.
     #[test]
     fn a_proposed_clone_that_fails_is_told_to_the_agent() {
@@ -16971,6 +17101,8 @@ done
             path: there.join("gone"),
             source: crate::mcp::projects::Source::Clone {
                 url: "https://127.0.0.1:1/a/b.git".to_string(),
+                asked: None,
+                via: None,
             },
             reason: "it is needed".to_string(),
             tasks: Vec::new(),

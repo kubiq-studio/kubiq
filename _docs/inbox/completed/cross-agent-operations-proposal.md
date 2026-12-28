@@ -11,10 +11,10 @@ depends_on: [inbox-agent-graph-final, inbox-agents-definitions, inbox-agent-port
 
 # Proposal — cross-agent operations, and one Kubiq agent over every project
 
-> **Implementation status, 2026-12-28: partially implemented.** Phases 1 to 6 are built. What is missing is
-> below. Where the text states another status, this block is correct.
+> **Implementation status, 2026-12-28: implemented.** Phases 1 to 6 are built. What differs is below. Where the
+> text states another status, this block is correct.
 >
-> **Done** (`D318` to `D326`)
+> **Done** (`D318` to `D329`)
 > - `agent_list`, `agent_inspect`, the digest, the process tree and `AgentDefinition::reach`.
 > - `agent_start`, `agent_send`, `agent_report` and `agent_stop`. The inbox on disk, the automatic report, the
 >   limits and the lineage (`crew.rs`).
@@ -24,6 +24,8 @@ depends_on: [inbox-agent-graph-final, inbox-agents-definitions, inbox-agent-port
 > - The marks of §5.1 in the chat, the sidebar and Teams. The agent over all projects on top of All Teams.
 > - The `project` argument, and `kubiq-projects` with its four tools. The system project and the Kubiq agent.
 > - Phase 6: the token budget, SQL and stores, projects on a drone, and `kubiq mcp-tool`.
+> - **Stop family**, the record of an action under a lease, the inspector, and the board and the wiki of the
+>   Kubiq agent.
 >
 > **Different from the text**
 > - The tool is `agent_start` and not `agent_spawn`. An interactive child opens no tab by itself.
@@ -38,13 +40,8 @@ depends_on: [inbox-agent-graph-final, inbox-agents-definitions, inbox-agent-port
 > - `max_children` is a constant (3) and not a field. `interaction` is only an argument of the start.
 > - A background child keeps `ask_user_question`, and the question goes to the user. It unloads by the normal
 >   idle rule and not after its report.
->
-> **Missing**
->
-> - A screen for the board and the wiki of the system project.
-> - The card of `project_create` cannot edit the proposal, and a clone uses no connection.
-> - **Stop family**, and the notification for each action that ran under a lease.
-> - The inspector in the interface.
+> - The card of `project_create` lets the user change the name and the folder, and nothing else.
+> - The inspector is the **Now** section of the Info panel, and not a screen of its own.
 
 **The proposal in five lines**
 
@@ -110,7 +107,7 @@ The server is `kubiq-agents`, a `ServiceReach`. A definition must name it. It is
 An agent names another by its handle (`codex 2`), which is unique in a project. Across projects the
 form is `<project>/<handle>`. The id is also accepted.
 
-**Why MCP and not the `kubiq` CLI.** [`agent-definition-portability.md`](./agent-definition-portability.md)
+**Why MCP and not the `kubiq` CLI.** [`agent-definition-portability.md`](../partial/agent-definition-portability.md)
 §3 recommends a CLI. Since then `D246` gave each run a token, and each harness already takes the
 injected servers. MCP needs no new binary path, socket or process check. The handlers do not depend
 on the transport, so the command of `D326` calls them too. Neither choice separates a harness's own subagent from its
@@ -178,7 +175,7 @@ under a lock. The window keeps its own reading. `agent_inspect` answers these se
 - **Command names only.** An argument list or an environment can hold a secret. Neither is returned.
 - **A value that nobody reported is absent.** It is not zero. A harness with no usage report says so.
 - **The ring is not the conversation record.** It has a fixed size and a restart empties it.
-  [`conversation-record.md`](./conversation-record.md) is the durable form, and the
+  [`conversation-record.md`](../partial/conversation-record.md) is the durable form, and the
   transcript section can read it when it exists.
 - **A pane** appears in the list with process and launch facts. It has no transcript, because its
   bytes are opaque. It cannot receive a message, because text written to its terminal corrupts the
@@ -487,11 +484,11 @@ agents.
 
 ## Related docs
 
-- [`agent-graph-final.md`](./agent-graph-final.md) — §6 and §8, the project manager role and
+- [`agent-graph-final.md`](../partial/agent-graph-final.md) — §6 and §8, the project manager role and
   the first form of these tools. This proposal replaces its pull inbox with delivery between turns
-- [`agents-definitions.md`](./agents-definitions.md) — the dimensions that `reach` and `delegates` use
-- [`agent-definition-portability.md`](./agent-definition-portability.md) — grants for each
+- [`agents-definitions.md`](../partial/agents-definitions.md) — the dimensions that `reach` and `delegates` use
+- [`agent-definition-portability.md`](../partial/agent-definition-portability.md) — grants for each
   function, which can refine `delegates` later
-- [`conversation-record.md`](./conversation-record.md) — the durable transcript
+- [`conversation-record.md`](../partial/conversation-record.md) — the durable transcript
 - [`../../tech/decisions.md`](../../tech/decisions.md) — `D102`, `D170`, `D175`, `D207`, `D210`,
   `D217`, `D230`, `D234`, `D235`, `D246`, `D252`, `D262`, `D293`, `D320`

@@ -3,7 +3,8 @@
 //! It is an ordinary conversation of the **system project**, which the host makes at the first use
 //! and which no list shows. The first chat tab of that project holds it, so a restart brings it back
 //! as it brings back any chat. The window holds the project beside the ones it lists
-//! ([`crate::state::windows::WindowSlot::system`]) and never points at it.
+//! ([`crate::state::windows::WindowSlot::system`]) and points at it only for its board and its wiki
+//! (`D329`).
 
 use super::*;
 use crate::state::windows::WindowSlot;
@@ -26,6 +27,10 @@ impl AppState {
 
     pub(super) fn is_kubiq_project(&self, project: ProjectId, cx: &App) -> bool {
         self.kubiq_project(cx) == Some(project)
+    }
+
+    pub fn holds_kubiq_project(&self, cx: &App) -> bool {
+        self.kubiq_project(cx).is_some()
     }
 
     /// The conversation on the page, if this window has it.
@@ -57,6 +62,50 @@ impl AppState {
     pub fn show_kubiq_agent(&mut self, cx: &mut Context<Self>) {
         self.set_rail_mode(RailMode::CONTROL, cx);
         self.set_stats_tab(StatsTab::Kubiq, cx);
+    }
+
+    /// Show the board or the wiki of the Kubiq agent. The window points at the system project until
+    /// another mode is entered. False when this window does not hold that project.
+    pub fn show_kubiq_place(&mut self, mode: RailMode, cx: &mut Context<Self>) -> bool {
+        let Some(project) = self.kubiq_project(cx) else {
+            return false;
+        };
+        if self.project(cx) != Some(project) {
+            // Entering a project restores its own mode, so that is where the mode is said.
+            if let Some(open) = self.projects.get_mut(&project) {
+                open.prefs.rail_mode = mode;
+            }
+            let id = self.window_id;
+            self.drop_nav_off_project(Some(project));
+            cx.global_mut::<WindowRegistry>().point_at_system(id, true);
+            self.send_record(Message::OpenedProject {
+                project_id: project,
+            });
+            self.sync_projects(cx);
+            self.close_menu(cx);
+            self.note_move();
+        }
+        self.set_rail_mode(mode, cx);
+        true
+    }
+
+    /// The window enters `mode`: point it back at the user's own project, unless the mode is one
+    /// that shows a place of the Kubiq agent.
+    pub(super) fn leave_kubiq_project(&mut self, mode: RailMode, cx: &mut Context<Self>) {
+        let on = self
+            .project(cx)
+            .is_some_and(|project| self.is_kubiq_project(project, cx));
+        if !on || mode == RailMode::TASKS || mode == RailMode::KB {
+            return;
+        }
+        let id = self.window_id;
+        cx.global_mut::<WindowRegistry>().point_at_system(id, false);
+        if let Some(project) = self.project(cx) {
+            self.send_record(Message::OpenedProject {
+                project_id: project,
+            });
+        }
+        self.sync_projects(cx);
     }
 
     /// Go to the window that has the agent.

@@ -1150,6 +1150,9 @@ pub struct AppState {
     /// a project switch that left one standing over a different project's agents would be showing
     /// a conversation nothing on screen holds.
     pub conversation_info: Option<AgentId>,
+    /// What the host last said about the agent of the Info panel. Asked for again while it is up.
+    pub inspection: Option<(AgentId, kubiq_proto::work::AgentInspection)>,
+    inspecting: Option<gpui::Task<()>>,
     /// The conversation whose dump was just asked for and whose file has not been named yet.
     ///
     /// The window asks for a capture with a `bool` and the host answers with a path, so the path a
@@ -1429,6 +1432,8 @@ pub struct AppState {
     /// rather than growing a pool of inputs the size of the ask.
     pub ask_other_input: Entity<InputState>,
     pub ask_notes_input: Entity<TextareaState>,
+    /// What a card lets the user change, in step with the question's own fields.
+    pub ask_field_inputs: [Entity<InputState>; kubiq_proto::ask::MAX_FIELDS],
     /// Where the keyboard rests for the ask modal's option list — up/down/space navigate and pick
     /// against this handle rather than "Other" or "Notes", which keep typing normally while either
     /// of them holds the keyboard instead. See `ui::ask` and `AppState::show_ask`.

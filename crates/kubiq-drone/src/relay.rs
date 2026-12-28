@@ -1128,6 +1128,8 @@ fn refusal(message: &Message) -> Option<Message> {
         | SetConversationBackground { agent_id, .. }
         | RevokeAgentLeases { agent_id }
         | AnswerAgentBudget { agent_id, .. }
+        | StopAgentFamily { agent_id }
+        | InspectAgent { agent_id }
         | SetConversationDebugDump { agent_id, .. }
         | ReviveConversation { agent_id, .. } => ConversationError {
             agent_id: *agent_id,

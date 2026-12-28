@@ -917,6 +917,7 @@ impl AppState {
         by_user: bool,
         cx: &mut Context<Self>,
     ) {
+        self.leave_kubiq_project(mode, cx);
         if mode == self.workbench.rail_mode {
             return;
         }

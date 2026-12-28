@@ -440,7 +440,11 @@ confirm it raises says *Close conversation* and warns that the transcript and th
 with it and that it cannot be undone.
 
 **Info opens the panel the tools section leads with** — `ui/conversation/info.rs`, a modal over the
-window. It draws only what the window already holds: the harness label, the model and the permission
+window. Under **Now** it shows what the agent does at this moment, from the facts that the tool
+`agent_inspect` answers: the state, each tool call that runs, the last error, the process with its CPU,
+memory and children, the folder, the branch with its uncommitted files, the task and the to-do list.
+The window asks the host every two seconds while the panel is up (`D328`). The rest is what the window
+already holds: the harness label, the model and the permission
 mode; the account, where an account that resolved to nothing reads as *the user's own home* rather
 than as a blank; the token spend, broken down and split by subagent where the harness reported one,
 falling back to `WorkAgent::tokens`; the context percentage and the last usage report; and the
@@ -479,7 +483,10 @@ Kubiq writes, and no harness has to support either.
 in the background gets **Take over**. An agent that the user took over gets **Give back to** and the
 handle of the agent that started it. Each approval with a time limit that still has time gets a row
 with the time left, and **Revoke approvals** ends all of them. An agent with a token budget gets a row
-with what is spent and the limit (`D323`). These rows come and go, so they are not
+with what is spent and the limit (`D323`). An agent that started others gets **Stop family**, which
+cancels its turn and the turns of all agents under it. Each of them starts again only when the user
+prompts it (`D327`). An action that an approval with a time limit let run is in the notification
+history, with no sound. These rows come and go, so they are not
 in `lifecycle_menu_rows`. `ui::conversation::lineage::menu_rows` lists them, and the menu puts them at
 `LIFECYCLE_CLOSING_RULE`. The pick answers them from the same list and hands every other row on at its
 own index.

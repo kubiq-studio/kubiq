@@ -2314,6 +2314,9 @@ is what multiplexes several of them down one channel.
 | `SetConversationBackground` | UI → host | `agent_id`, `background` | `AgentChanged`. `false` is **Take over**. No effect on an agent that no agent started (`D319`) |
 | `RevokeAgentLeases` | UI → host | `agent_id` | `AgentChanged` |
 | `AnswerAgentBudget` | UI → host | `agent_id`, `go_on` | `AgentChanged`. `true` adds one more budget. `false` stops the agent and each agent under it. No effect under the limit (`D323`) |
+| `StopAgentFamily` | UI → host | `agent_id` | `ConvUpdate` for each turn that it cancels. Each agent under this one stops too (`D327`) |
+| `InspectAgent` | UI → host | `agent_id` | `AgentInspected`, or nothing for an agent that the window does not drive. Repeated while the Info panel is up (`D328`) |
+| `AgentInspected` | host → UI | `agent_id`, `inspection` | Nothing. One window, `To::Client` |
 | `SetConversationDebugDump` | UI → host | `agent_id`, `debug_dump` | `AgentChanged` |
 | `RenameConversation` | UI → host | `agent_id`, `name` | `AgentChanged` |
 | `ReviveConversation` | UI → host | `source`, `agent_id`, `project_id`, `session_id`, `remote` (`serde(default)`: the drone serving the project; `None` keeps the live recipe's binding) | `ConversationStarted` or `ConversationError` |
@@ -2703,7 +2706,8 @@ for the turn boundary, and pushes `AskUser` unsolicited to the one window that o
 deliberately: one to four questions, each with a header short enough to be a tab, two to four
 labelled options, single- or multi-select, previews on single-select only. The host checks all of
 that **before** it arms anything — a malformed ask is answered as a tool error and no user ever
-sees it.
+sees it. `AskQuestion::fields` holds text that the user can change, and `AskAnswer::fields` brings it
+back. Only the host fills them in, for the card of a proposed project.
 
 **There is one ask tool, and it parks nothing** (`D210`; the parked mode is retired but kept in the
 source). `ask_user_question`: the host validates the same `questions`, mints the `AskId`, files

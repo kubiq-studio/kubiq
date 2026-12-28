@@ -543,7 +543,12 @@ pub fn lifecycle_menu(
         .teams_agent(id, cx)
         .map(|agent| {
             let controller = app.controller_of(agent).map(|it| it.name.as_str());
-            lineage::menu_rows(agent, controller, chrono::Utc::now().timestamp_millis())
+            lineage::menu_rows(
+                agent,
+                controller,
+                app.leads_agents(id),
+                chrono::Utc::now().timestamp_millis(),
+            )
         })
         .unwrap_or_default();
     items.splice(

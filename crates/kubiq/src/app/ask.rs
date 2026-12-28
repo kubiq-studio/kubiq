@@ -17,7 +17,7 @@
 
 use kubiq_proto::ask::{AskClosed, AskOutcome, AskQuestion};
 
-use crate::state::ask::{AskDialog, AskRecord, AskStage};
+use crate::state::ask::{AskDialog, AskDraft, AskRecord, AskStage};
 
 use super::*;
 
@@ -80,6 +80,8 @@ impl AppState {
         });
         self.set_ask_fields(window, cx);
         self.pending_ask_focus = true;
+        // A question can come with text in its fields.
+        self.refill_ask_fields = true;
         cx.notify();
     }
 
@@ -99,6 +101,8 @@ impl AppState {
         // No `Window` on this path — see `fill_ask_fields`'s own reason — so the grab is queued
         // and drained the next time the window renders.
         self.pending_ask_focus = true;
+        // A question can come with text in its fields.
+        self.refill_ask_fields = true;
         cx.notify();
     }
 
@@ -168,11 +172,20 @@ impl AppState {
     /// discipline: one direction per event, so the field the user is typing in is never written
     /// back over from the state it is writing to.
     fn set_ask_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (other, notes) = self
+        let AskDraft {
+            other,
+            notes,
+            fields,
+            ..
+        } = self
             .open_ask(cx)
             .and_then(|(dialog, record)| record.drafts.get(dialog.tab))
-            .map(|draft| (draft.other.clone(), draft.notes.clone()))
+            .cloned()
             .unwrap_or_default();
+        for (at, input) in self.ask_field_inputs.clone().into_iter().enumerate() {
+            let value = fields.get(at).cloned().unwrap_or_default();
+            input.update(cx, |input, cx| input.set_value(&value, window, cx));
+        }
         self.ask_other_input
             .clone()
             .update(cx, |input, cx| input.set_value(&other, window, cx));
@@ -261,37 +274,39 @@ impl AppState {
         }
     }
 
-    /// `tab`, while "Other" or "Notes" has the keyboard: hand it to the other one. The question's
-    /// only two fields, so this is the whole of "next" — nothing to do where neither is focused.
+    /// `tab`, while a text field has the keyboard: hand it to the next one on the question. Nothing
+    /// to do where none of them is focused.
     pub fn ask_next_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let other_focused = self
-            .ask_other_input
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window);
-        let notes_focused = self
-            .ask_notes_input
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window);
-        if other_focused {
-            self.ask_notes_input
-                .clone()
-                .update(cx, |input, cx| input.focus(window, cx));
+        let Some((dialog, record)) = self.open_ask(cx) else {
             return;
+        };
+        let fields = record
+            .questions
+            .get(dialog.tab)
+            .map_or(0, |it| it.fields.len());
+        let mut handles: Vec<FocusHandle> = self
+            .ask_field_inputs
+            .iter()
+            .take(fields)
+            .map(|input| input.read(cx).focus_handle(cx))
+            .collect();
+        if record.picked(dialog.tab, record.other_at(dialog.tab)) {
+            handles.push(self.ask_other_input.read(cx).focus_handle(cx));
         }
-        if notes_focused {
-            let Some(dialog) = self.workbench.ask else {
-                return;
-            };
-            let picked_other = self
-                .ask_record(dialog.agent_id, dialog.ask_id, cx)
-                .is_some_and(|record| record.picked(dialog.tab, record.other_at(dialog.tab)));
-            if picked_other {
-                self.ask_other_input
-                    .clone()
-                    .update(cx, |input, cx| input.focus(window, cx));
-            }
+        handles.push(self.ask_notes_input.read(cx).focus_handle(cx));
+        if let Some(at) = handles.iter().position(|it| it.is_focused(window)) {
+            handles[(at + 1) % handles.len()].clone().focus(window, cx);
+        }
+    }
+
+    pub fn retype_ask_field(&mut self, at: usize, typed: String, cx: &mut Context<Self>) {
+        if let Some((tab, record)) = self.dialog_record_mut()
+            && record.live()
+            && let Some(draft) = record.drafts.get_mut(tab)
+            && let Some(field) = draft.fields.get_mut(at)
+        {
+            *field = typed;
+            cx.notify();
         }
     }
 

@@ -33,6 +33,7 @@ pub enum LineageVerb {
     /// Take over (`false`), or give back (`true`).
     Background(bool),
     Revoke,
+    StopFamily,
 }
 
 /// One row that the menu of an agent gets from its lineage. A row with no verb is a line to read.
@@ -61,9 +62,15 @@ impl LineageRow {
 }
 
 /// The rows, under a rule of their own: take over or give back, then each approval that still has
-/// time, then **Revoke approvals**, then what is spent of a token budget. Empty for an agent with none of them. `controller` is the handle
-/// of the agent that started this one, where the window holds it.
-pub fn menu_rows(agent: &WorkAgent, controller: Option<&str>, now_ms: i64) -> Vec<LineageRow> {
+/// time, then **Revoke approvals**, then what is spent of a token budget, then **Stop family** for
+/// an agent that `leads` others. Empty for an agent with none of them. `controller` is the handle of
+/// the agent that started this one, where the window holds it.
+pub fn menu_rows(
+    agent: &WorkAgent,
+    controller: Option<&str>,
+    leads: bool,
+    now_ms: i64,
+) -> Vec<LineageRow> {
     let row = |label: String, detail, verb| LineageRow {
         label,
         detail,
@@ -114,6 +121,13 @@ pub fn menu_rows(agent: &WorkAgent, controller: Option<&str>, now_ms: i64) -> Ve
             None,
         ));
     }
+    if leads {
+        rows.push(row(
+            "Stop family".to_string(),
+            None,
+            Some(LineageVerb::StopFamily),
+        ));
+    }
     if !rows.is_empty() {
         rows.insert(0, row(String::new(), None, None));
     }
@@ -152,6 +166,7 @@ pub(super) fn run(
             app.set_agent_background(agent, background, cx)
         }
         Some(LineageVerb::Revoke) => app.revoke_agent_leases(agent, cx),
+        Some(LineageVerb::StopFamily) => app.stop_agent_family(agent, cx),
         None => {}
     }
 }
@@ -436,12 +451,14 @@ mod tests {
             leases: vec![lease("Start agents", 6_000_000), lease("Old", 999)],
             ..Default::default()
         });
-        let rows = menu_rows(&held, None, 1_000);
+        let rows = menu_rows(&held, None, false, 1_000);
         assert_eq!(labels(&rows), ["", "Start agents", "Revoke approvals"]);
         assert_eq!(rows[1].detail.as_deref(), Some("1 h 40 min left"));
         assert_eq!(rows[1].verb, None, "a line to read");
         assert_eq!(rows[2].verb, Some(LineageVerb::Revoke));
-        assert!(menu_rows(&held, None, 7_000_000).is_empty());
+        assert!(menu_rows(&held, None, false, 7_000_000).is_empty());
+        let rows = menu_rows(&held, None, true, 7_000_000);
+        assert_eq!(labels(&rows), ["", "Stop family"]);
 
         let limited = agent(AgentControl {
             budget: Some(kubiq_proto::work::AgentBudget {
@@ -452,7 +469,7 @@ mod tests {
             }),
             ..Default::default()
         });
-        let rows = menu_rows(&limited, None, 0);
+        let rows = menu_rows(&limited, None, false, 0);
         assert_eq!(rows[1].detail.as_deref(), Some("1.2M of 5.0M"));
     }
 
@@ -463,15 +480,18 @@ mod tests {
             background: true,
             ..Default::default()
         });
-        let rows = menu_rows(&background, None, 0);
+        let rows = menu_rows(&background, None, false, 0);
         assert_eq!(labels(&rows), ["", "Take over"]);
         assert_eq!(rows[1].verb, Some(LineageVerb::Background(false)));
 
         let taken = agent(AgentControl::default());
-        let rows = menu_rows(&taken, Some("boss"), 0);
+        let rows = menu_rows(&taken, Some("boss"), false, 0);
         assert_eq!(labels(&rows), ["", "Give back to boss"]);
         assert_eq!(rows[1].verb, Some(LineageVerb::Background(true)));
-        assert!(menu_rows(&taken, None, 0).is_empty(), "nobody to give it to");
+        assert!(
+            menu_rows(&taken, None, false, 0).is_empty(),
+            "nobody to give it to"
+        );
     }
 
     #[test]

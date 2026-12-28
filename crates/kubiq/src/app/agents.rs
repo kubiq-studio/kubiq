@@ -205,6 +205,19 @@ impl AppState {
         cx.notify();
     }
 
+    /// Whether an agent that this window holds works for `agent`.
+    pub fn leads_agents(&self, agent: AgentId) -> bool {
+        self.projects
+            .values()
+            .any(|open| open.work.agents.iter().any(|it| it.parent == Some(agent)))
+    }
+
+    /// Stop an agent and every agent under it.
+    pub fn stop_agent_family(&mut self, agent_id: AgentId, cx: &mut Context<Self>) {
+        self.bus.send(Message::StopAgentFamily { agent_id });
+        cx.notify();
+    }
+
     /// Add an agent to one column's strip. What a column's `+` does — grouping it with whatever is
     /// already there rather than widening the row.
     pub fn group_agent_into(&mut self, column: usize, agent: AgentId, cx: &mut Context<Self>) {
@@ -1116,16 +1129,45 @@ impl AppState {
     /// Raise the Info panel over one conversation: what it is running as, what it has spent, and
     /// the three directories it lives in.
     ///
-    /// Reads nothing and asks nothing. Everything it draws is already in the window — the work
-    /// record the host broadcasts and the conversation's own state — so opening it is a flag, and
-    /// a conversation that has not launched yet simply has fewer answers to give.
+    /// Most of it is already in the window: the work record the host broadcasts and the
+    /// conversation's own state. What the agent does now is asked for every two seconds while the
+    /// panel is up, because the process and the folder change with no message.
     pub fn open_conversation_info(&mut self, agent_id: AgentId, cx: &mut Context<Self>) {
         self.conversation_info = Some(agent_id);
+        self.inspection = None;
         cx.notify();
+        self.inspecting = Some(cx.spawn(async move |this: gpui::WeakEntity<Self>, cx| {
+            loop {
+                let asked = this.update(cx, |this, _| {
+                    let up = this.conversation_info == Some(agent_id);
+                    if up {
+                        this.bus.send(Message::InspectAgent { agent_id });
+                    }
+                    up
+                });
+                if !matches!(asked, Ok(true)) {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+            }
+        }));
+    }
+
+    pub(super) fn agent_inspected(
+        &mut self,
+        agent_id: AgentId,
+        inspection: kubiq_proto::work::AgentInspection,
+        cx: &mut Context<Self>,
+    ) {
+        if self.conversation_info == Some(agent_id) {
+            self.inspection = Some((agent_id, inspection));
+            cx.notify();
+        }
     }
 
     pub fn dismiss_conversation_info(&mut self, cx: &mut Context<Self>) {
         self.conversation_info = None;
+        self.inspecting = None;
         cx.notify();
     }
 

@@ -758,4 +758,48 @@ fn the_kubiq_agent_lives_on_its_page_and_in_no_list(cx: &mut TestAppContext) {
         assert_eq!(state.stats.tab, StatsTab::Kubiq);
         assert_eq!(state.project(cx), before);
     });
+
+    // Its board and its wiki are screens of their own (`D329`). Another mode goes back to the
+    // project of the user, in that mode, and no list shows the system project meanwhile.
+    for mode in [RailMode::TASKS, RailMode::KB] {
+        fixture.state.update(cx, |state, cx| {
+            assert!(state.show_kubiq_place(mode, cx));
+        });
+        cx.run_until_parked();
+        fixture.state.read_with(cx, |state, cx| {
+            assert_eq!(state.project(cx), Some(system));
+            assert_eq!(state.workbench.rail_mode, mode);
+            assert!(!state.window_projects(cx).contains(&system));
+        });
+        fixture
+            .state
+            .update(cx, |state, cx| state.set_rail_mode(RailMode::IDE, cx));
+        cx.run_until_parked();
+        fixture.state.read_with(cx, |state, cx| {
+            assert_eq!(state.project(cx), before);
+            assert_eq!(state.workbench.rail_mode, RailMode::IDE);
+        });
+    }
+    fixture.said();
+    fixture.state.update(cx, |state, cx| {
+        state.show_kubiq_place(RailMode::TASKS, cx);
+        state.activate_project(before.unwrap(), cx);
+    });
+    cx.run_until_parked();
+    fixture
+        .state
+        .read_with(cx, |state, cx| assert_eq!(state.project(cx), before));
+    let opened: Vec<ProjectId> = fixture
+        .said()
+        .into_iter()
+        .filter_map(|message| match message {
+            Message::OpenedProject { project_id } => Some(project_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        opened,
+        [system, before.unwrap()],
+        "the host watches the one on screen"
+    );
 }
