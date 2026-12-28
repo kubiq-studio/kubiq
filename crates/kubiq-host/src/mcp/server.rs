@@ -1062,6 +1062,7 @@ mod tests {
             remote: None,
             may_create_workspace: false,
             reach: Default::default(),
+            visits: false,
             key: KEY.to_string(),
             name: "claude 1".to_string(),
             harness: "Claude Code".to_string(),
@@ -1509,6 +1510,43 @@ mod tests {
             .send_string(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}).to_string());
         assert_eq!(status(response), 401);
         drop(hub);
+    }
+
+    /// `kubiq mcp-tool` against this listener: it lists, shows and calls, and it says why it cannot
+    /// (`D326`).
+    #[test]
+    fn the_command_line_calls_the_tools_of_the_run() {
+        let (serving, _hub, _host) = running_with_work();
+        let mut line = crate::mcp::cli::Line {
+            url: format!("{}/mcps/{KEY}", serving.base_url()),
+            token: TOKEN.to_string(),
+            servers: vec!["manage-kubiq-tasks".into(), "project-info".into()],
+        };
+        let say = |line: &crate::mcp::cli::Line, args: &[&str], input: &str| {
+            let args: Vec<String> = args.iter().map(|it| it.to_string()).collect();
+            line.answer(&args, &mut input.as_bytes())
+        };
+        assert_eq!(say(&line, &[], "").unwrap(), "manage-kubiq-tasks\nproject-info");
+        let tools = say(&line, &["manage-kubiq-tasks"], "").unwrap();
+        assert!(tools.contains("manage-kubiq-tasks.create_task  "), "{tools}");
+        let shown = say(&line, &["manage-kubiq-tasks.create_task"], "").unwrap();
+        assert!(shown.contains("\"title\""), "{shown}");
+
+        let create = "manage-kubiq-tasks.create_task";
+        say(&line, &[create, "-"], r#"{"title": "From a script"}"#).unwrap();
+        let found = say(&line, &["manage-kubiq-tasks.search_tasks", "{}"], "").unwrap();
+        assert!(found.contains("From a script"), "{found}");
+
+        let code = |line: &_, args: &[&str]| say(line, args, "").unwrap_err().0;
+        assert_eq!(code(&line, &[create, "{}"]), 1, "the tool refused");
+        assert_eq!(code(&line, &[create, "[1]"]), 2);
+        assert_eq!(code(&line, &["manage-kubiq-tasks.nope"]), 2);
+        assert_eq!(code(&line, &["kubiq-kb"]), 2, "not a server of this run");
+        line.token = "another".to_string();
+        let (ended, why) = say(&line, &["project-info"], "").unwrap_err();
+        assert!(ended == 1 && why.contains("has ended"), "{why}");
+        line.token.clear();
+        assert_eq!(code(&line, &[]), 2);
     }
 
     #[test]

@@ -234,7 +234,8 @@ crates/kubiq-host/src/
 │   ├── spaces.rs
 │   ├── agents.rs
 │   ├── cross.rs
-│   └── projects.rs
+│   ├── projects.rs
+│   └── cli.rs
 ├── web_assets/
 │   ├── manifest.rs
 │   ├── mod.rs
@@ -2134,6 +2135,7 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq-host/src/host_path.rs` |
 | `crates/kubiq-host/src/mcp/agents.rs` |
 | `crates/kubiq-host/src/mcp/archify.rs` |
+| `crates/kubiq-host/src/mcp/cli.rs` |
 | `crates/kubiq-host/src/mcp/cross.rs` |
 | `crates/kubiq-host/src/mcp/discovery.rs` |
 | `crates/kubiq-host/src/mcp/projects.rs` |

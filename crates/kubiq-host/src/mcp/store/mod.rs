@@ -146,6 +146,7 @@ struct Who {
     title: String,
     project: ProjectId,
     path: PathBuf,
+    visits: Option<String>,
 }
 
 impl Who {
@@ -160,6 +161,7 @@ impl Who {
             title: facts.name.clone(),
             project,
             path: PathBuf::from(&facts.project.path),
+            visits: facts.visits.then(|| facts.project.name.clone()),
         })
     }
 
@@ -177,6 +179,7 @@ impl Who {
             title: self.title.clone(),
             project: self.project,
             path: self.path.clone(),
+            visits: self.visits.clone(),
         })
     }
 }

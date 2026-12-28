@@ -7537,11 +7537,11 @@ mission when it starts, so it loses only the wording. The reach of a worker is n
 An agent whose definition has the reach `kubiq` works in each open project. No server got a second version.
 
 - **The listener adds the argument and takes it off.** `tools/list` offers `project` to that reach only, for the tasks,
-  wiki, documents, `project-info` and tests servers. The run loop resolves the name, and the handler runs with the
+  wiki, documents, `project-info` and tests servers, and for the data servers of `D324`. The run loop resolves the name, and the handler runs with the
   `ProjectFacts` of that project. `crates/kubiq-host/src/mcp/cross.rs` has the one table: read, write or refused.
 - **A tool that the table does not name is refused**, and so is each delete. A narrower reach that gives `project`
   gets an error, because a call that silently used another board is worse.
-- **Only an open project answers.** The host checks this for each call. A project on a drone is refused.
+- **Only an open project answers.** The host checks this for each call. `D325` says what one on a drone answers.
 - **A write needs the card of `D319`.** A lease covers one agent, one server and one project. It ends when the project
   closes. An accepted call runs on the thread that settles the batch, and its result is the agent's next turn.
 - **`kubiq-projects` lists and proposes.** Each run with that reach gets it. A project in history answers its name,
@@ -7596,6 +7596,58 @@ middle of a turn loses work that the user paid for.
 
 **Cost:** a family can pass its limit by what the running turns still spend. A harness that reports no tokens is never
 stopped. The budget is not a limit on money.
+
+### D324 — A database or a store of another project is read with an approval, and changed only with **Apply**
+
+An agent over every project (`D321`) reaches the SQL and the object store servers with the same `project` argument.
+
+- **The access of the connection still decides.** A connection that is closed to agents stays hidden. A read-only one
+  refuses a change. The names of the connections that are open to agents answer at once.
+- **A read needs the card of `D319`, or a lease.** The table of `mcp/cross.rs` has it as a write.
+- **A change has one dialog and not two.** `execute`, `apply_changes`, `edit_rows`, `edit_documents`, a measured
+  `explain`, and `delete` and `copy` of a store file their **Apply** dialog at once (`D262`). The dialog names the
+  project. No lease covers it. `mkdir` has no dialog of its own, so it needs the card.
+- **The rest is refused**: each tool that uses a file of the project, a query editor, a plan panel, or that
+  administers a server.
+
+**Why:** the user chose the access level for the agents of one project. An agent of another project is a new reader,
+so the user decides again. A board or a wiki holds no such choice.
+
+**Cost:** the first read stops the turn. `edit_rows` reads the columns of its table before the dialog, with no
+card. The Kubiq definition does not name these servers, so the user ticks them.
+
+### D325 — A project on a drone answers another project's agent with what is on this machine
+
+The board, the wiki, the missions and the connections of such a project are local records (`D132`), so an agent over
+every project uses them as in any other project.
+
+- **What needs the files is refused**: the tests, and the list of workspaces (`needs_folder` in `mcp/cross.rs`). The
+  far path is never given to a tool that would read it here.
+- **`project_open` does not look for the folder.** The window opens the project behind the one on screen and connects
+  to its machine, as it does when the user opens it.
+- **An agent starts there only while the window is connected.** It runs here, bound to that machine (`D226`).
+
+**Why:** a refusal of the whole project (`D321`) also refused what was never on the other machine.
+
+**Cost:** a project is open before its machine answers. The agent hears that the project is open, and a start can
+still be refused for some seconds.
+
+### D326 — A run calls its tools from a shell with `kubiq mcp-tool`, when its definition names `kubiq-cli`
+
+A script, or a subagent of a harness, can have no MCP connection. The command is a client of the same listener
+(`crates/kubiq-host/src/mcp/cli.rs`): it lists the servers of the run, shows a tool, and calls one with JSON.
+
+- **It is the agent's own call.** It uses the bearer of the run (`D246`), so the reach, the cards and the leases hold.
+  It works for no other process, and it ends with the run.
+- **The server is a tick in the definition, and no definition has it by default.** The tick puts the address, the
+  bearer and the path of the executable in the environment (`KUBIQ_CLI`, `KUBIQ_CLI_URL`, `KUBIQ_CLI_AUTH`,
+  `KUBIQ_CLI_SERVERS`). `PATH` does not change.
+- **The name of the variable has no `TOKEN` or `KEY`**, because a harness can remove such a name from its shell.
+
+**Why:** a second protocol for the command would be a second set of rules. The environment reaches each child process.
+
+**Cost:** each process that the agent starts can read the bearer, a package script included. The harness asks for the
+shell command and not for the tool, so its own rule for one tool does not hold there. The user accepts this with the tick.
 
 ## Related docs
 

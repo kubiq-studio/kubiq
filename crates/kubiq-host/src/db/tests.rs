@@ -2826,6 +2826,7 @@ fn plan_facts(rig: &Rig, agent: kubiq_proto::work::AgentId) -> crate::mcp::Agent
         remote: None,
         may_create_workspace: false,
         reach: Default::default(),
+        visits: false,
         project: crate::mcp::ProjectFacts {
             id: rig.project.to_string(),
             name: "P".into(),
@@ -2833,6 +2834,35 @@ fn plan_facts(rig: &Rig, agent: kubiq_proto::work::AgentId) -> crate::mcp::Agent
             ..Default::default()
         },
     }
+}
+
+/// An agent of another project gets the access that the user gave to the agents of this one, and its
+/// write waits for **Apply** in a dialog that names the project (`D324`).
+#[test]
+fn a_visiting_agent_reads_and_its_write_waits_for_the_user() {
+    let rig = Rig::new();
+    let conn = rig.people_for_agents(DbAgentAccess::Ro);
+    let (reach, armed) = plan_reach(&rig);
+    let agent = kubiq_proto::work::AgentId::generate();
+    let there = plan_facts(&rig, agent);
+    let mut home = there.clone();
+    home.project.id = ProjectId::generate().to_string();
+    let facts = crate::mcp::cross::inside(&home, there.project);
+    let read = serde_json::json!({
+        "sql": "SELECT count(*) AS n FROM person", "max_rows": 1, "max_field_size": 10
+    });
+    plan_tool(false, "query", read, &facts, &reach).unwrap();
+    let write = || {
+        serde_json::json!({
+            "statements": ["DELETE FROM person"], "max_rows": 1, "max_field_size": 10, "connection": "people"
+        })
+    };
+    let refused = plan_tool(true, "execute", write(), &facts, &reach).unwrap_err();
+    assert!(refused.contains("read-only for agents"), "{refused}");
+    rig.set_access(conn, DbAgentAccess::Rw);
+    plan_tool(true, "execute", write(), &facts, &reach).unwrap();
+    let asked = armed.fire(agent)[0].questions[0].question.clone();
+    assert!(asked.contains("of project 'P', which is not its own. Apply it?"), "{asked}");
 }
 
 /// One tool call's TOON text, or its refusal.

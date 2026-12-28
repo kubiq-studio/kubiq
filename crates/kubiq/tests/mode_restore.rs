@@ -1951,6 +1951,31 @@ fn a_project_opens_behind_the_one_on_screen(cx: &mut TestAppContext) {
     )));
 }
 
+/// One that runs on another machine is connected to it at once, although it stays behind (`D325`).
+/// This build has no such carrier, and the row says so.
+#[gpui::test]
+fn a_project_on_another_machine_is_connected_behind(cx: &mut TestAppContext) {
+    use kubiq_proto::projects::{DroneOrigin, OriginVia};
+    use kubiq_proto::settings::DronePreset;
+    let fixture = Fixture::open(cx);
+    let mut far = a_project();
+    let id = far.record.id;
+    far.record.runs_on = Some(DroneOrigin {
+        profile: None,
+        root: "/srv/far".to_string(),
+        preset: DronePreset::Attached,
+        linger_secs: None,
+        via: Some(OriginVia {
+            kind: "nowhere".to_string(),
+            target: "box".to_string(),
+        }),
+    });
+    cx.update(|cx| cx.global_mut::<WindowRegistry>().apply(far));
+    fixture.deliver(Message::OpenProjectBehind { project_id: id }, cx);
+    let health = cx.update(|cx| WindowRegistry::read(cx).project(id).unwrap().health.clone());
+    assert!(format!("{health:?}").contains("`nowhere` carrier"), "{health:?}");
+}
+
 /// The host hears which projects the window holds, and not only the one on screen: an agent that
 /// coordinates several projects sees the open ones and no other (`D318`).
 #[gpui::test]

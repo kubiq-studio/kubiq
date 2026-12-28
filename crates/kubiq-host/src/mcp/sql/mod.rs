@@ -222,6 +222,7 @@ struct Who<'a> {
     title: &'a str,
     project: ProjectId,
     path: std::path::PathBuf,
+    visits: Option<String>,
 }
 
 impl<'a> Who<'a> {
@@ -236,6 +237,7 @@ impl<'a> Who<'a> {
             title: &facts.name,
             project,
             path: std::path::PathBuf::from(&facts.project.path),
+            visits: facts.visits.then(|| facts.project.name.clone()),
         })
     }
 
@@ -253,6 +255,7 @@ impl<'a> Who<'a> {
             title: self.title.to_string(),
             project: self.project,
             path: self.path.clone(),
+            visits: self.visits.clone(),
         })
     }
 
@@ -262,6 +265,7 @@ impl<'a> Who<'a> {
             title: &caller.title,
             project: caller.project,
             path: caller.path.clone(),
+            visits: caller.visits.clone(),
         }
     }
 }

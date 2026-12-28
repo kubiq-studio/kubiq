@@ -25,6 +25,9 @@ pub const PROJECT_INFO: &str = "project-info";
 /// set — a definition names it, and its `reach` says which agents it covers.
 pub const KUBIQ_AGENTS: &str = "kubiq-agents";
 pub const KUBIQ_PROJECTS: &str = "kubiq-projects";
+/// The one that lets a run call its tools from a shell (`D326`). A run has it only by choice, because
+/// it puts the token of the run in the environment.
+pub const KUBIQ_CLI: &str = "kubiq-cli";
 
 /// The slug of the server that reads and writes this project's tasks.
 pub const MANAGE_KUBIQ_TASKS: &str = "manage-kubiq-tasks";
@@ -1196,6 +1199,16 @@ pub const SERVERS: &[ServerSpec] = &[
                 }"#,
             },
         ],
+    },
+    ServerSpec {
+        name: KUBIQ_CLI,
+        title: "Command line",
+        description: "Lets a script, or a subagent that has no MCP connection, call the tools of this run's Kubiq servers from a shell. It puts an access token of the run in the environment of the agent. Each process that the agent starts can then use these tools, and the harness does not ask for a permission on each one.",
+        tools: &[ToolSpec {
+            name: "how_to_call",
+            description: "How to call the tools of your Kubiq servers from a shell, with the kubiq command. Use it for a script, or for a subagent that does not have these tools.",
+            schema: r#"{"type": "object", "properties": {}}"#,
+        }],
     },
     ServerSpec {
         name: KUBIQ_PROJECTS,

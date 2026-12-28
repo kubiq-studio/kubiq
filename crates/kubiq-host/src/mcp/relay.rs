@@ -226,7 +226,7 @@ fn write_line(out: &Out, line: &str) {
 }
 
 /// The relay's HTTP client: loopback only, so no proxy and no redirect.
-fn agent() -> &'static ureq::Agent {
+pub(super) fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
         ureq::AgentBuilder::new()

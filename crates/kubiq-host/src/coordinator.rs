@@ -1538,10 +1538,14 @@ impl Coordinator {
             work: work_access.clone(),
             plan: plan_reach.clone(),
             kb: kb_reach.clone(),
-            services: vec![
+            sql: Some(sql.clone()),
+            services: [
                 crate::mcp::tests_reach(tests.clone()),
                 crate::mcp::workspaces_reach(workspace_asks.0.clone(), host.voice()),
-            ],
+            ]
+            .into_iter()
+            .chain(store_mcp.services())
+            .collect(),
         };
         let mcp = crate::mcp::start(
             mcp_agents.clone(),
@@ -1575,6 +1579,7 @@ impl Coordinator {
                 crate::mcp::figure_reach(figures.clone(), browser_reach, host.voice()),
                 crate::mcp::workspaces_reach(workspace_asks.0.clone(), host.voice()),
                 crate::mcp::agents_reach(agents_asks.0.clone(), host.voice()),
+                crate::mcp::cli::reach(),
                 crate::mcp::projects_reach(agents_asks.0.clone(), host.voice(), kb.clone()),
                 crate::mcp::code_reach(code_asks.0.clone(), host.voice()),
                 crate::mcp::spaces_reach(spaces.clone()),
@@ -6837,6 +6842,7 @@ impl Coordinator {
             remote: pending.remote.as_ref().map(|binding| binding.id.clone()),
             may_create_workspace,
             reach,
+            visits: false,
         });
 
         let mcps = self.family_mcps(agent_id, &pending.mcps);
@@ -11877,6 +11883,7 @@ impl Coordinator {
                 remote: None,
                 may_create_workspace: false,
                 reach: Default::default(),
+                visits: false,
             });
         }
 
@@ -16823,6 +16830,133 @@ done
         // Another window's answer is not this agent's.
         coordinator.dispatch(client.id(), opened(made));
         assert!(coordinator.proposed.is_empty());
+    }
+
+    /// The data of another project needs the approval also for a read, and a change goes straight
+    /// to its own dialog (`D324`).
+    #[test]
+    fn a_read_of_another_projects_database_waits_for_the_user() {
+        use crate::mcp::catalogue::{KUBIQ_SQL_READ, KUBIQ_SQL_WRITE};
+        use crate::mcp::cross::{Entry, Named};
+        let (mut coordinator, client) = test_coordinator();
+        let dir = tempfile::TempDir::new().unwrap();
+        let there = dir.path().canonicalize().unwrap().join("api");
+        std::fs::create_dir(&there).unwrap();
+        let (agent, _, _, _) = an_agent_over(&mut coordinator, &client, &there);
+        let mut enter = |server, tool: &str| {
+            let arguments = serde_json::json!({"sql": "SELECT 1", "connection": "main"});
+            let named = Named {
+                server,
+                tool: tool.to_string(),
+                arguments,
+                project: "api".to_string(),
+            };
+            coordinator.enter_project(agent, named)
+        };
+        assert!(matches!(enter(KUBIQ_SQL_READ, "list_connections"), Ok(Entry::Go(_))));
+        assert!(matches!(enter(KUBIQ_SQL_WRITE, "execute"), Ok(Entry::Go(_))));
+        assert!(enter(KUBIQ_SQL_WRITE, "backup_database").is_err());
+        assert!(matches!(enter(KUBIQ_SQL_READ, "query"), Ok(Entry::Filed(_))));
+        let raised = coordinator.armed.fire(agent);
+        let asked = &raised[0].questions[0].question;
+        assert!(asked.contains("read the databases of project api"), "{asked}");
+        assert!(asked.contains("\u{201c}main\u{201d}"), "{asked}");
+    }
+
+    /// A project behind a drone answers with what is on this machine. Its files are not here, and
+    /// an agent starts there only while the window is connected (`D325`).
+    #[test]
+    fn a_project_on_another_machine_answers_what_is_here() {
+        use crate::mcp::agents::Act;
+        use crate::mcp::catalogue::{KUBIQ_TESTS, MANAGE_KUBIQ_TASKS, PROJECT_INFO};
+        use crate::mcp::cross::{Entry, Named};
+        use kubiq_proto::projects::{DroneOrigin, OriginVia};
+        use kubiq_proto::settings::DronePreset;
+        let (mut coordinator, client) = test_coordinator();
+        let dir = tempfile::TempDir::new().unwrap();
+        let there = dir.path().canonicalize().unwrap();
+        let (agent, home, _, _) = an_agent_over(&mut coordinator, &client, &there);
+        let origin = DroneOrigin {
+            profile: None,
+            root: String::new(),
+            preset: DronePreset::Attached,
+            linger_secs: None,
+            via: Some(OriginVia {
+                kind: "test".to_string(),
+                target: "box".to_string(),
+            }),
+        };
+        let name = Some("far".to_string());
+        let replies =
+            coordinator.projects.add_far("/srv/far", name, None, None, false, origin);
+        let far = cross::project_of_replies(&replies).unwrap();
+        assert!(coordinator.project_rows().iter().any(|row| row.id == far && row.remote));
+
+        let open = Act::Open {
+            project: far,
+            reason: "the service is there".to_string(),
+        };
+        act(&mut coordinator, agent, open).unwrap();
+        let raised = coordinator.armed.fire(agent);
+        let shown = format!("{:?}", raised[0].questions[0]);
+        assert!(shown.contains("/srv/far, on another machine"), "{shown}");
+        coordinator.armed.close_for_agent(agent);
+
+        holds(&mut coordinator, &client, vec![home, far]);
+        let mut enter = |server, tool: &str| {
+            let named = Named {
+                server,
+                tool: tool.to_string(),
+                arguments: serde_json::json!({}),
+                project: "far".to_string(),
+            };
+            coordinator.enter_project(agent, named)
+        };
+        let Ok(Entry::Go(facts)) = enter(MANAGE_KUBIQ_TASKS, "overview") else {
+            panic!("its board is here");
+        };
+        assert!(!facts.path.starts_with("/srv/far"), "never the far path: {}", facts.path);
+        for (server, tool) in [(KUBIQ_TESTS, "tests_list"), (PROJECT_INFO, "list_workspaces")] {
+            let refused = enter(server, tool).unwrap_err();
+            assert!(refused.contains("runs on another machine"), "{refused}");
+        }
+
+        let definition = kubiq_proto::messages::AgentDefinition {
+            delegates: vec!["worker".to_string()],
+            ..a_blank_definition("boss")
+        };
+        coordinator.agents.save_definition(definition).unwrap();
+        coordinator.agents.save_definition(a_blank_definition("worker")).unwrap();
+        let base = there.join("base");
+        std::fs::create_dir(&base).unwrap();
+        let base = coordinator_project(&mut coordinator, &base);
+        let boss = AgentId::generate();
+        coordinator.dispatch(client.id(), start_message(boss, base, "boss"));
+        coordinator.agents.mcp_agents().register(crate::mcp::AgentFacts {
+            key: boss.to_string(),
+            reach: kubiq_proto::messages::AgentReach::Kubiq,
+            ..Default::default()
+        });
+        let start = || Act::Start {
+            definition: "worker".to_string(),
+            project: Some("far".to_string()),
+            prompt: "look at the service".to_string(),
+            title: None,
+            background: true,
+            task: None,
+        };
+        let refused = act(&mut coordinator, boss, start()).unwrap_err();
+        assert!(refused.contains("not connected"), "{refused}");
+        coordinator.dispatch(
+            client.id(),
+            Message::ProjectsHeld {
+                projects: vec![base, far],
+                session_id: SessionId::generate(),
+                remotes: vec![(far, "box".to_string())],
+            },
+        );
+        let filed = act(&mut coordinator, boss, start()).unwrap();
+        assert_eq!(filed["status"], "waiting_for_the_user");
     }
 
     /// A clone that fails tells the agent why, and leaves nothing.

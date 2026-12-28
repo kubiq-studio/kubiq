@@ -11,11 +11,10 @@ depends_on: [inbox-agent-graph-final, inbox-agents-definitions, inbox-agent-port
 
 # Proposal — cross-agent operations, and one Kubiq agent over every project
 
-> **Implementation status, 2026-12-28: partially implemented.** Phases 1 to 5 are built, and the token
-> budget of phase 6 (`D323`). The rest of phase 6 is not. Where the text below states another status, this
-> block is correct.
+> **Implementation status, 2026-12-28: partially implemented.** Phases 1 to 6 are built. What is missing is
+> below. Where the text states another status, this block is correct.
 >
-> **Done** (`D318` to `D323`)
+> **Done** (`D318` to `D326`)
 > - `agent_list`, `agent_inspect`, the digest, the process tree and `AgentDefinition::reach`.
 > - `agent_start`, `agent_send`, `agent_report` and `agent_stop`. The inbox on disk, the automatic report, the
 >   limits and the lineage (`crew.rs`).
@@ -24,6 +23,7 @@ depends_on: [inbox-agent-graph-final, inbox-agents-definitions, inbox-agent-port
 > - A mission starts its agents and speaks to them with the same start and the same inbox (`D320`).
 > - The marks of §5.1 in the chat, the sidebar and Teams. The agent over all projects on top of All Teams.
 > - The `project` argument, and `kubiq-projects` with its four tools. The system project and the Kubiq agent.
+> - Phase 6: the token budget, SQL and stores, projects on a drone, and `kubiq mcp-tool`.
 >
 > **Different from the text**
 > - The tool is `agent_start` and not `agent_spawn`. An interactive child opens no tab by itself.
@@ -113,7 +113,7 @@ form is `<project>/<handle>`. The id is also accepted.
 **Why MCP and not the `kubiq` CLI.** [`agent-definition-portability.md`](./agent-definition-portability.md)
 §3 recommends a CLI. Since then `D246` gave each run a token, and each harness already takes the
 injected servers. MCP needs no new binary path, socket or process check. The handlers do not depend
-on the transport, so a CLI can call them later. Neither choice separates a harness's own subagent from its
+on the transport, so the command of `D326` calls them too. Neither choice separates a harness's own subagent from its
 parent, because both share one identity.
 
 ## 3. Messages and results
@@ -351,10 +351,8 @@ loop.
 | `kubiq-tests` | Read results. Start a run with an approval |
 | `kubiq-agents` | List and inspect. Start, and message an agent that is not its child, with an approval |
 | `kubiq-items` | A later phase. It resolves from a workspace |
-| SQL, stores, API, browser, remote | **Not in the first version** |
-
-SQL and the stores stay out because their access level was a choice for the agents of one project.
-The Kubiq agent asks an agent in that project.
+| SQL, stores | Read with an approval. Each change shows its **Apply** dialog (`D324`) |
+| API, browser, remote | **No**. The Kubiq agent asks an agent in that project |
 
 A mission stays the way to run structured work in a project. The Kubiq agent can write its tasks. The
 user presses **Start mission**.
@@ -383,7 +381,7 @@ The last two are proposals. Nothing happens until the user confirms.
 5. The answer arrives as the next turn, and the agent can spawn there.
 
 `project_open` never takes a project from another window. It never answers the trust prompt of `D230`. A missing
-folder, and a project on a drone, are refused in the first version. There is no tool that closes a
+folder is refused. The window connects a project on a drone (`D325`). There is no tool that closes a
 project.
 
 **`project_create`** has the same dialog and one of three sources:
@@ -458,7 +456,7 @@ Each phase is useful alone.
 | 3 | **Start** | `agent_spawn`, `agent_report`, `agent_stop`, `interaction`, `delegates`, limits, lineage, the marks in the chat, the sidebar and Teams (§5.1) |
 | 4 | **Every open project** | The `project` argument with the open check, `kubiq-projects`, `project_open`, `project_create` |
 | 5 | **The Kubiq agent** | The system project, the shipped definition, its chat in Control, its card on top of All Teams (§5.1) |
-| 6 | **Later** | SQL and stores across projects, token budgets, drone projects, the CLI |
+| 6 | **The rest** | SQL and stores across projects, token budgets, drone projects, the CLI |
 
 Phase 4 needs phase 1 and the approvals of phase 2. If the Kubiq agent matters most, build 1, the
 approvals, 4 and 5 first: it then sees each open project and writes its tasks, and it cannot start

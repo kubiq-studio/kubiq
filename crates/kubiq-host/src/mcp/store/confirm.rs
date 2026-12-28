@@ -84,9 +84,10 @@ impl StoreWrite {
     pub fn question(&self) -> AskQuestion {
         AskQuestion {
             question: format!(
-                "The agent wants to {} on storage connection '{}'. Apply it?",
+                "The agent wants to {} on storage connection '{}'{}. Apply it?",
                 self.summary(),
-                self.conn.name
+                self.conn.name,
+                self.caller.place()
             ),
             header: HEADER.to_string(),
             options: vec![

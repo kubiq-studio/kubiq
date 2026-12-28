@@ -240,6 +240,8 @@ impl AppState {
         let id = self.window_id;
         let opened = cx.global_mut::<WindowRegistry>().hold_in(id, project);
         if opened {
+            // One that runs on a drone needs its machine, as in `take_project`.
+            self.ensure_drone(project, cx);
             // This says `ProjectsHeld`, so the host knows the project is open before the answer.
             self.sync_projects(cx);
         }

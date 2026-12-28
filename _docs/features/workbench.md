@@ -1845,7 +1845,14 @@ The server itself is a tick in the MCPs panel. A project definition is not offer
 `Open projects` also gives the run `kubiq-projects`, and a `project` argument on the tasks, wiki, documents,
 `project-info` and tests servers that it has (`D321`). It reads each open project at once. The user approves each write
 there, and each proposal to open or to create a project. An accepted project opens behind the one on
-screen (`AppState::open_project_behind`, `app/projects.rs`).
+screen (`AppState::open_project_behind`, `app/projects.rs`), and connects to its machine if it runs on another one.
+The SQL and storage servers take the argument too. The user approves the reads there, and each change shows its
+**Apply** dialog with the name of the project (`D324`). A project on another machine answers with its board, wiki
+and connections, and not with its files (`D325`).
+
+**The `Command line` server is a tick in the MCPs panel** (`kubiq-cli`, `D326`). A script or a subagent of the run can
+then call the Kubiq tools with `"$KUBIQ_CLI" mcp-tool`. The tick puts an access token in the environment of the
+agent, and the description of the server says so. No definition has it by default.
 
 **An `Agents it can start` row sits under it** (`D319`). It is a checklist of the other definitions in
 scope, and it writes `AgentDefinition::delegates`. A run may ask to start an agent of a ticked

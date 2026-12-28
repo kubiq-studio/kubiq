@@ -5,6 +5,10 @@
 //! takes it off a call. The run loop resolves the name, and the handler then runs with the
 //! [`ProjectFacts`] of that project. **Every rule is here and in the run loop**: an open project
 //! only, a read at once, a write after the user accepts, and the rest refused.
+//!
+//! **Data is not read as freely as a board** (`D324`). The user opens a database or a store to the
+//! agents of its project. So for an agent of another one, a read there needs the approval too, and
+//! only the names of the connections do not.
 
 use std::time::Duration;
 
@@ -15,19 +19,24 @@ use serde_json::{Value, json};
 
 use super::agents::AgentsAsk;
 use super::catalogue::{
-    KUBIQ_DOC, KUBIQ_KB, KUBIQ_TESTS, MANAGE_KUBIQ_TASKS, PROJECT_INFO,
+    KUBIQ_DOC, KUBIQ_KB, KUBIQ_SQL_READ, KUBIQ_SQL_WRITE, KUBIQ_STORE_READ, KUBIQ_STORE_WRITE,
+    KUBIQ_TESTS, MANAGE_KUBIQ_TASKS, PROJECT_INFO,
 };
 use super::registry::{AgentFacts, ProjectFacts};
-use super::{KbReach, PlanReach, ServiceReach, WorkAccess};
+use super::{KbReach, PlanReach, ServiceReach, SqlReach, WorkAccess};
 
 const WAIT: Duration = Duration::from_secs(10);
 
 /// What a tool does to a project that is not the caller's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
+    /// At once.
     Read,
-    /// It needs the user's approval.
+    /// It needs the user's approval, also when it only reads data.
     Write,
+    /// At once, because the tool itself asks the user, each time, with its **Apply** dialog. A
+    /// lease never covers that dialog.
+    Asks,
     Refused,
 }
 
@@ -35,8 +44,22 @@ pub enum Access {
 pub fn covers(server: &str) -> bool {
     matches!(
         server,
-        MANAGE_KUBIQ_TASKS | KUBIQ_KB | KUBIQ_DOC | PROJECT_INFO | KUBIQ_TESTS
+        MANAGE_KUBIQ_TASKS
+            | KUBIQ_KB
+            | KUBIQ_DOC
+            | PROJECT_INFO
+            | KUBIQ_TESTS
+            | KUBIQ_SQL_READ
+            | KUBIQ_SQL_WRITE
+            | KUBIQ_STORE_READ
+            | KUBIQ_STORE_WRITE
     )
+}
+
+/// Whether the tool works on the files of the project, which are not here when it runs on another
+/// machine.
+pub fn needs_folder(server: &str, tool: &str) -> bool {
+    server == KUBIQ_TESTS || (server, tool) == (PROJECT_INFO, "list_workspaces")
 }
 
 /// The one table of what crosses. A tool that is not in it is refused, so a new tool stays inside
@@ -49,6 +72,12 @@ pub fn access(server: &str, tool: &str, arguments: &Value) -> Access {
         {
             Access::Write
         }
+        // A measured plan runs the statement, so it asks with a dialog.
+        (KUBIQ_SQL_READ | KUBIQ_SQL_WRITE, "explain")
+            if arguments.get("analyze").and_then(Value::as_bool) == Some(true) =>
+        {
+            Access::Asks
+        }
         (MANAGE_KUBIQ_TASKS, "overview" | "search_tasks" | "list_tags" | "get_task")
         | (KUBIQ_KB, "list_kb_sources" | "list_kb_documents" | "read_kb_document")
         | (
@@ -56,14 +85,27 @@ pub fn access(server: &str, tool: &str, arguments: &Value) -> Access {
             "list_annotated_docs" | "list_my_docs" | "read_doc" | "doc_changes" | "list_annotations",
         )
         | (PROJECT_INFO, "project_info" | "list_workspaces")
-        | (KUBIQ_TESTS, "tests_config_get" | "tests_list" | "tests_results") => Access::Read,
+        | (KUBIQ_TESTS, "tests_config_get" | "tests_list" | "tests_results")
+        | (KUBIQ_SQL_READ | KUBIQ_SQL_WRITE, "list_connections")
+        | (KUBIQ_STORE_READ | KUBIQ_STORE_WRITE, "connections") => Access::Read,
         (MANAGE_KUBIQ_TASKS, "create_tag" | "create_task" | "update_task" | "add_comment")
         | (
             KUBIQ_KB,
             "write_kb_document" | "create_kb_entry" | "rename_kb_entry" | "sync_kb_source",
         )
         | (KUBIQ_DOC, "reply_annotation")
-        | (KUBIQ_TESTS, "tests_run") => Access::Write,
+        | (KUBIQ_TESTS, "tests_run")
+        | (
+            KUBIQ_SQL_READ | KUBIQ_SQL_WRITE,
+            "list_objects" | "describe_table" | "table_properties" | "object_properties"
+            | "object_ddl" | "list_roles" | "list_tablespaces" | "list_settings" | "export_dbml"
+            | "query" | "list_activity" | "explain" | "get_blob" | "collections" | "find"
+            | "aggregate" | "sample_schema",
+        )
+        | (KUBIQ_STORE_READ | KUBIQ_STORE_WRITE, "roots" | "list" | "stat" | "read_text")
+        | (KUBIQ_STORE_WRITE, "mkdir") => Access::Write,
+        (KUBIQ_SQL_WRITE, "execute" | "apply_changes" | "edit_rows" | "edit_documents")
+        | (KUBIQ_STORE_WRITE, "delete" | "copy") => Access::Asks,
         _ => Access::Refused,
     }
 }
@@ -73,7 +115,7 @@ pub fn offer(server: &str, tools: &mut [Value]) {
     for tool in tools {
         let name = tool.get("name").and_then(Value::as_str).unwrap_or("");
         let what = match access(server, name, &Value::Null) {
-            Access::Read => "An open project, by name or id. Default: your own project.",
+            Access::Read | Access::Asks => "An open project, by name or id. Default: your own project.",
             Access::Write => {
                 "An open project, by name or id. Default: your own project. For another project, \
                  the user must accept, and the result arrives as your next message."
@@ -156,7 +198,8 @@ pub struct CrossReach {
     pub work: WorkAccess,
     pub plan: PlanReach,
     pub kb: KbReach,
-    /// The covered servers that are services: `project-info` and `kubiq-tests`.
+    pub sql: Option<SqlReach>,
+    /// The covered servers that are services: `project-info`, `kubiq-tests` and the stores.
     pub services: Vec<ServiceReach>,
 }
 
@@ -198,6 +241,14 @@ impl CrossReach {
         if let Some(service) = self.services.iter().find(|it| it.slug == server) {
             return (service.call)(tool, arguments, facts);
         }
+        #[cfg(feature = "db")]
+        let _slot = match server {
+            KUBIQ_SQL_READ | KUBIQ_SQL_WRITE => match &self.sql {
+                Some(sql) => Some(sql.claim().ok_or("busy: wait for a SQL call to finish and retry")?),
+                None => None,
+            },
+            _ => None,
+        };
         super::tools::call(
             server,
             tool,
@@ -210,7 +261,7 @@ impl CrossReach {
             Some(&self.kb),
             None,
             None,
-            None,
+            self.sql.as_ref(),
             None,
         )
     }
@@ -220,6 +271,7 @@ impl CrossReach {
 pub fn inside(facts: &AgentFacts, project: ProjectFacts) -> AgentFacts {
     let mut facts = facts.clone();
     if facts.project.id != project.id {
+        facts.visits = true;
         facts.mission = None;
         facts.remote = None;
         facts.may_create_workspace = false;
@@ -244,6 +296,10 @@ mod tests {
             (KUBIQ_DOC, 5, 1),
             (PROJECT_INFO, 2, 0),
             (KUBIQ_TESTS, 3, 1),
+            (KUBIQ_SQL_READ, 1, 17),
+            (KUBIQ_SQL_WRITE, 1, 17),
+            (KUBIQ_STORE_READ, 1, 4),
+            (KUBIQ_STORE_WRITE, 1, 5),
         ] {
             let tools = catalogue::server(server).unwrap().tools;
             let count = |wanted| {
@@ -257,12 +313,26 @@ mod tests {
             (KUBIQ_DOC, "write_doc"),
             (PROJECT_INFO, "create_workspace"),
             (KUBIQ_TESTS, "tests_cancel"),
-            (catalogue::KUBIQ_SQL_READ, "sql_query"),
+            (KUBIQ_SQL_READ, "sql_query"),
+            (KUBIQ_SQL_READ, "export_table"),
+            (KUBIQ_SQL_WRITE, "restore_database"),
+            (KUBIQ_SQL_READ, "execute"),
+            (KUBIQ_STORE_READ, "download"),
+            (KUBIQ_STORE_WRITE, "upload"),
         ] {
             assert_eq!(access(server, tool, &none), Access::Refused, "{tool}");
         }
         let discover = json!({"discover": true});
         assert_eq!(access(KUBIQ_TESTS, "tests_list", &discover), Access::Write);
+
+        // What asks the user with a dialog of its own needs no card before it.
+        for tool in ["execute", "apply_changes", "edit_rows", "edit_documents"] {
+            assert!(crate::mcp::sql::write_only(tool));
+            assert_eq!(access(KUBIQ_SQL_WRITE, tool, &none), Access::Asks);
+        }
+        assert_eq!(access(KUBIQ_STORE_WRITE, "copy", &none), Access::Asks);
+        let analyze = json!({"analyze": true});
+        assert_eq!(access(KUBIQ_SQL_READ, "explain", &analyze), Access::Asks);
     }
 
     #[test]

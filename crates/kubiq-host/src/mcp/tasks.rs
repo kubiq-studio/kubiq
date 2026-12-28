@@ -1142,6 +1142,7 @@ mod tests {
             remote: None,
             may_create_workspace: false,
             reach: Default::default(),
+            visits: false,
             session: None,
             project: ProjectFacts {
                 id: PROJECT.to_string(),

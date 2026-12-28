@@ -10,8 +10,11 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::crew::{Action, CREATE, OPEN, proposal};
-use crate::mcp::catalogue::{KUBIQ_DOC, KUBIQ_KB, KUBIQ_TESTS, MANAGE_KUBIQ_TASKS};
-use crate::mcp::cross::{Access, Call, CrossReach, Entry, Named, access, inside};
+use crate::mcp::catalogue::{
+    KUBIQ_DOC, KUBIQ_KB, KUBIQ_SQL_READ, KUBIQ_SQL_WRITE, KUBIQ_STORE_READ, KUBIQ_STORE_WRITE,
+    KUBIQ_TESTS, MANAGE_KUBIQ_TASKS,
+};
+use crate::mcp::cross::{Access, Call, CrossReach, Entry, Named, access, inside, needs_folder};
 use crate::mcp::projects::{ProjectRow, Proposal, Source, fits, make};
 use crate::mcp::registry::AgentFacts;
 use kubiq_proto::ids::CloneId;
@@ -144,11 +147,17 @@ impl Coordinator {
             return Ok(Entry::Go(Box::new(facts.project)));
         }
         let project = self.open_project(&named.project)?;
-        self.is_local(project)?;
         let access = access(named.server, &named.tool, &named.arguments);
         if access == Access::Refused {
             return Err(format!(
                 "{} works only in your own project. Ask an agent of that project.",
+                named.tool
+            ));
+        }
+        if self.is_remote(project) && needs_folder(named.server, &named.tool) {
+            return Err(format!(
+                "{} works on the files of the project, and that project runs on another machine. \
+                 Ask an agent of that project.",
                 named.tool
             ));
         }
@@ -158,21 +167,16 @@ impl Coordinator {
             arguments: named.arguments,
             project,
         });
-        if access == Access::Read || self.has_lease(caller, &action) {
+        if access != Access::Write || self.has_lease(caller, &action) {
             return Ok(Entry::Go(Box::new(self.project_facts(project))));
         }
         self.file_action(caller, action).map(Entry::Filed)
     }
 
-    /// Its files are on this machine.
-    fn is_local(&self, project: ProjectId) -> Result<(), String> {
-        match self.projects.owner_record(project) {
-            Some(record) if record.runs_on.is_none() => Ok(()),
-            Some(_) => Err("that project runs on another machine, and this works only on a \
-                            project of this one"
-                .to_string()),
-            None => Err("there is no such project".to_string()),
-        }
+    /// Its files are on another machine, behind a drone. Its board, its wiki and its connections are
+    /// here all the same (`D132`).
+    pub(super) fn is_remote(&self, project: ProjectId) -> bool {
+        self.projects.owner_record(project).is_some_and(|record| record.runs_on.is_some())
     }
 
     /// An accepted call, checked again: the project can close while the card is open.
@@ -198,9 +202,14 @@ impl Coordinator {
             KUBIQ_KB => ("change the wiki", "changes to the wiki"),
             KUBIQ_DOC => ("reply in a document", "replies in the documents"),
             KUBIQ_TESTS => ("use the tests", "uses of the tests"),
+            KUBIQ_SQL_READ | KUBIQ_SQL_WRITE => {
+                ("read the databases", "reads of the databases")
+            }
+            KUBIQ_STORE_READ => ("read the object stores", "reads of the object stores"),
+            KUBIQ_STORE_WRITE => ("use the object stores", "uses of the object stores"),
             _ => ("make a change", "changes"),
         };
-        let about = ["title", "name", "path", "suite"]
+        let about = ["title", "name", "path", "suite", "connection"]
             .iter()
             .find_map(|key| call.arguments.get(key).and_then(Value::as_str))
             .map(|it| format!(" \u{201c}{}\u{201d}", crate::crew::cut(it, 120)))
@@ -279,8 +288,11 @@ impl Coordinator {
     }
 
     fn can_open(&self, project: ProjectId) -> Result<(), String> {
-        self.is_local(project)?;
         let folder = &self.projects.record(project).ok_or("there is no such project")?.path;
+        // The window connects to its machine, and only that machine knows its folder.
+        if self.is_remote(project) {
+            return Ok(());
+        }
         match Path::new(folder).is_dir() {
             true => Ok(()),
             false => Err(format!("its folder {folder} is not there")),
@@ -327,7 +339,14 @@ impl Coordinator {
                 Some(proposal(
                     format!("{from} wants to open the project {name}, behind the one on screen."),
                     OPEN,
-                    &format!("Folder: {}\nReason: {reason}", folder.unwrap_or_default()),
+                    &format!(
+                        "Folder: {}{}\nReason: {reason}",
+                        folder.unwrap_or_default(),
+                        match self.is_remote(*project) {
+                            true => ", on another machine",
+                            false => "",
+                        }
+                    ),
                 ))
             }
             Action::Create(new) => {
@@ -418,7 +437,12 @@ impl Coordinator {
         for Proposed { agent, done, .. } in ours {
             let text = match &error {
                 None => format!(
-                    "[Kubiq] {done} the project '{name}' ({project}) is open. You can use it now."
+                    "[Kubiq] {done} the project '{name}' ({project}) is open. You can use it now.{}",
+                    match self.is_remote(project) {
+                        true => " It runs on another machine, and an agent can start there when the \
+                                 window is connected to it.",
+                        false => "",
+                    }
                 ),
                 Some(error) => {
                     format!("[Kubiq] {done} the project '{name}' did not open: {error}")

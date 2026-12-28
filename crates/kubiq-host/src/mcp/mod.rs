@@ -80,6 +80,9 @@
 //!   `find_definition`, `find_references` and `project_symbols` — answered on the call's own thread
 //!   by [`crate::nav`]'s lookups, against the scope the run loop resolves for the agent's folder
 //!
+//! - `cli`: the `kubiq-cli` server and `kubiq mcp-tool`, the command that calls a run's tools from its
+//!   shell (`D326`)
+//!
 //! - `browser`: the `kubiq-browser` server, driving the project's internal browser tabs: each call
 //!   says [`kubiq_proto::messages::Message::BrowserCommand`], parks on [`crate::browser::Commands`]
 //!   on a thread of its own, and returns what the window replied — or a timeout
@@ -103,6 +106,7 @@ pub mod auth;
 mod browser;
 mod canvas;
 pub mod catalogue;
+pub mod cli;
 #[cfg(feature = "index")]
 pub mod code_nav;
 pub mod cross;

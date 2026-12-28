@@ -658,6 +658,15 @@ impl Coordinator {
         if start.project != home && !self.is_held(start.project) {
             return Err("that project is not open".to_string());
         }
+        // The harness runs here, bound to that machine (`D226`).
+        if self.is_remote(start.project) {
+            let owner = self.conversation_owners[&caller].0;
+            if self.remote_of(owner, start.project).is_none() {
+                return Err("that project runs on another machine, and your window is not \
+                            connected to it. The user can connect it."
+                    .to_string());
+            }
+        }
         if self.crew.ancestors(caller).len() >= crew::MAX_DEPTH {
             return Err(format!(
                 "you are {} levels below the user's agent, and an agent there starts no other",

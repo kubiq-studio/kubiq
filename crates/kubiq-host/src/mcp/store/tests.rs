@@ -97,6 +97,33 @@ fn the_read_server_refuses_a_write_tool_by_name() {
     assert_eq!(refused.unwrap_err(), "unknown tool: delete");
 }
 
+/// A change in a project that is not the agent's own is confirmed as any other, and the dialog says
+/// where it is (`D324`).
+#[test]
+fn the_dialog_of_a_visiting_agent_names_the_project() {
+    let rig = Rig::new();
+    let (reach, armed) = reach(&rig);
+    let agent = AgentId::generate();
+    let there = facts(&rig, agent).project;
+    let home = AgentFacts {
+        project: ProjectFacts {
+            id: ProjectId::generate().to_string(),
+            ..Default::default()
+        },
+        ..facts(&rig, agent)
+    };
+    let there = ProjectFacts {
+        name: "api".to_string(),
+        ..there
+    };
+    let facts = crate::mcp::cross::inside(&home, there);
+    rig.save_as("writer", false, StoreAgentAccess::Rw);
+    let args = json!({"connection": "writer", "root": "acc-r", "keys": ["old.txt"]});
+    run(&reach, &facts, true, "delete", args).unwrap();
+    let asked = armed.fire(agent)[0].questions[0].question.clone();
+    assert!(asked.contains("'writer' of project 'api', which is not its own."), "{asked}");
+}
+
 #[test]
 fn access_none_hides_read_reads_and_write_changes() {
     let rig = Rig::new();

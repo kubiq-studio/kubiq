@@ -297,7 +297,8 @@ launch too; a restore that finds the drone unattached holds its revives until th
 `ProjectList` serves the project (`revive_deferred`). The conversation's follow-ups route to the
 host that runs it, not the Hosts dropdown, and the project's tasks, boards and missions to the row's
 owner. The host's own MCP servers that read a project folder (plans, archify, the knowledge base,
-`project-info`) are handed the project's `local/remote/` scratch root instead of the far path. The form refuses, on the project menu's banner, a terminal start (a pane
+`project-info`) are handed the project's `local/remote/` scratch root instead of the far path. An agent over
+every project reaches the board, the wiki and the connections of such a project, and not its files (`D325`). The form refuses, on the project menu's banner, a terminal start (a pane
 carries no binding), a serving remote that does not advertise `tools`, and a project whose row is a
 remote's own. A `PaneError` from any drone spawn is shown on the same banner.
 

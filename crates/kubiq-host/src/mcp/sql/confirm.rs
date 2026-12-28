@@ -49,6 +49,16 @@ pub struct Caller {
     pub title: String,
     pub project: ProjectId,
     pub path: PathBuf,
+    /// The name of the project, when it is not the agent's own.
+    pub visits: Option<String>,
+}
+
+impl Caller {
+    /// The words that a dialog adds for a project that is not the agent's own.
+    pub fn place(&self) -> String {
+        let named = self.visits.as_ref();
+        named.map(|it| format!(" of project '{it}', which is not its own")).unwrap_or_default()
+    }
 }
 
 /// What a write runs once applied.
@@ -279,10 +289,11 @@ impl PendingWrite {
             .join("\n");
         AskQuestion {
             question: format!(
-                "The agent wants to {} on connection '{}', database '{}'. Apply it?",
+                "The agent wants to {} on connection '{}', database '{}'{}. Apply it?",
                 self.summary(),
                 self.conn.name,
-                self.database_label()
+                self.database_label(),
+                self.caller.place()
             ),
             header: HEADER.to_string(),
             options: vec![
@@ -512,6 +523,7 @@ mod tests {
                 title: "agent".to_string(),
                 project: ProjectId::generate(),
                 path: PathBuf::from("/tmp/p"),
+                visits: None,
             },
             tool: "execute",
             conn: conn(),

@@ -2642,6 +2642,18 @@ impl Agents {
         // whole environment, and `CLAUDE_CONFIG_DIR` and its siblings are what pin a run to its
         // throwaway configuration.
         self.add_machine_env(&mut provisioned.launch);
+        // The command that calls this run's own servers from its shell, for a definition that
+        // names `kubiq-cli` (`D326`).
+        let vars = crate::mcp::cli::VARS.map(str::to_string);
+        provisioned.launch.env_remove.extend(vars);
+        if let Some(base) = &self.mcp_base {
+            let url = format!("{base}/mcps/{key}");
+            provisioned.launch.env.extend(crate::mcp::cli::env(
+                &url,
+                &self.mcp_agents.token(key),
+                &injected,
+            ));
+        }
         // A registry agent is often a script whose interpreter (node, python) lives on the
         // user's real `PATH`, so it gets that `PATH` once a registry check has asked for it —
         // unless the machine's own variables already named one.
@@ -5669,6 +5681,38 @@ mod tests {
             assert!(names(root.path(), "/kubiq-nav"), "the others stay");
             assert_eq!(names(root.path(), "/kubiq-figure"), on);
         }
+    }
+
+    /// The token is in the environment only of a run whose definition names the server (`D326`).
+    #[test]
+    fn a_run_calls_its_tools_from_a_shell_only_when_its_definition_says_so() {
+        use crate::mcp::{catalogue::KUBIQ_CLI, cli};
+        let cwd = tempfile::TempDir::new().unwrap();
+        let root = tempfile::TempDir::new().unwrap();
+        let mut agents = with_a_harness(root.path());
+        agents.set_mcp("http://127.0.0.1:1".to_string(), Default::default());
+        let run = |mcps: Vec<String>| {
+            let key = AgentId::generate().to_string();
+            let options = ConverseOptions {
+                mcps,
+                ..Default::default()
+            };
+            let io = IoModes::Structured;
+            let composed = agents
+                .compose_run(&key, "claude-code", cwd.path(), Vec::new(), io, options)
+                .unwrap();
+            let launch = composed.provisioned.launch;
+            assert!(cli::VARS.iter().all(|var| launch.env_remove.iter().any(|it| it == var)));
+            let env: BTreeMap<String, String> = launch.env.into_iter().collect();
+            (key, env)
+        };
+        let (_, without) = run(Vec::new());
+        assert!(!without.keys().any(|name| name.starts_with("KUBIQ_CLI")));
+        let (key, with) = run(vec![KUBIQ_CLI.to_string()]);
+        assert_eq!(with[cli::URL_VAR], format!("http://127.0.0.1:1/mcps/{key}"));
+        assert_eq!(with[cli::AUTH_VAR], agents.mcp_agents.token(&key));
+        let servers: Vec<&str> = with[cli::SERVERS_VAR].split(',').collect();
+        assert!(servers.contains(&"kubiq-nav") && !servers.contains(&KUBIQ_CLI));
     }
 
     /// The canvas server needs its setting and a transcript. Its page server goes to nobody but the
