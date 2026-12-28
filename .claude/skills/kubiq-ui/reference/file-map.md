@@ -34,6 +34,8 @@ Re-exports live in `state/mod.rs`; the work's own records are **not** re-exporte
 | `git.rs` | The Git screen's view of a repository. Owns `SIDEBAR_WIDTH`, `CHANGES_WIDTH`, `DIFF_HEIGHT`, `LANE_PITCH` |
 | `image_edit.rs` | The buffer behind an annotated-capture tab (`ImageEdit`, `EditOp`, `ImageTool`, `ShapeKind`) |
 | `layout.rs` | Where the graph puts things, kept apart from what they are |
+| `pack.rs` | Boxes against a frame: packing, trees, free room and separation, for every level of the Teams graph |
+| `route.rs` | The path of a connector round the blocks in its way |
 | `logs.rs` | The console's subsystem, level floor, and whether it follows the tail |
 | `nav.rs`, `nav/text.rs` | Where the user is, as a value (`Destination`, `Locus`, `View`); and that value as text |
 | `navigator.rs` | The ⌘K navigator: one field over everywhere the window can go |

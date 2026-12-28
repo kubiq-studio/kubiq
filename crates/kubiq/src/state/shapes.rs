@@ -25,9 +25,9 @@ use std::collections::HashMap;
 use kubiq_proto::work::{AgentId, WorkAgent};
 
 use super::layout::{
-    Boxes, CARD_GAP_X, CARD_GAP_Y, CARD_WIDTH, Contents, EPS, Packing, RingFn, Rings, SUB_DROP,
-    SUB_GAP, SUB_HEIGHT, SUB_WIDTH, TASK_GAP, TEAMS_CARD_HEIGHT, apart_enough, break_to, pack_best,
-    radial_slot, remap, rows_by_depth, without_empties,
+    Boxes, CARD_GAP_X, CARD_GAP_Y, CARD_WIDTH, Contents, EPS, RingFn, Rings, SUB_DROP, SUB_GAP,
+    SUB_HEIGHT, SUB_WIDTH, TASK_GAP, TEAMS_CARD_HEIGHT, apart_enough, break_to, pack_best,
+    radial_slot, rows_by_depth, without_empties,
 };
 
 // ── the constants these shapes add ────────────────────────────────────────────
@@ -603,35 +603,26 @@ pub fn inside_hex(
         rows[*depth].push(*ident);
     }
 
-    let cell = members
-        .iter()
-        .map(|m| held.box_of(m.id).0)
-        .fold(0.0f32, f32::max)
-        + CARD_GAP_X;
-    let tall = members
-        .iter()
-        .map(|m| held.box_of(m.id).1)
-        .fold(0.0f32, f32::max);
+    // The lattice is the plain card's: a card with a wide ring takes a wider seat of its own, and
+    // the cells of the other cards stay the size of a card.
+    let cell = card.0 + CARD_GAP_X;
     // A depth row wider than the screen folds onto the next lattice rows.
     let mut lattice: Vec<Vec<AgentId>> = Vec::new();
     for row in &rows {
-        let per = break_to(row.len(), (cell, tall), target);
+        let wide = held.span(row) / row.len().max(1) as f32;
+        let per = break_to(row.len(), (wide, held.tall(row)), target);
         lattice.extend(row.chunks(per.max(1)).map(|chunk| chunk.to_vec()));
     }
 
     let mut spots: Spots = Vec::new();
     let mut y = 0.0f32;
     for (depth, row) in lattice.iter().enumerate() {
-        let wide = row.len() as f32 * cell - CARD_GAP_X;
-        let mut x = -wide / 2.0 + if depth % 2 == 1 { cell / 2.0 } else { 0.0 };
+        let mut x = -held.span(row) / 2.0 + if depth % 2 == 1 { cell / 2.0 } else { 0.0 };
         for ident in row {
-            spots.push((
-                *ident,
-                (x + (cell - CARD_GAP_X - held.box_of(*ident).0) / 2.0, y),
-            ));
-            x += cell;
+            spots.push((*ident, (x, y)));
+            x += held.box_of(*ident).0 + CARD_GAP_X;
         }
-        y += row.iter().map(|a| held.box_of(*a).1).fold(0.0f32, f32::max) + CARD_GAP_Y;
+        y += held.tall(row) + CARD_GAP_Y;
     }
     contents_of(&spots, &held)
 }
@@ -678,82 +669,4 @@ pub fn inside_islands(
         );
     }
     contents_of(&as_islands(&blocks, &held, target, ISLAND_GAP), &held)
-}
-
-// ── the packer that never assumes a root ──────────────────────────────────────
-
-/// One island mid-pack: which containers are in it, and where each one sits inside it.
-type Island = (Vec<usize>, Vec<(f32, f32)>);
-
-/// The connected groups of containers, over the parent relation read as undirected.
-pub fn families_of(count: usize, parents: &[Option<usize>]) -> Vec<Vec<usize>> {
-    fn find(up: &mut [usize], mut at: usize) -> usize {
-        while up[at] != at {
-            let grand = up[up[at]];
-            up[at] = grand;
-            at = grand;
-        }
-        at
-    }
-
-    let mut up: Vec<usize> = (0..count).collect();
-    for (node, above) in parents.iter().enumerate().take(count) {
-        let Some(above) = *above else { continue };
-        if above >= count {
-            continue;
-        }
-        let (a, b) = (find(&mut up, node), find(&mut up, above));
-        if a != b {
-            up[a] = b;
-        }
-    }
-
-    let mut order: Vec<usize> = Vec::new();
-    let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
-    for node in 0..count {
-        let root = find(&mut up, node);
-        let group = groups.entry(root).or_default();
-        if group.is_empty() {
-            order.push(root);
-        }
-        group.push(node);
-    }
-    order
-        .into_iter()
-        .filter_map(|root| groups.remove(&root))
-        .collect()
-}
-
-/// Containers grouped by what they are connected to, each group packed as its own island.
-///
-/// Tree needs a root to hang a forest off and gives every container one row of depth whether the
-/// graph has that shape or not. This one reads the same forest as a set of *components*: two
-/// sessions' worth of unrelated work comes out as two islands side by side against the screen's
-/// rectangle, and a graph with no parent edges at all comes out as one island, packed tight.
-pub fn pack_islands(sizes: &[(f32, f32)], parents: &[Option<usize>], target: f32) -> Packing {
-    let kept_parents = remap(sizes, parents);
-
-    without_empties(sizes, |kept| {
-        let groups = families_of(kept.len(), &kept_parents);
-        let mut spots: Vec<(f32, f32)> = vec![(0.0, 0.0); kept.len()];
-        let mut blocks: Vec<Island> = Vec::with_capacity(groups.len());
-        let mut shapes: Vec<(f32, f32)> = Vec::with_capacity(groups.len());
-        for group in groups {
-            let inner: Vec<(f32, f32)> = group.iter().map(|&ix| kept[ix]).collect();
-            let (at, extent) = pack_best(&inner, TASK_GAP, target, true);
-            blocks.push((group, at));
-            shapes.push(extent);
-        }
-
-        let (outer, _) = pack_best(&shapes, ISLAND_GAP, target, true);
-        let mut edge = (0.0f32, 0.0f32);
-        for (offset, (group, at)) in outer.iter().zip(&blocks) {
-            for (&ix, spot) in group.iter().zip(at) {
-                spots[ix] = (offset.0 + spot.0, offset.1 + spot.1);
-                edge.0 = edge.0.max(spots[ix].0 + kept[ix].0);
-                edge.1 = edge.1.max(spots[ix].1 + kept[ix].1);
-            }
-        }
-        (spots, edge)
-    })
 }

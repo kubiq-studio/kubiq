@@ -144,7 +144,7 @@ These are not proposals. Each one is the working note of a task that is closed. 
 | [Pre-editions refactoring plan](./inbox/completed/refactor-plan.md) | Phases 0 to 3 are done, and phase 4 in part. |
 | [Settings dialogs, the UX restructure plan](./inbox/completed/settings-ux.md) | Built. `G520`, `G528` and `G530` are open. |
 | [Teams across projects](./inbox/completed/teams-cross-project.md) | Built. `G325` and `G326` are open. |
-| [Teams block positioning](./inbox/completed/teams-layout-spike.md) | Built. `G305` to `G308` and `G335` are open. |
+| [Teams block positioning](./inbox/completed/teams-layout-spike.md) | Built. `G306` to `G308` and `G335` are open. |
 | [Web panels, the origin and the bridge](./inbox/completed/web-panel-phase2.md) | Built. |
 | [Web panels, the shared workarea and the bundle fetch](./inbox/completed/web-panel-phase3.md) | Built. `G66` is open. |
 | [Web panels, the Excalidraw chrome and editing](./inbox/completed/web-panel-phase45.md) | Built. |

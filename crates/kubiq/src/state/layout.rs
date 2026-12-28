@@ -23,10 +23,10 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use kubiq_proto::ids::{SessionId, TaskId};
+use kubiq_proto::ids::{ProjectId, SessionId, TaskId};
 use kubiq_proto::work::{AgentId, TaskRecord, WorkAgent};
 
-use super::shapes;
+use super::{pack, shapes};
 
 /// The card's size at 100% zoom. The graph's arithmetic — containers, connectors, hit testing —
 /// all works from these, so a card that changes size changes them in one place. The height is
@@ -102,10 +102,8 @@ pub const RADIAL_SEATS: usize = 10;
 
 /// The shape an arrangement is read at when nothing says otherwise: a screen, not a square.
 ///
-/// The arrangements that predate the layout spike ask for a square, because nothing told them the
-/// viewport is a rectangle, and they keep asking for one so their arithmetic is unchanged —
-/// [`Algo::target`] is what says which of the two an arrangement wants. Threading the *real*
-/// viewport down here is `G310`: no caller of [`Layout::auto`] has one to hand.
+/// [`View::aspect`] carries the shape of the real frame. This is what stands in for it until a
+/// paint has measured the frame, and what [`Layout::auto`] uses.
 pub const VIEW_ASPECT: f32 = 1.6;
 
 /// Where the `ix`-th delegate starts, as an offset from its parent card's top-left. One to a row,
@@ -302,32 +300,6 @@ pub fn ring_radial(count: usize) -> Vec<(f32, f32)> {
         .collect()
 }
 
-/// [`RING_PAD`] on each side the delegates actually push past the card, and nowhere else.
-///
-/// A one-per-row ring only ever passes the card downwards, so this is the bottom-only pad the
-/// arrangement has always reserved, arithmetic for arithmetic. A ring that reaches sideways gets its
-/// pad there too, which is what keeps one card's fence from touching its neighbour's.
-pub fn ring_pad(held: (f32, f32, f32, f32), card: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
-    let left = if held.0 < card.0 - EPS { RING_PAD } else { 0.0 };
-    let top = if held.1 < card.1 - EPS { RING_PAD } else { 0.0 };
-    let right = if held.0 + held.2 > card.0 + card.2 + EPS {
-        RING_PAD
-    } else {
-        0.0
-    };
-    let bottom = if held.1 + held.3 > card.1 + card.3 + EPS {
-        RING_PAD
-    } else {
-        0.0
-    };
-    (
-        held.0 - left,
-        held.1 - top,
-        held.2 + left + right,
-        held.3 + top + bottom,
-    )
-}
-
 /// The union of some rectangles. An empty set is the empty rectangle at the origin.
 pub fn union(rects: &[(f32, f32, f32, f32)]) -> (f32, f32, f32, f32) {
     let mut out: Option<(f32, f32, f32, f32)> = None;
@@ -348,21 +320,15 @@ pub fn union(rects: &[(f32, f32, f32, f32)]) -> (f32, f32, f32, f32) {
 
 /// The room a card and its delegates take, in the card's own frame.
 ///
-/// The union of the card and the delegate boxes, padded by [`ring_pad`] — the same reading the
-/// canvas draws, so what a packer reserves is exactly what appears, whatever shape the ring is in.
+/// The fence the canvas draws round the ring, [`RING_PAD`] off the card and off every delegate on
+/// all four sides — so what a packer reserves is exactly what appears, whatever shape the ring is
+/// in. A card with no delegates takes its own rectangle.
 ///
 /// `card` is the caller's own card size — [`CARD_WIDTH`]/[`TEAMS_CARD_HEIGHT`] for Teams — rather
 /// than a literal, because this one function decides the row height every packer reserves for a
 /// plain card, whoever is packing.
 pub fn ring_box(slots: &[(f32, f32)], card: (f32, f32)) -> (f32, f32, f32, f32) {
-    let card = (0.0, 0.0, card.0, card.1);
-    if slots.is_empty() {
-        return card;
-    }
-    let mut parts = vec![card];
-    parts.extend(slots.iter().map(|at| (at.0, at.1, SUB_WIDTH, SUB_HEIGHT)));
-    let held = union(&parts);
-    union(&[card, ring_pad(held, card)])
+    fence((0.0, 0.0), slots).unwrap_or((0.0, 0.0, card.0, card.1))
 }
 
 /// What one card reserves, in **both** axes — the fix a ring wider than its card needs.
@@ -401,16 +367,16 @@ pub const EPS: f32 = 0.01;
 /// here — it arrives as an argument to every tidy.
 ///
 /// **A name this build does not know is [`Algo::Radial`]**, not an error: a settings file written
-/// when there were more arrangements still loads, and lands on the default.
+/// when there were more arrangements still loads. The default is [`Algo::Islands`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Algo {
     Multiradial,
     Spider,
     Hex,
+    #[default]
     Islands,
     /// Last, because `serde(other)` has to be.
-    #[default]
     #[serde(other)]
     Radial,
 }
@@ -456,33 +422,40 @@ impl Algo {
         }
     }
 
-    /// The shape this arrangement is aiming its folds and its packing at: the screen's.
-    fn target(self) -> f32 {
-        VIEW_ASPECT
+    /// How much wider than usual this arrangement makes the margins round a mission, a session
+    /// and a project. Islands reads as islands because of it.
+    fn spread(self) -> f32 {
+        match self {
+            Algo::Islands => 1.25,
+            _ => 1.0,
+        }
     }
 
-    /// Whether the session-level packer is handed which container hangs under which.
-    fn forest(self) -> bool {
-        !matches!(self, Algo::Radial)
+    /// The half cell every second row of groups is moved over by, where the arrangement is a
+    /// honeycomb. Zero is rows that are not moved.
+    fn brick(self, card: (f32, f32)) -> f32 {
+        match self {
+            Algo::Hex => (card.0 + TASK_GAP) / 2.0,
+            _ => 0.0,
+        }
     }
 
-    /// Arrange one container's cards. The inner arrangement fixes the group's box, which is what
-    /// the session-level packer then treats as rigid — the whole thing is solved bottom-up.
-    fn inside(
+    /// Arrange the cards of one unit. The inner arrangement fixes the unit's box, which is what
+    /// the levels above then treat as rigid — the whole thing is solved bottom-up.
+    pub(super) fn inside_of(
         self,
-        task: TaskId,
-        agents: &[WorkAgent],
+        members: &[&WorkAgent],
         rings: &Rings,
         card: (f32, f32),
+        target: f32,
     ) -> Contents {
-        let members: Vec<&WorkAgent> = agents.iter().filter(|a| a.task == Some(task)).collect();
-        let (ring, target) = (self.ring(), self.target());
+        let ring = self.ring();
         match self {
-            Algo::Radial => stack_aspect(&members, rings, ring, target, card),
-            Algo::Multiradial => shapes::inside_multiradial(&members, rings, ring, target, card),
-            Algo::Spider => shapes::inside_spider(&members, rings, ring, target, card),
-            Algo::Hex => shapes::inside_hex(&members, rings, ring, target, card),
-            Algo::Islands => shapes::inside_islands(&members, rings, ring, target, card),
+            Algo::Radial => stack_aspect(members, rings, ring, target, card),
+            Algo::Multiradial => shapes::inside_multiradial(members, rings, ring, target, card),
+            Algo::Spider => shapes::inside_spider(members, rings, ring, target, card),
+            Algo::Hex => shapes::inside_hex(members, rings, ring, target, card),
+            Algo::Islands => shapes::inside_islands(members, rings, ring, target, card),
         }
     }
 }
@@ -503,22 +476,508 @@ pub struct Layout {
     tasks: HashMap<TaskId, (f32, f32)>,
     /// An agent's offset inside its task, or its absolute position when it has no task.
     agents: HashMap<AgentId, (f32, f32)>,
+    /// The container each offset in `agents` is measured from. The record can name another task
+    /// than this one: the host filed the card elsewhere, and the offset means nothing there.
+    homes: HashMap<AgentId, Option<TaskId>>,
     /// A delegate's offset inside the card that spawned it, by the id of the `Task` call that
     /// did. Nested rather than keyed on the pair, so a card's delegates can be looked up by the
     /// `&str` the conversation holds without building an owned key to ask.
     subs: HashMap<AgentId, HashMap<String, (f32, f32)>>,
 }
 
+/// What the arrangement is told about the canvas it is for.
+///
+/// The frame's shape decides which packing fits at the highest zoom, and the project map is the
+/// one level of grouping the records do not carry.
+#[derive(Clone, Copy, Debug)]
+pub struct View<'a> {
+    /// The frame's width over its height.
+    pub aspect: f32,
+    /// Which project each session is in. `None`, or a session the map does not name, is one
+    /// project with no name.
+    pub projects: Option<&'a HashMap<SessionId, ProjectId>>,
+}
+
+impl Default for View<'_> {
+    fn default() -> Self {
+        View {
+            aspect: VIEW_ASPECT,
+            projects: None,
+        }
+    }
+}
+
+impl View<'_> {
+    /// The aspect kept in the range a packing is worth aiming at.
+    fn shape(&self) -> f32 {
+        if self.aspect.is_finite() {
+            self.aspect.clamp(ASPECT_MIN, ASPECT_MAX)
+        } else {
+            VIEW_ASPECT
+        }
+    }
+
+    fn project_of(&self, session: SessionId) -> Option<ProjectId> {
+        self.projects.and_then(|map| map.get(&session).copied())
+    }
+}
+
+/// The narrowest and the widest frame an arrangement aims at.
+pub const ASPECT_MIN: f32 = 0.5;
+pub const ASPECT_MAX: f32 = 3.5;
+
+/// What a tidy leaves round each level of grouping. The margins add up, so two units are
+/// [`TASK_GAP`] apart, two missions are more, two sessions more again and two projects the most.
+pub const UNIT_MARGIN: f32 = TASK_GAP / 2.0;
+pub const MISSION_MARGIN: f32 = 8.0;
+pub const SESSION_MARGIN: f32 = 12.0;
+pub const PROJECT_MARGIN: f32 = 24.0;
+
+/// What a unit keeps between itself and the unit it hangs under, where the connectors run.
+pub const SPAWN_DROP: f32 = TASK_GAP + 8.0;
+
+/// How much better a tree that grows to the right has to fit before it is taken over one that
+/// grows down.
+pub const SIDEWAYS_COST: f32 = 1.2;
+
+/// The least room [`Layout::make_room`] leaves between two cards of one unit, two units of one
+/// session, two units of two sessions and two units of two projects. All are smaller than what a
+/// tidy leaves, so a ring that grows uses the spare room before anything moves. The room between
+/// two cards is what the fence of a card outside every container takes, twice.
+pub const CARD_ROOM: f32 = 30.0;
+pub const UNIT_ROOM: f32 = 24.0;
+pub const SESSION_ROOM: f32 = 56.0;
+pub const PROJECT_ROOM: f32 = 104.0;
+
+/// A set of cards that is arranged as one rigid piece: the cards of a task's container, or a
+/// family of cards outside any container that spawned each other.
+struct Unit {
+    session: SessionId,
+    /// The container the cards are in. `None` is a family outside any container.
+    task: Option<TaskId>,
+    /// Indices into the agent list, in its order.
+    members: Vec<usize>,
+    /// The unit that holds the card that spawned this one, in the same session.
+    up: Option<usize>,
+    /// The parent of the task. Units with the same one are one mission.
+    mission: Option<TaskId>,
+}
+
+fn find(up: &mut [usize], mut at: usize) -> usize {
+    while up[at] != at {
+        let grand = up[up[at]];
+        up[at] = grand;
+        at = grand;
+    }
+    at
+}
+
+/// Every unit of the graph: the containers in record order, then the families outside them.
+fn units(agents: &[WorkAgent], tasks: &[TaskRecord]) -> Vec<Unit> {
+    let index: HashMap<AgentId, usize> = agents
+        .iter()
+        .enumerate()
+        .map(|(ix, a)| (a.id, ix))
+        .collect();
+    let mut unit_of = vec![usize::MAX; agents.len()];
+    let mut out: Vec<Unit> = Vec::new();
+    for task in tasks {
+        let members: Vec<usize> = (0..agents.len())
+            .filter(|&ix| agents[ix].task == Some(task.id) && unit_of[ix] == usize::MAX)
+            .collect();
+        let Some(&first) = members.first() else {
+            continue;
+        };
+        for &member in &members {
+            unit_of[member] = out.len();
+        }
+        out.push(Unit {
+            session: task.session.unwrap_or(agents[first].session),
+            task: Some(task.id),
+            members,
+            up: None,
+            mission: task.parent,
+        });
+    }
+
+    // The cards outside every container. A card and the card that spawned it are one family.
+    let mut family: Vec<usize> = (0..agents.len()).collect();
+    for (ix, agent) in agents.iter().enumerate() {
+        if unit_of[ix] != usize::MAX {
+            continue;
+        }
+        if let Some(&parent) = agent.parent.as_ref().and_then(|id| index.get(id))
+            && unit_of[parent] == usize::MAX
+            && agents[parent].session == agent.session
+        {
+            let (a, b) = (find(&mut family, ix), find(&mut family, parent));
+            if a != b {
+                family[a.max(b)] = a.min(b);
+            }
+        }
+    }
+    let mut unit_at: HashMap<usize, usize> = HashMap::new();
+    for ix in 0..agents.len() {
+        if unit_of[ix] != usize::MAX {
+            continue;
+        }
+        let root = find(&mut family, ix);
+        let unit = *unit_at.entry(root).or_insert_with(|| {
+            out.push(Unit {
+                session: agents[ix].session,
+                task: None,
+                members: Vec::new(),
+                up: None,
+                mission: None,
+            });
+            out.len() - 1
+        });
+        out[unit].members.push(ix);
+        unit_of[ix] = unit;
+    }
+
+    // Which unit each one hangs under: the unit of the card that spawned one of its cards, or the
+    // container of its parent task.
+    let by_task: HashMap<TaskId, usize> = out
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, unit)| Some((unit.task?, ix)))
+        .collect();
+    for ix in 0..out.len() {
+        let spawner = out[ix]
+            .members
+            .iter()
+            .filter_map(|&member| agents[member].parent.as_ref().and_then(|id| index.get(id)))
+            .map(|&parent| unit_of[parent])
+            .chain(out[ix].mission.and_then(|task| by_task.get(&task).copied()))
+            .find(|&above| above != ix && out[above].session == out[ix].session);
+        let Some(above) = spawner else { continue };
+        // An edge that closes a loop is dropped.
+        let mut at = Some(above);
+        let mut steps = 0;
+        while let Some(node) = at
+            && node != ix
+            && steps <= out.len()
+        {
+            at = out[node].up;
+            steps += 1;
+        }
+        if at.is_none() {
+            out[ix].up = Some(above);
+        }
+    }
+    out
+}
+
+/// The groups of units that belong together inside a session: joined by a spawn or by a mission.
+/// Answers a group number per unit.
+fn missions(units: &[Unit]) -> Vec<usize> {
+    let mut group: Vec<usize> = (0..units.len()).collect();
+    let join = |group: &mut Vec<usize>, a: usize, b: usize| {
+        let (a, b) = (find(group, a), find(group, b));
+        if a != b {
+            group[a.max(b)] = a.min(b);
+        }
+    };
+    let mut by_mission: HashMap<(SessionId, TaskId), usize> = HashMap::new();
+    for (ix, unit) in units.iter().enumerate() {
+        if let Some(above) = unit.up {
+            join(&mut group, ix, above);
+        }
+        if let Some(mission) = unit.mission {
+            let first = *by_mission.entry((unit.session, mission)).or_insert(ix);
+            join(&mut group, ix, first);
+        }
+    }
+    (0..units.len()).map(|ix| find(&mut group, ix)).collect()
+}
+
+/// The box a card and its delegates are drawn in, with the card at `at`: the card alone, or the
+/// fence round the ring. `moved` are the delegates a drag put somewhere else.
+fn drawn(
+    at: (f32, f32),
+    slots: &[(f32, f32)],
+    moved: &[(f32, f32)],
+    card: (f32, f32),
+) -> pack::Rect {
+    let subs: Vec<(f32, f32)> = slots
+        .iter()
+        .chain(moved)
+        .map(|slot| (at.0 + slot.0, at.1 + slot.1))
+        .collect();
+    fence(at, &subs).unwrap_or((at.0, at.1, card.0, card.1))
+}
+
+/// The fence a unit is drawn in, from the box round its cards. A container has a label above it.
+fn fenced(hull: pack::Rect, labelled: bool) -> pack::Rect {
+    let label = if labelled { GROUP_LABEL } else { 0.0 };
+    (
+        hull.0 - RING_PAD,
+        hull.1 - RING_PAD - label,
+        hull.2 + RING_PAD * 2.0,
+        hull.3 + RING_PAD * 2.0 + label,
+    )
+}
+
+/// One way to arrange a node: its size, where each of its parts sits, and which shape each part
+/// takes.
+struct Shape {
+    size: (f32, f32),
+    at: Vec<(f32, f32)>,
+    picks: Vec<usize>,
+}
+
+/// One level of the arrangement. A node with `kids` packs them, and a node with none places its
+/// `units` directly.
+struct Node {
+    /// What the level above leaves round this node.
+    margin: f32,
+    units: Vec<usize>,
+    kids: Vec<Node>,
+    shapes: Vec<Shape>,
+}
+
+impl Node {
+    fn leaf(unit: usize, size: (f32, f32)) -> Node {
+        Node {
+            margin: UNIT_MARGIN,
+            units: vec![unit],
+            kids: Vec::new(),
+            shapes: vec![Shape {
+                size,
+                at: vec![(0.0, 0.0)],
+                picks: Vec::new(),
+            }],
+        }
+    }
+
+    /// Units hung under the units that spawned them, in up to five shapes.
+    fn hung(
+        members: &[usize],
+        units: &[Unit],
+        sizes: &[(f32, f32)],
+        margin: f32,
+        aspect: f32,
+    ) -> Node {
+        let local: HashMap<usize, usize> =
+            members.iter().enumerate().map(|(n, &u)| (u, n)).collect();
+        let held: Vec<(f32, f32)> = members.iter().map(|&u| sizes[u]).collect();
+        let mut kids: Vec<Vec<usize>> = vec![Vec::new(); members.len()];
+        let mut roots: Vec<usize> = Vec::new();
+        for (n, &unit) in members.iter().enumerate() {
+            match units[unit].up.and_then(|above| local.get(&above)) {
+                Some(&above) => kids[above].push(n),
+                None => roots.push(n),
+            }
+        }
+        // A tree that grows down in five widths, and one that grows to the right in three
+        // heights. Down is the way a connector reads, so a tree to the right has to fit clearly
+        // better to be taken.
+        let gap = (TASK_GAP, SPAWN_DROP);
+        let down = pack::tree(&held, &kids, &roots, gap, f32::INFINITY, false);
+        let right = pack::tree(
+            &held,
+            &kids,
+            &roots,
+            (SPAWN_DROP, TASK_GAP),
+            f32::INFINITY,
+            true,
+        );
+        let mut tried: Vec<(Packing, f32)> = Vec::new();
+        for part in [0.7f32, 0.5, 0.35, 0.25] {
+            tried.push((
+                pack::tree(&held, &kids, &roots, gap, down.1.0 * part, false),
+                1.0,
+            ));
+        }
+        for part in [0.6f32, 0.35] {
+            let wrap = right.1.1 * part;
+            tried.push((
+                pack::tree(&held, &kids, &roots, (SPAWN_DROP, TASK_GAP), wrap, true),
+                SIDEWAYS_COST,
+            ));
+        }
+        tried.push((down, 1.0));
+        tried.push((right, SIDEWAYS_COST));
+        let mut shapes: Vec<Shape> = Vec::new();
+        for target in targets(aspect, members.len()) {
+            let (best, _) = tried
+                .iter()
+                .min_by(|a, b| {
+                    (pack::cost(a.0.1, target) * a.1).total_cmp(&(pack::cost(b.0.1, target) * b.1))
+                })
+                .expect("eight trees");
+            if !shapes.iter().any(|shape| shape.size == best.1) {
+                shapes.push(Shape {
+                    size: best.1,
+                    at: best.0.clone(),
+                    picks: Vec::new(),
+                });
+            }
+        }
+        Node {
+            margin,
+            units: members.to_vec(),
+            kids: Vec::new(),
+            shapes,
+        }
+    }
+
+    /// Nodes packed against the frame, in up to five shapes. `only` keeps the one shape that
+    /// fits `aspect`, which is what the canvas itself asks for.
+    fn packed(kids: Vec<Node>, margin: f32, aspect: f32, brick: f32, only: bool) -> Node {
+        let wanted = if only {
+            vec![aspect]
+        } else {
+            targets(aspect, kids.len())
+        };
+        let mut shapes: Vec<Shape> = Vec::new();
+        if kids.len() == 1 {
+            // One part: every shape of it is a shape of this node.
+            let pad = kids[0].margin;
+            for (pick, shape) in kids[0].shapes.iter().enumerate() {
+                shapes.push(Shape {
+                    size: (shape.size.0 + pad * 2.0, shape.size.1 + pad * 2.0),
+                    at: vec![(pad, pad)],
+                    picks: vec![pick],
+                });
+            }
+        } else {
+            for target in wanted {
+                let shape = Node::fit(&kids, target, brick);
+                if !shapes.iter().any(|held| held.size == shape.size) {
+                    shapes.push(shape);
+                }
+            }
+        }
+        Node {
+            margin,
+            units: Vec::new(),
+            kids,
+            shapes,
+        }
+    }
+
+    /// The packing of `kids` that fits `target` best, with the shape of each part chosen for it.
+    fn fit(kids: &[Node], target: f32, brick: f32) -> Shape {
+        let pack = |picks: &[usize]| {
+            let sizes: Vec<(f32, f32)> = kids
+                .iter()
+                .zip(picks)
+                .map(|(kid, &pick)| {
+                    let size = kid.shapes[pick].size;
+                    (size.0 + kid.margin * 2.0, size.1 + kid.margin * 2.0)
+                })
+                .collect();
+            pack::pack_fit(&sizes, target, brick)
+        };
+        // Every part starts in the same one of its shapes, once for each shape there is. From each
+        // start, one part at a time takes another shape where the whole then fits better, until a
+        // pass changes nothing. One start alone stops at a long strip with an empty corner.
+        let most = kids.iter().map(|kid| kid.shapes.len()).max().unwrap_or(1);
+        let mut held: Option<(Packing, Vec<usize>)> = None;
+        for start in 0..most {
+            let mut picks: Vec<usize> = kids
+                .iter()
+                .map(|kid| start.min(kid.shapes.len() - 1))
+                .collect();
+            let mut best = pack(&picks);
+            for _ in 0..FIT_PASSES {
+                let mut moved = false;
+                for (ix, kid) in kids.iter().enumerate() {
+                    for alt in 0..kid.shapes.len() {
+                        let was = picks[ix];
+                        if alt == was {
+                            continue;
+                        }
+                        picks[ix] = alt;
+                        let tried = pack(&picks);
+                        if pack::cost(tried.1, target) < pack::cost(best.1, target) * 0.995 {
+                            best = tried;
+                            moved = true;
+                        } else {
+                            picks[ix] = was;
+                        }
+                    }
+                }
+                if !moved {
+                    break;
+                }
+            }
+            // The first start is the shape of the frame itself, so it wins a near tie.
+            if held.as_ref().is_none_or(|(was, _)| {
+                pack::cost(best.1, target) < pack::cost(was.1, target) * 0.995
+            }) {
+                held = Some((best, picks));
+            }
+        }
+        let (best, picks) = held.expect("one start at least");
+        Shape {
+            size: best.1,
+            at: best
+                .0
+                .iter()
+                .zip(kids)
+                .map(|(at, kid)| (at.0 + kid.margin, at.1 + kid.margin))
+                .collect(),
+            picks,
+        }
+    }
+
+    /// Write where every unit under this node sits, with the node's own corner at `origin`.
+    fn settle(&self, pick: usize, origin: (f32, f32), out: &mut [(f32, f32)]) {
+        let shape = &self.shapes[pick];
+        if self.kids.is_empty() {
+            for (unit, at) in self.units.iter().zip(&shape.at) {
+                out[*unit] = (origin.0 + at.0, origin.1 + at.1);
+            }
+            return;
+        }
+        for ((kid, at), pick) in self.kids.iter().zip(&shape.at).zip(&shape.picks) {
+            kid.settle(*pick, (origin.0 + at.0, origin.1 + at.1), out);
+        }
+    }
+}
+
+/// How many times [`Node::fit`] goes over the parts from one start.
+const FIT_PASSES: usize = 3;
+
+/// The frame shapes a group is packed for: the canvas's own, two wider ones and two taller ones.
+/// The level above takes the one that makes the whole fit best.
+fn targets(aspect: f32, parts: usize) -> Vec<f32> {
+    if parts < 2 {
+        vec![aspect]
+    } else {
+        vec![
+            aspect,
+            aspect * 1.6,
+            aspect / 1.6,
+            aspect * 2.6,
+            aspect / 2.6,
+        ]
+    }
+}
+
+/// The values of `keys` in the order they first appear, and the position of each key in them.
+fn ranked<K: PartialEq>(keys: impl Iterator<Item = K>) -> (Vec<K>, Vec<usize>) {
+    let mut seen: Vec<K> = Vec::new();
+    let mut rank: Vec<usize> = Vec::new();
+    for key in keys {
+        let at = seen
+            .iter()
+            .position(|held| *held == key)
+            .unwrap_or_else(|| {
+                seen.push(key);
+                seen.len() - 1
+            });
+        rank.push(at);
+    }
+    (seen, rank)
+}
+
 impl Layout {
-    /// Arrange every session from scratch, reading only the definitions.
-    ///
-    /// Each session is laid out from the same top-left corner, because only one is on screen at a
-    /// time and a session that starts where the last one ended would open scrolled away from its
-    /// own work.
-    ///
-    /// `card` is the plain card size to lay out at and reserve room for — [`CARD_WIDTH`] and
-    /// [`TEAMS_CARD_HEIGHT`] for Teams. The size is an argument rather than a constant read here,
-    /// so one engine lays out any card size its callers draw.
+    /// Arrange everything from scratch for a frame of the usual shape, with no project level.
+    /// [`Self::auto_in`] is the same with both said.
     pub fn auto(
         agents: &[WorkAgent],
         tasks: &[TaskRecord],
@@ -526,35 +985,160 @@ impl Layout {
         rings: &Rings,
         card: (f32, f32),
     ) -> Self {
+        Self::auto_in(agents, tasks, algo, rings, card, &View::default())
+    }
+
+    /// Arrange everything from scratch, reading only the definitions.
+    ///
+    /// The arrangement is solved bottom-up, and every level packs the rigid boxes of the level
+    /// below: a ring fixes a card's box, the cards a unit's, the units a mission's, the missions a
+    /// session's, the sessions a project's, and the projects the canvas. A group is packed for
+    /// five frame shapes, and the level above takes the one that makes the whole canvas fit
+    /// `view`'s frame at the highest zoom. A unit sits under the unit that spawned it.
+    ///
+    /// `card` is the plain card size to lay out at and reserve room for — [`CARD_WIDTH`] and
+    /// [`TEAMS_CARD_HEIGHT`] for Teams. The size is an argument rather than a constant read here,
+    /// so one engine lays out any card size its callers draw.
+    pub fn auto_in(
+        agents: &[WorkAgent],
+        tasks: &[TaskRecord],
+        algo: Algo,
+        rings: &Rings,
+        card: (f32, f32),
+        view: &View,
+    ) -> Self {
         let mut layout = Self::default();
-        let mut sessions: Vec<SessionId> = Vec::new();
-        for session in agents
-            .iter()
-            .map(|a| a.session)
-            .chain(tasks.iter().filter_map(|t| t.session))
-        {
-            if !sessions.contains(&session) {
-                sessions.push(session);
+        let aspect = view.shape();
+        let ring = algo.ring();
+        let defs = units(agents, tasks);
+
+        // The cards of each unit, and the fence they are drawn in.
+        let mut insides: Vec<Contents> = Vec::with_capacity(defs.len());
+        let mut fences: Vec<pack::Rect> = Vec::with_capacity(defs.len());
+        for unit in &defs {
+            let members: Vec<&WorkAgent> = unit.members.iter().map(|&ix| &agents[ix]).collect();
+            let inside = algo.inside_of(&members, rings, card, aspect);
+            let boxes: Vec<pack::Rect> = inside
+                .cards
+                .iter()
+                .map(|(id, at)| drawn(*at, &ring(rings.get(id).copied().unwrap_or(0)), &[], card))
+                .collect();
+            fences.push(fenced(union(&boxes), unit.task.is_some()));
+            insides.push(inside);
+        }
+        let sizes: Vec<(f32, f32)> = fences.iter().map(|rect| (rect.2, rect.3)).collect();
+
+        // The levels above the unit: mission, session, project, canvas.
+        let spread = algo.spread();
+        let brick = algo.brick(card);
+        let group = missions(&defs);
+        let (sessions, session_of) = ranked(defs.iter().map(|unit| unit.session));
+        let (projects, project_of) = ranked(sessions.iter().map(|id| view.project_of(*id)));
+        let mut project_nodes: Vec<Vec<Node>> = projects.iter().map(|_| Vec::new()).collect();
+        for (session, _) in sessions.iter().enumerate() {
+            let held: Vec<usize> = (0..defs.len())
+                .filter(|&ix| session_of[ix] == session)
+                .collect();
+            let (roots, rank) = ranked(held.iter().map(|&ix| group[ix]));
+            let mut parts: Vec<Node> = Vec::with_capacity(roots.len());
+            for mission in 0..roots.len() {
+                let members: Vec<usize> = held
+                    .iter()
+                    .zip(&rank)
+                    .filter(|(_, at)| **at == mission)
+                    .map(|(ix, _)| *ix)
+                    .collect();
+                let margin = UNIT_MARGIN + MISSION_MARGIN * spread;
+                parts.push(if members.len() == 1 {
+                    Node::leaf(members[0], sizes[members[0]])
+                } else if members.iter().any(|&ix| defs[ix].up.is_some()) {
+                    Node::hung(&members, &defs, &sizes, margin, aspect)
+                } else {
+                    let leaves = members
+                        .iter()
+                        .map(|&ix| Node::leaf(ix, sizes[ix]))
+                        .collect();
+                    Node::packed(leaves, margin - UNIT_MARGIN, aspect, brick, false)
+                });
+            }
+            project_nodes[project_of[session]].push(Node::packed(
+                parts,
+                SESSION_MARGIN * spread,
+                aspect,
+                brick,
+                false,
+            ));
+        }
+        let several = project_nodes.len() > 1;
+        let mut tops: Vec<Node> = Vec::new();
+        for nodes in project_nodes {
+            if several {
+                tops.push(Node::packed(
+                    nodes,
+                    PROJECT_MARGIN * spread,
+                    aspect,
+                    brick,
+                    false,
+                ));
+            } else {
+                tops.extend(nodes);
             }
         }
-        // Sessions stack, each starting below the one before it. They used to be laid out from
-        // the same origin, which was invisible while the canvas drew one at a time and is a pile
-        // the moment it draws them all.
-        let mut y = LAYOUT_MARGIN;
-        for session in sessions {
-            y = layout.arrange(session, y, agents, tasks, algo, rings, card);
+        let canvas = Node::packed(tops, 0.0, aspect, brick, true);
+
+        let mut at = vec![(0.0f32, 0.0f32); defs.len()];
+        if !canvas.shapes.is_empty() {
+            canvas.settle(0, (0.0, 0.0), &mut at);
+        }
+        // The first fence starts at the margin, whatever the margins of the levels came to.
+        let left = at.iter().map(|spot| spot.0).fold(f32::INFINITY, f32::min);
+        let top = at.iter().map(|spot| spot.1).fold(f32::INFINITY, f32::min);
+        for (ix, unit) in defs.iter().enumerate() {
+            // Where the frame of the unit's cards is: the fence's corner, less where the fence
+            // starts in that frame.
+            let frame = (
+                at[ix].0 - left + LAYOUT_MARGIN - fences[ix].0,
+                at[ix].1 - top + LAYOUT_MARGIN - fences[ix].1,
+            );
+            if let Some(task) = unit.task {
+                layout.tasks.insert(task, frame);
+            }
+            for (id, offset) in &insides[ix].cards {
+                let Some(agent) = agents.iter().find(|agent| agent.id == *id) else {
+                    continue;
+                };
+                layout.put_card(agent, (frame.0 + offset.0, frame.1 + offset.1));
+            }
+        }
+
+        // A container with nothing in it is not drawn, so it takes no room — but it still gets an
+        // origin, because a card dropped into it needs a frame to hang off.
+        for task in tasks {
+            if layout.tasks.contains_key(&task.id) {
+                continue;
+            }
+            let corner = defs
+                .iter()
+                .enumerate()
+                .filter(|(_, unit)| Some(unit.session) == task.session)
+                .map(|(ix, _)| (at[ix].0 - left, at[ix].1 - top))
+                .fold(None, |best: Option<(f32, f32)>, spot| match best {
+                    Some(held) => Some((held.0.min(spot.0), held.1.min(spot.1))),
+                    None => Some(spot),
+                })
+                .unwrap_or((0.0, 0.0));
+            layout.tasks.insert(
+                task.id,
+                (
+                    corner.0 + LAYOUT_MARGIN + GROUP_PAD,
+                    corner.1 + LAYOUT_MARGIN + GROUP_PAD + GROUP_LABEL,
+                ),
+            );
         }
         layout
     }
 
-    /// Give anything the arrangement has never seen a place of its own, without moving what is
-    /// already placed. `auto` is the whole arrangement recomputed and discards every hand-placed
-    /// position, which is why only `tidy` may call it; this is what an arriving card gets.
-    ///
-    /// The place it gets is the one `auto` would have given it, taken from a tidy arrangement of
-    /// everything and adopted for the unseen keys alone — so a new task takes the next container
-    /// slot in the same order the chosen arrangement would have used, and a new agent the next
-    /// offset inside its task, with no second geometry to keep in step with the first.
+    /// [`Self::place_new_in`] for a frame of the usual shape, with no project level.
     pub fn place_new(
         &mut self,
         agents: &[WorkAgent],
@@ -563,13 +1147,421 @@ impl Layout {
         rings: &Rings,
         card: (f32, f32),
     ) {
-        let tidy = Self::auto(agents, tasks, algo, rings, card);
+        self.place_new_in(agents, tasks, algo, rings, card, &View::default());
+    }
+
+    /// Give anything the arrangement has never seen a place of its own, in free room near its
+    /// relatives. `auto` is the whole arrangement recomputed and discards every hand-placed
+    /// position, which is why only a tidy may call it. This is what an arriving card gets.
+    ///
+    /// What is already placed is read where it really is, hand-placed positions included, and it
+    /// does not move while the arrival fits. A new card in a placed unit goes under the card that
+    /// spawned it. A new unit, and a whole new mission, session or project, is arranged the way a
+    /// tidy arranges it and put down as one piece next to the group it belongs to. Then
+    /// [`Self::make_room`] runs, because a unit that got a card may have grown into its neighbour.
+    pub fn place_new_in(
+        &mut self,
+        agents: &[WorkAgent],
+        tasks: &[TaskRecord],
+        algo: Algo,
+        rings: &Rings,
+        card: (f32, f32),
+        view: &View,
+    ) {
+        // A card that the host filed under another task arrives in that task. Its old offset is
+        // from the corner of another container.
+        for agent in agents {
+            if self
+                .homes
+                .get(&agent.id)
+                .is_some_and(|home| *home != agent.task)
+            {
+                self.agents.remove(&agent.id);
+                self.homes.remove(&agent.id);
+            }
+        }
+        let tidy = Self::auto_in(agents, tasks, algo, rings, card, view);
+        let defs = units(agents, tasks);
+        let placed = |layout: &Self, unit: &Unit| {
+            unit.members
+                .iter()
+                .any(|&ix| layout.agents.contains_key(&agents[ix].id))
+        };
+        if !defs.iter().any(|unit| placed(self, unit)) {
+            // Nothing is on the canvas: the tidy arrangement is the arrangement.
+            self.tasks.extend(tidy.tasks);
+            self.agents.extend(tidy.agents);
+            self.homes.extend(tidy.homes);
+            return;
+        }
+        let aspect = view.shape();
+        let ring = algo.ring();
+
+        // A new card in a unit that is on the canvas.
+        let old: Vec<bool> = defs.iter().map(|unit| placed(self, unit)).collect();
+        let mut arrived = old.iter().any(|old| !old);
+        for (at, (unit, _)) in defs
+            .iter()
+            .zip(&old)
+            .enumerate()
+            .filter(|(_, (_, old))| **old)
+        {
+            for &ix in &unit.members {
+                if !self.agents.contains_key(&agents[ix].id) {
+                    // The fences of the other units: the card takes room that is clear of them
+                    // where the unit has some, so its unit does not grow into a neighbour.
+                    let others: Vec<pack::Rect> = defs
+                        .iter()
+                        .enumerate()
+                        .filter(|(other, _)| *other != at)
+                        .filter_map(|(_, other)| self.unit_rect(other, agents, rings, ring, card))
+                        .collect();
+                    self.seat(ix, unit, &others, agents, rings, ring, card, aspect);
+                    arrived = true;
+                }
+            }
+        }
+
+        // The new units, gathered into the largest groups that are new as a whole.
+        let group = missions(&defs);
+        let (_, session_of) = ranked(defs.iter().map(|unit| unit.session));
+        let (_, project_of) = ranked(defs.iter().map(|unit| view.project_of(unit.session)));
+        let keys: Vec<[usize; 3]> = (0..defs.len())
+            .map(|ix| [project_of[ix], session_of[ix], group[ix]])
+            .collect();
+        // How many levels of keys a unit shares with something on the canvas.
+        let shared = |ix: usize, old: &[bool]| {
+            (0..defs.len())
+                .filter(|&other| old[other])
+                .map(|other| {
+                    (0..3)
+                        .take_while(|&l| keys[ix][l] == keys[other][l])
+                        .count()
+                })
+                .max()
+                .unwrap_or(0)
+        };
+        let mut real: Vec<Option<pack::Rect>> = defs
+            .iter()
+            .zip(&old)
+            .map(|(unit, old)| {
+                old.then(|| self.unit_rect(unit, agents, rings, ring, card))
+                    .flatten()
+            })
+            .collect();
+        let was = old.clone();
+        let mut done = old;
+        for first in 0..defs.len() {
+            if done[first] {
+                continue;
+            }
+            let depth = shared(first, &was);
+            // The piece is the whole new group one level under what is shared: a project, a
+            // session or a mission. A new unit of a mission that is on the canvas goes alone.
+            let batch: Vec<usize> = (first..defs.len())
+                .filter(|&ix| !done[ix])
+                .filter(|&ix| match depth {
+                    3 => ix == first,
+                    _ => keys[ix][..=depth] == keys[first][..=depth],
+                })
+                .collect();
+            let rects: Vec<pack::Rect> = batch
+                .iter()
+                .filter_map(|&ix| tidy.unit_rect(&defs[ix], agents, rings, ring, card))
+                .collect();
+            let hull = union(&rects);
+
+            let level = |other: usize| {
+                (0..3)
+                    .take_while(|&l| keys[first][l] == keys[other][l])
+                    .count()
+            };
+            let blocks: Vec<pack::Block> = (0..defs.len())
+                .filter_map(|other| {
+                    Some(pack::Block {
+                        rect: real[other]?,
+                        gap: [
+                            2.0 * (UNIT_MARGIN + SESSION_MARGIN + PROJECT_MARGIN),
+                            2.0 * (UNIT_MARGIN + SESSION_MARGIN),
+                            2.0 * UNIT_MARGIN + MISSION_MARGIN,
+                            2.0 * UNIT_MARGIN,
+                        ][level(other)],
+                    })
+                })
+                .collect();
+            let everything: Vec<pack::Rect> = real.iter().flatten().copied().collect();
+            let kin: Vec<pack::Rect> = (0..defs.len())
+                .filter(|&other| level(other) >= depth)
+                .filter_map(|other| real[other])
+                .collect();
+            // The unit this one hangs under, where it is on the canvas: the place is under it.
+            let above = (batch.len() == 1)
+                .then(|| defs[first].up.and_then(|up| real[up]))
+                .flatten();
+            let wish = pack::Wish {
+                size: (hull.2, hull.3),
+                near: above.or((!kin.is_empty()).then(|| union(&kin))),
+                ideal: above.map(|up| (up.0 + (up.2 - hull.2) / 2.0, up.1 + up.3 + SPAWN_DROP)),
+                canvas: union(&everything),
+                aspect,
+                grow: 1.5,
+            };
+            // The regions of the other groups, one level at a time: the piece and its own group
+            // together stay out of them, so a project does not grow into another one.
+            let regions: Vec<(pack::Rect, Vec<pack::Rect>)> = (1..=2usize)
+                .map(|l| {
+                    let own: Vec<pack::Rect> = (0..defs.len())
+                        .filter(|&other| level(other) >= l)
+                        .filter_map(|other| real[other])
+                        .collect();
+                    let (_, rank) = ranked((0..defs.len()).map(|other| keys[other][..l].to_vec()));
+                    let mut others: HashMap<usize, Vec<pack::Rect>> = HashMap::new();
+                    for other in 0..defs.len() {
+                        if level(other) == l - 1
+                            && let Some(rect) = real[other]
+                        {
+                            others.entry(rank[other]).or_default().push(rect);
+                        }
+                    }
+                    (
+                        union(&own),
+                        others.values().map(|rects| union(rects)).collect(),
+                    )
+                })
+                .collect();
+            let spot = pack::find_spot(&wish, &blocks, |rect| {
+                regions.iter().all(|(own, others)| {
+                    let grown = if own.2 > 0.0 {
+                        union(&[*own, rect])
+                    } else {
+                        rect
+                    };
+                    others
+                        .iter()
+                        .all(|other| !pack::near(grown, *other, UNIT_ROOM))
+                })
+            });
+
+            let by = (spot.0 - hull.0, spot.1 - hull.1);
+            for &ix in &batch {
+                let unit = &defs[ix];
+                if let Some(task) = unit.task {
+                    let origin = tidy.task_origin(task);
+                    self.tasks.insert(task, (origin.0 + by.0, origin.1 + by.1));
+                }
+                for &member in &unit.members {
+                    let at = tidy.at(&agents[member]);
+                    self.put_card(&agents[member], (at.0 + by.0, at.1 + by.1));
+                }
+                real[ix] = self.unit_rect(unit, agents, rings, ring, card);
+                done[ix] = true;
+            }
+        }
+
+        // A container nobody is in yet still gets the frame a tidy gives it.
         for (task, origin) in tidy.tasks {
             self.tasks.entry(task).or_insert(origin);
         }
-        for (agent, offset) in tidy.agents {
-            self.agents.entry(agent).or_insert(offset);
+        // With no arrival nothing grew, and what is on the canvas stays as it was put.
+        if arrived {
+            self.make_room(agents, tasks, algo, rings, card, view);
         }
+    }
+
+    /// Give boxes that grew into each other their room back. Answers whether anything moved.
+    ///
+    /// A ring grows after the cards are placed, and a container grows when a card arrives. First
+    /// the cards of one unit are pushed apart, then the units. A clash of two units of one session
+    /// moves one unit. A clash across two sessions moves a whole session, and a clash across two
+    /// projects a whole project, so a group keeps its shape. Everything moves right or down only,
+    /// by the least that clears the clash, so neighbours keep their order. With no clash nothing
+    /// moves, hand-placed cards included.
+    pub fn make_room(
+        &mut self,
+        agents: &[WorkAgent],
+        tasks: &[TaskRecord],
+        algo: Algo,
+        rings: &Rings,
+        card: (f32, f32),
+        view: &View,
+    ) -> bool {
+        let defs = units(agents, tasks);
+        let ring = algo.ring();
+        let mut moved = false;
+
+        for unit in &defs {
+            let held: Vec<usize> = unit
+                .members
+                .iter()
+                .copied()
+                .filter(|&ix| self.agents.contains_key(&agents[ix].id))
+                .collect();
+            if held.len() < 2 {
+                continue;
+            }
+            let was: Vec<pack::Rect> = held
+                .iter()
+                .map(|&ix| self.card_rect(&agents[ix], rings, ring, card))
+                .collect();
+            let mut now = was.clone();
+            let keys = vec![[0u64; 0]; held.len()];
+            if !pack::separate(&mut now, &keys, &[CARD_ROOM], None) {
+                continue;
+            }
+            moved = true;
+            for ((&ix, was), now) in held.iter().zip(&was).zip(&now) {
+                let at = self.at(&agents[ix]);
+                self.put_card(&agents[ix], (at.0 + now.0 - was.0, at.1 + now.1 - was.1));
+            }
+        }
+
+        let (_, session_of) = ranked(defs.iter().map(|unit| unit.session));
+        let (_, project_of) = ranked(defs.iter().map(|unit| view.project_of(unit.session)));
+        let held: Vec<(usize, pack::Rect)> = defs
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, unit)| Some((ix, self.unit_rect(unit, agents, rings, ring, card)?)))
+            .collect();
+        let mut now: Vec<pack::Rect> = held.iter().map(|(_, rect)| *rect).collect();
+        let keys: Vec<[u64; 2]> = held
+            .iter()
+            .map(|(ix, _)| [project_of[*ix] as u64, session_of[*ix] as u64])
+            .collect();
+        if pack::separate(
+            &mut now,
+            &keys,
+            &[PROJECT_ROOM, SESSION_ROOM, UNIT_ROOM],
+            Some(view.shape()),
+        ) {
+            moved = true;
+            for ((ix, was), now) in held.iter().zip(&now) {
+                let by = (now.0 - was.0, now.1 - was.1);
+                if by == (0.0, 0.0) {
+                    continue;
+                }
+                let unit = &defs[*ix];
+                match unit.task {
+                    // The cards of a container hang off its origin, so the origin is all that moves.
+                    Some(task) => {
+                        let origin = self.task_origin(task);
+                        self.tasks.insert(task, (origin.0 + by.0, origin.1 + by.1));
+                    }
+                    None => {
+                        for &member in &unit.members {
+                            if let Some(at) = self.agents.get_mut(&agents[member].id) {
+                                *at = (at.0 + by.0, at.1 + by.1);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        moved
+    }
+
+    /// Put one new card into a unit that is on the canvas: under the card that spawned it where
+    /// that is free, or in the nearest free room beside the unit's cards.
+    #[allow(clippy::too_many_arguments)] // The arguments are independent inputs of one draw.
+    fn seat(
+        &mut self,
+        ix: usize,
+        unit: &Unit,
+        others: &[pack::Rect],
+        agents: &[WorkAgent],
+        rings: &Rings,
+        ring: RingFn,
+        card: (f32, f32),
+        aspect: f32,
+    ) {
+        let agent = &agents[ix];
+        let rect_of =
+            |layout: &Self, member: usize| layout.card_rect(&agents[member], rings, ring, card);
+        let count = rings.get(&agent.id).copied().unwrap_or(0);
+        // The room the card takes, measured with the card at the origin.
+        let own = drawn((0.0, 0.0), &ring(count), &[], card);
+        let held: Vec<(usize, pack::Rect)> = unit
+            .members
+            .iter()
+            .filter(|&&member| self.agents.contains_key(&agents[member].id))
+            .map(|&member| (member, rect_of(self, member)))
+            .collect();
+        let gap = CARD_GAP_Y;
+        let blocks: Vec<pack::Block> = held
+            .iter()
+            .map(|(_, rect)| pack::Block { rect: *rect, gap })
+            .collect();
+        let rects: Vec<pack::Rect> = held.iter().map(|(_, rect)| *rect).collect();
+        let above = held
+            .iter()
+            .find(|(member, _)| Some(agents[*member].id) == agent.parent)
+            .map(|(_, rect)| *rect);
+        let wish = pack::Wish {
+            size: (own.2, own.3),
+            near: above.or(Some(union(&rects))),
+            ideal: above.map(|up| (up.0 + (up.2 - own.2) / 2.0, up.1 + up.3 + CARD_GAP_Y)),
+            canvas: union(&rects),
+            aspect,
+            // Under its spawner first: the shape of the unit matters less than the connector.
+            grow: 0.25,
+        };
+        let labelled = unit.task.is_some();
+        let spot = pack::find_spot(&wish, &blocks, |rect| {
+            let fence = fenced(rect, labelled);
+            !others
+                .iter()
+                .any(|other| pack::near(fence, *other, SESSION_ROOM))
+        });
+        self.put_card(agent, (spot.0 - own.0, spot.1 - own.1));
+    }
+
+    /// Put a card at a point on the canvas, whatever frame it hangs off.
+    fn put_card(&mut self, agent: &WorkAgent, at: (f32, f32)) {
+        let origin = agent
+            .task
+            .map(|task| self.task_origin(task))
+            .unwrap_or((0.0, 0.0));
+        self.file_agent(agent.id, agent.task, (at.0 - origin.0, at.1 - origin.1));
+    }
+
+    /// The box one card and its delegates are drawn in, where the card is now.
+    ///
+    /// The delegates a drag moved are read from their offsets. Which of the ring's slots they
+    /// left is not known here, so the slots count too and the box can be a little too large.
+    fn card_rect(
+        &self,
+        agent: &WorkAgent,
+        rings: &Rings,
+        ring: RingFn,
+        card: (f32, f32),
+    ) -> pack::Rect {
+        let count = rings.get(&agent.id).copied().unwrap_or(0);
+        let moved: Vec<(f32, f32)> = if count == 0 {
+            Vec::new()
+        } else {
+            self.subs
+                .get(&agent.id)
+                .map(|subs| subs.values().copied().collect())
+                .unwrap_or_default()
+        };
+        drawn(self.at(agent), &ring(count), &moved, card)
+    }
+
+    /// The fence a unit is drawn in, from where its placed cards are. `None` with none placed.
+    fn unit_rect(
+        &self,
+        unit: &Unit,
+        agents: &[WorkAgent],
+        rings: &Rings,
+        ring: RingFn,
+        card: (f32, f32),
+    ) -> Option<pack::Rect> {
+        let boxes: Vec<pack::Rect> = unit
+            .members
+            .iter()
+            .filter(|&&ix| self.agents.contains_key(&agents[ix].id))
+            .map(|&ix| self.card_rect(&agents[ix], rings, ring, card))
+            .collect();
+        (!boxes.is_empty()).then(|| fenced(union(&boxes), unit.task.is_some()))
     }
 
     pub fn task_origin(&self, task: TaskId) -> (f32, f32) {
@@ -602,6 +1594,13 @@ impl Layout {
         self.agents.insert(agent, offset);
     }
 
+    /// Put a card at an offset inside a task, or at a point on the canvas for `None`. What a drop
+    /// into a container calls: the record names the new task only after the host confirms it.
+    pub fn file_agent(&mut self, agent: AgentId, task: Option<TaskId>, offset: (f32, f32)) {
+        self.agents.insert(agent, offset);
+        self.homes.insert(agent, task);
+    }
+
     /// A delegate's offset inside its parent card, where it has been given one. `None` is a
     /// delegate nobody has moved, which draws in the slot [`sub_slot`] gives it.
     pub fn sub_offset(&self, agent: AgentId, sub: &str) -> Option<(f32, f32)> {
@@ -610,111 +1609,6 @@ impl Layout {
 
     pub fn place_sub(&mut self, agent: AgentId, sub: String, offset: (f32, f32)) {
         self.subs.entry(agent).or_default().insert(sub, offset);
-    }
-
-    /// One session: the agents nobody gave work to along the top, then the containers underneath,
-    /// packed the way `algo` asks for. Lay it out starting at `top`, and answer the `y` the next
-    /// session starts at.
-    #[allow(clippy::too_many_arguments)] // The arguments are independent inputs of one draw.
-    fn arrange(
-        &mut self,
-        session: SessionId,
-        top: f32,
-        agents: &[WorkAgent],
-        tasks: &[TaskRecord],
-        algo: Algo,
-        rings: &Rings,
-        card: (f32, f32),
-    ) -> f32 {
-        let mut y = top;
-
-        // An agent with no task is usually the one handing work out, so it goes above the
-        // containers rather than below them: a connector that runs down into a box reads better
-        // than one that climbs out of the bottom of the graph. They are stacked rather than merely
-        // laid in a row, because the set can be a spawn tree of its own — and stacked whichever
-        // arrangement is chosen, because this block is the frame the session hangs off.
-        let loose: Vec<&WorkAgent> = agents
-            .iter()
-            .filter(|a| a.session == session && a.task.is_none())
-            .collect();
-        // Stacked whichever arrangement is chosen, because this block is the frame the session
-        // hangs off — but it wears the arrangement's own ring, so a delegate up here is the shape
-        // the packers below reserved for.
-        //
-        // The row is folded to the arrangement's own `target`, the same fold a container's own
-        // cards get from `stack_aspect`: left unfolded, a session with several top-level
-        // coordinators drew one unbroken row that only grew rightward.
-        let Contents { cards, height, .. } =
-            stack_aspect(&loose, rings, algo.ring(), algo.target(), card);
-        if !cards.is_empty() {
-            for (agent, offset) in cards {
-                self.agents
-                    .insert(agent, (LAYOUT_MARGIN + offset.0, y + offset.1));
-            }
-            y += height + TASK_GAP;
-        }
-
-        // Bottom-up: pack the cards inside each container first, because that is what fixes the
-        // box the session-level packer is then free to treat as rigid.
-        let boxes: Vec<&TaskRecord> = tasks
-            .iter()
-            .filter(|t| t.session == Some(session))
-            .collect();
-        let contents: Vec<Contents> = boxes
-            .iter()
-            .map(|t| algo.inside(t.id, agents, rings, card))
-            .collect();
-        let sizes: Vec<(f32, f32)> = contents
-            .iter()
-            .map(|c| {
-                if c.cards.is_empty() {
-                    (0.0, 0.0)
-                } else {
-                    (
-                        c.width + GROUP_PAD * 2.0,
-                        c.height + GROUP_PAD * 2.0 + GROUP_LABEL,
-                    )
-                }
-            })
-            .collect();
-
-        // Only the arrangements that read it pay for working it out, and the rest are handed the
-        // all-`None` relation they have always had.
-        let parents = if algo.forest() {
-            task_forest(&boxes, agents)
-        } else {
-            vec![None; boxes.len()]
-        };
-        let target = algo.target();
-
-        let (at, extent) = match algo {
-            Algo::Radial => without_empties(&sizes, |kept| pack_best(kept, TASK_GAP, target, true)),
-            Algo::Multiradial | Algo::Spider | Algo::Hex | Algo::Islands => {
-                shapes::pack_islands(&sizes, &parents, target)
-            }
-        };
-
-        for (ix, task) in boxes.iter().enumerate() {
-            // A container with nothing in it is not drawn, so it takes no room — but it still gets
-            // an origin, because a card dropped into it needs a frame to hang off.
-            self.tasks.insert(
-                task.id,
-                (
-                    LAYOUT_MARGIN + at[ix].0 + GROUP_PAD,
-                    y + at[ix].1 + GROUP_PAD + GROUP_LABEL,
-                ),
-            );
-            for (agent, offset) in &contents[ix].cards {
-                self.agents.insert(*agent, *offset);
-            }
-        }
-
-        // Past the last row this session drew, so the next session clears it. A session that drew
-        // nothing at all leaves `y` where it found it and costs no gap.
-        if extent.1 > 0.0 {
-            y += extent.1 + TASK_GAP;
-        }
-        y
     }
 }
 
@@ -837,8 +1731,7 @@ impl Boxes {
 
 /// The same depth rows, folded to the shape of the screen rather than to a square.
 ///
-/// The wrap [`Algo::Packed`] uses aims at a square, because nothing told it the viewport is a
-/// rectangle. This one is told, by [`Algo::target`].
+/// `target` is the shape to fold to, width over height.
 fn stack_aspect(
     members: &[&WorkAgent],
     rings: &Rings,
@@ -945,7 +1838,7 @@ fn depth_of(agent: AgentId, parents: &HashMap<AgentId, AgentId>) -> usize {
 /// always grows the box more than another row does. `commit` charges a slot for the **height** it
 /// costs against the width already chosen, which is what makes sweeping widths in [`pack_best`]
 /// mean anything. The four original arrangements never pass it.
-fn pack_skyline_in(sizes: &[(f32, f32)], width: f32, gap: f32, commit: bool) -> Packing {
+pub(super) fn pack_skyline_in(sizes: &[(f32, f32)], width: f32, gap: f32, commit: bool) -> Packing {
     let mut order: Vec<usize> = (0..sizes.len()).collect();
     order.sort_by(|&a, &b| {
         longest(sizes[b])
@@ -1110,58 +2003,6 @@ pub fn without_empties(
     (at, extent)
 }
 
-/// The parent relation over the containers that are drawn, renumbered to match what
-/// [`without_empties`] passes the packer. An empty container is never a parent — a parent is a
-/// container holding the card somebody answers to — so nothing is lost by dropping it.
-pub fn remap(sizes: &[(f32, f32)], parents: &[Option<usize>]) -> Vec<Option<usize>> {
-    let mut dense = vec![None; sizes.len()];
-    let mut next = 0usize;
-    for ix in 0..sizes.len() {
-        if sizes[ix].0 > 0.0 || sizes[ix].1 > 0.0 {
-            dense[ix] = Some(next);
-            next += 1;
-        }
-    }
-    (0..sizes.len())
-        .filter(|&ix| dense[ix].is_some())
-        .map(|ix| parents[ix].and_then(|up| dense[up]))
-        .collect()
-}
-
-/// Which container hangs under which.
-///
-/// A container's root cards answer to somebody outside it, and whatever container holds that
-/// somebody is this one's parent. A parent with no task of its own — the loose block along the top
-/// — leaves the container a root, because that block is the frame the whole session already hangs
-/// off and drawing a second one under it would say the same thing twice.
-fn task_forest(tasks: &[&TaskRecord], agents: &[WorkAgent]) -> Vec<Option<usize>> {
-    let mut parents = vec![None; tasks.len()];
-    for (ix, task) in tasks.iter().enumerate() {
-        let members: Vec<&WorkAgent> = agents.iter().filter(|a| a.task == Some(task.id)).collect();
-        for member in &members {
-            let Some(spawner) = member.parent else {
-                continue;
-            };
-            // A card answering to one in the same container is not a root of it.
-            if members.iter().any(|m| m.id == spawner) {
-                continue;
-            }
-            let above = agents
-                .iter()
-                .find(|a| a.id == spawner)
-                .and_then(|a| a.task)
-                .and_then(|task| tasks.iter().position(|t| t.id == task));
-            if let Some(above) = above
-                && above != ix
-            {
-                parents[ix] = Some(above);
-                break;
-            }
-        }
-    }
-    parents
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1283,11 +2124,11 @@ mod tests {
         );
     }
 
-    /// The loose block is the frame a session hangs off, whichever arrangement is chosen: it stays
-    /// above the containers, and every arrangement puts a container clear of the block and of every
-    /// other container.
+    /// A unit sits under the unit that spawned it, whichever arrangement is chosen: the card
+    /// outside every container is above the container it spawned into, and that container is above
+    /// the one its own card spawned into.
     #[test]
-    fn every_arrangement_clears_the_loose_block() {
+    fn every_arrangement_hangs_a_unit_under_its_spawner() {
         let session = SessionId::generate();
         let first = TaskId::generate();
         let second = TaskId::generate();
@@ -1306,18 +2147,15 @@ mod tests {
                 (CARD_WIDTH, CARD_HEIGHT),
             );
             let at = layout.at(&boss);
-            assert_eq!(at, (LAYOUT_MARGIN, LAYOUT_MARGIN), "{}", algo.label());
-            for card in [&one, &two] {
-                assert!(
-                    layout.at(card).1 >= at.1 + CARD_HEIGHT,
-                    "{} draws a container under the loose block",
-                    algo.label()
-                );
-            }
-            assert_ne!(
-                layout.task_origin(first),
-                layout.task_origin(second),
-                "{} keeps its containers apart",
+            assert_eq!(at.1, LAYOUT_MARGIN + RING_PAD, "{}", algo.label());
+            assert!(
+                layout.at(&one).1 >= at.1 + CARD_HEIGHT + SPAWN_DROP,
+                "{} draws a container beside its spawner",
+                algo.label()
+            );
+            assert!(
+                layout.at(&two).1 >= layout.at(&one).1 + CARD_HEIGHT + SPAWN_DROP,
+                "{} draws the second container beside the first",
                 algo.label()
             );
         }
@@ -1350,9 +2188,10 @@ mod tests {
         }
     }
 
-    /// The forest hangs a container under the one holding whoever spawned its cards.
+    /// A container hangs under the one holding whoever spawned its cards, and under the container
+    /// of its parent task. Tasks with one parent are one mission, with or without that parent.
     #[test]
-    fn a_forest_hangs_a_container_under_its_spawner() {
+    fn units_know_their_spawner_and_their_mission() {
         let session = SessionId::generate();
         let up = TaskId::generate();
         let down = TaskId::generate();
@@ -1360,9 +2199,25 @@ mod tests {
         let worker = agent(session, Some(down), Some(lead.id));
         let agents = [lead.clone(), worker.clone()];
         let tasks = [task(up, session), task(down, session)];
+        let found = units(&agents, &tasks);
+        assert_eq!(
+            found.iter().map(|unit| unit.up).collect::<Vec<_>>(),
+            vec![None, Some(0)]
+        );
 
-        let parents = task_forest(&tasks.iter().collect::<Vec<_>>(), &agents);
-        assert_eq!(parents, vec![None, Some(0)]);
+        let mission = TaskId::generate();
+        let (mut a, mut b) = (task(up, session), task(down, session));
+        a.parent = Some(mission);
+        b.parent = Some(mission);
+        let agents = [
+            agent(session, Some(up), None),
+            agent(session, Some(down), None),
+            agent(session, None, None),
+        ];
+        let found = units(&agents, &[a, b]);
+        let groups = missions(&found);
+        assert_eq!(groups[0], groups[1], "one mission");
+        assert_ne!(groups[0], groups[2], "and the card outside it is not in it");
     }
 
     /// A settings file naming an arrangement this build removed still loads, on Radial.
@@ -1403,16 +2258,17 @@ mod tests {
         let job = TaskId::generate();
         let lead = agent(session, Some(job), None);
         let worker = agent(session, Some(job), Some(lead.id));
-        let members = vec![lead.clone(), worker.clone()];
+        let members = [lead.clone(), worker.clone()];
 
         // Rings are drawn only by Teams (`ring_drop`, `sub_slot` and friends read
         // `TEAMS_CARD_HEIGHT`, never the plain `CARD_HEIGHT`), so this is the one
         // internal test that has to pass Teams' own card size — [`ring_drop`]'s expectation is
         // measured off it.
         let card = (CARD_WIDTH, TEAMS_CARD_HEIGHT);
-        let bare = Algo::Islands.inside(job, &members, &Rings::new(), card);
+        let members: Vec<&WorkAgent> = members.iter().collect();
+        let bare = Algo::Islands.inside_of(&members, &Rings::new(), card, VIEW_ASPECT);
         let rings: Rings = [(lead.id, 3usize)].into_iter().collect();
-        let ringed = Algo::Islands.inside(job, &members, &rings, card);
+        let ringed = Algo::Islands.inside_of(&members, &rings, card, VIEW_ASPECT);
 
         let row_of = |contents: &Contents, id: AgentId| {
             contents
@@ -1423,7 +2279,12 @@ mod tests {
                 .1
                 .1
         };
-        assert_eq!(row_of(&bare, lead.id), row_of(&ringed, lead.id));
+        assert_eq!(row_of(&bare, lead.id), 0.0);
+        assert_eq!(
+            row_of(&ringed, lead.id),
+            RING_PAD,
+            "a ringed card sits a pad inside its fence"
+        );
         assert!(
             row_of(&ringed, worker.id) - row_of(&bare, worker.id) >= ring_drop(3) - EPS,
             "the row under a card with three delegates is pushed clear of its fence"

@@ -300,7 +300,7 @@ fn toolbar(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement {
             IconName::Maximize,
             "Fit to window",
             false,
-            cx.listener(|this, _, _, cx| this.reset_teams_zoom(cx)),
+            cx.listener(|this, _, _, cx| this.fit_teams(cx)),
         ))
         .item(
             StripItem::button(

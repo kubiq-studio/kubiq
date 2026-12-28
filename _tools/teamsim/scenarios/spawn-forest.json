@@ -1,0 +1,51 @@
+{
+  "format": "kubiq.teamsim/1",
+  "name": "spawn-forest",
+  "note": "free coordinators that spawn into containers, containers that spawn containers",
+  "viewport": {"w": 1440, "h": 800},
+  "sessions": [
+    {"id": "s1", "name": "forest 1", "branch": "feat/forest-1", "worktree": false, "project": "project-1"},
+    {"id": "s2", "name": "forest 2", "branch": "feat/forest-2", "worktree": false, "project": "project-2"}
+  ],
+  "tasks": [
+    {"id": "t1", "session": "s1", "title": "branch 1.1", "shape": "coordinated"},
+    {"id": "t2", "session": "s1", "title": "leaf 1.1", "shape": "direct"},
+    {"id": "t3", "session": "s1", "title": "leaf 1.2", "shape": "direct"},
+    {"id": "t4", "session": "s1", "title": "branch 1.2", "shape": "coordinated"},
+    {"id": "t5", "session": "s1", "title": "branch 1.3", "shape": "coordinated"},
+    {"id": "t6", "session": "s2", "title": "branch 2.1", "shape": "coordinated"},
+    {"id": "t7", "session": "s2", "title": "leaf 2.1", "shape": "direct"},
+    {"id": "t8", "session": "s2", "title": "leaf 2.2", "shape": "direct"},
+    {"id": "t9", "session": "s2", "title": "branch 2.2", "shape": "coordinated"},
+    {"id": "t10", "session": "s2", "title": "branch 2.3", "shape": "coordinated"},
+    {"id": "t11", "session": "s2", "title": "branch 2.4", "shape": "coordinated"}
+  ],
+  "agents": [
+    {"id": "a1", "session": "s1", "task": null, "parent": null, "name": "agent 1", "role": "orchestrator", "harness": "opencode", "activity": "thinking", "subagents": [{"id": "d1", "name": "delegate 1"}, {"id": "d2", "name": "delegate 2"}]},
+    {"id": "a2", "session": "s1", "task": "t1", "parent": "a1", "name": "agent 2", "role": "coordinator", "harness": "gemini-cli", "activity": "tools", "subagents": []},
+    {"id": "a3", "session": "s1", "task": "t2", "parent": "a2", "name": "agent 3", "role": "implementer", "harness": "gemini-cli", "activity": "writing", "subagents": [{"id": "d3", "name": "delegate 1"}]},
+    {"id": "a4", "session": "s1", "task": "t3", "parent": "a2", "name": "agent 4", "role": "implementer", "harness": "codex", "activity": "waiting", "subagents": []},
+    {"id": "a5", "session": "s1", "task": "t4", "parent": "a1", "name": "agent 5", "role": "coordinator", "harness": "codex", "activity": "waiting", "subagents": []},
+    {"id": "a6", "session": "s1", "task": "t4", "parent": "a5", "name": "agent 6", "role": "implementer", "harness": "opencode", "activity": "writing", "subagents": [{"id": "d4", "name": "delegate 1"}, {"id": "d5", "name": "delegate 2"}]},
+    {"id": "a7", "session": "s1", "task": "t5", "parent": "a1", "name": "agent 7", "role": "coordinator", "harness": "claude-code", "activity": "waiting", "subagents": []},
+    {"id": "a8", "session": "s1", "task": "t5", "parent": "a7", "name": "agent 8", "role": "implementer", "harness": "gemini-cli", "activity": "writing", "subagents": [{"id": "d6", "name": "delegate 1"}, {"id": "d7", "name": "delegate 2"}]},
+    {"id": "a9", "session": "s1", "task": "t5", "parent": "a7", "name": "agent 9", "role": "implementer", "harness": "opencode", "activity": "thinking", "subagents": []},
+    {"id": "a10", "session": "s1", "task": null, "parent": "a1", "name": "agent 10", "role": "helper", "harness": "copilot-cli", "activity": "waiting", "subagents": [{"id": "d8", "name": "delegate 1"}, {"id": "d9", "name": "delegate 2"}, {"id": "d10", "name": "delegate 3"}]},
+    {"id": "a11", "session": "s1", "task": null, "parent": null, "name": "agent 11", "role": "free agent", "harness": "codex", "activity": "waiting", "subagents": [{"id": "d11", "name": "delegate 1"}]},
+    {"id": "a12", "session": "s2", "task": null, "parent": null, "name": "agent 12", "role": "orchestrator", "harness": "gemini-cli", "activity": "thinking", "subagents": [{"id": "d12", "name": "delegate 1"}, {"id": "d13", "name": "delegate 2"}]},
+    {"id": "a13", "session": "s2", "task": "t6", "parent": "a12", "name": "agent 13", "role": "coordinator", "harness": "gemini-cli", "activity": "tools", "subagents": []},
+    {"id": "a14", "session": "s2", "task": "t7", "parent": "a13", "name": "agent 14", "role": "implementer", "harness": "claude-code", "activity": "writing", "subagents": [{"id": "d14", "name": "delegate 1"}]},
+    {"id": "a15", "session": "s2", "task": "t8", "parent": "a13", "name": "agent 15", "role": "implementer", "harness": "codex", "activity": "ended", "subagents": []},
+    {"id": "a16", "session": "s2", "task": "t9", "parent": "a12", "name": "agent 16", "role": "coordinator", "harness": "copilot-cli", "activity": "thinking", "subagents": []},
+    {"id": "a17", "session": "s2", "task": "t9", "parent": "a16", "name": "agent 17", "role": "implementer", "harness": "claude-code", "activity": "waiting", "subagents": []},
+    {"id": "a18", "session": "s2", "task": "t10", "parent": "a12", "name": "agent 18", "role": "coordinator", "harness": "codex", "activity": "ended", "subagents": []},
+    {"id": "a19", "session": "s2", "task": "t10", "parent": "a18", "name": "agent 19", "role": "implementer", "harness": "claude-code", "activity": "writing", "subagents": [{"id": "d15", "name": "delegate 1"}, {"id": "d16", "name": "delegate 2"}]},
+    {"id": "a20", "session": "s2", "task": "t10", "parent": "a18", "name": "agent 20", "role": "implementer", "harness": "claude-code", "activity": "ended", "subagents": []},
+    {"id": "a21", "session": "s2", "task": "t11", "parent": "a12", "name": "agent 21", "role": "coordinator", "harness": "copilot-cli", "activity": "waiting", "subagents": []},
+    {"id": "a22", "session": "s2", "task": null, "parent": "a12", "name": "agent 22", "role": "helper", "harness": "opencode", "activity": "tools", "subagents": [{"id": "d17", "name": "delegate 1"}, {"id": "d18", "name": "delegate 2"}, {"id": "d19", "name": "delegate 3"}]},
+    {"id": "a23", "session": "s2", "task": null, "parent": null, "name": "agent 23", "role": "free agent", "harness": "claude-code", "activity": "thinking", "subagents": [{"id": "d20", "name": "delegate 1"}]}
+  ],
+  "links": [
+
+  ]
+}

@@ -8,6 +8,12 @@ names, the same arithmetic — plus `adaptive`, the incremental arrangement this
 out. `--selftest` runs the Rust file's own tests, ported, and is the evidence a picture can be
 trusted to show what the app does.
 
+**The port is behind the Rust.** `layout.rs` now arranges by level (card, container, mission,
+session, project) for the shape of the frame, and `algos.py` does not. It also ignores
+`sessions[].project` and `tasks[].parent`. The pictures of the current engine come from the Rust:
+`cargo test -p kubiq --lib teamsim::bench::dump -- --ignored --nocapture` writes one SVG for each
+scenario, arrangement and frame to `target/teamsim/` and prints the table of measures.
+
 `shapes.py` is the other half: the arrangements with **no** counterpart in the Rust yet. They are
 kept out of `algos.py` so that file stays readable as the port, and they register themselves into
 `ALGOS` at the bottom of it.

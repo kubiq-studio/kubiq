@@ -72,6 +72,10 @@ mod scrollbar_shots;
 #[path = "capture/outline.rs"]
 mod outline_shots;
 
+/// The Teams graph over several projects, as agents and subagents start.
+#[path = "capture/teams.rs"]
+mod teams_shots;
+
 const W: f32 = 1440.;
 const H: f32 = 900.;
 
