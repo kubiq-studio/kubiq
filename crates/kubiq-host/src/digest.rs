@@ -292,6 +292,13 @@ impl Digest {
         self.last_event = Some(now);
     }
 
+    /// Whether a subagent that this agent started still runs.
+    pub fn awaits_subagent(&self) -> bool {
+        self.open
+            .iter()
+            .any(|open| open.kind == ToolKind::Delegate && !open.by_subagent)
+    }
+
     /// The agent's last message, with no user message after it.
     pub fn last_reply(&self) -> Option<&str> {
         self.entries.iter().rev().find_map(|entry| match entry {
@@ -407,6 +414,7 @@ mod tests {
         digest.see(&ended(StopReason::EndTurn, None));
         assert!(digest.turn_since.is_none());
         assert_eq!(digest.open.len(), 1, "the subagent still runs");
+        assert!(digest.awaits_subagent());
         assert!(matches!(
             &digest.entries[0],
             Entry::Tool {

@@ -542,6 +542,8 @@ struct Coordinator {
     window_facts: HashMap<ClientId, (SessionId, Vec<(ProjectId, String)>)>,
     /// The projects that the user let an agent open or create, until the window has them (`D321`).
     proposed: Vec<cross::Proposed>,
+    /// The reads for the Info panel that run now, one for each agent (`D328`).
+    inspections: HashMap<AgentId, std::thread::JoinHandle<()>>,
     /// What runs the calls that the user accepted for another project.
     cross: crate::mcp::CrossReach,
     /// What each conversation does now ([`crate::digest`]), from its first launch in this run
@@ -1908,6 +1910,7 @@ impl Coordinator {
             agents_asks,
             held_projects: HashMap::new(),
             proposed: Vec::new(),
+            inspections: HashMap::new(),
             cross,
             window_facts: HashMap::new(),
             digests: HashMap::new(),
@@ -16030,14 +16033,35 @@ mod tests {
         coordinator.flush_mail();
         assert_eq!(told(&child_got).matches("look at the parser").count(), 1);
 
-        // A turn that ends without a report gives the parent one, once.
+        // A turn that ends while a subagent of the harness runs is not the end of the work.
         coordinator.crew.take_mail(child);
         coordinator.conversations[&child].end_turn_for_test();
         let ended = ConvUpdate::TurnEnded {
             stop_reason: StopReason::EndTurn,
             error: None,
         };
-        coordinator.digests.entry(child).or_default().lock().see(&ended);
+        let subagent = |status| {
+            ConvUpdate::ToolCall(kubiq_proto::conversation::ToolCallRecord {
+                id: "review".to_string(),
+                title: "review".to_string(),
+                kind: kubiq_proto::conversation::ToolKind::Delegate,
+                status,
+                content: Vec::new(),
+                locations: Vec::new(),
+                subagent: None,
+            })
+        };
+        use kubiq_proto::conversation::ToolStatus;
+        let digest = coordinator.digests.entry(child).or_default().clone();
+        digest.lock().see(&subagent(ToolStatus::InProgress));
+        digest.lock().see(&ended);
+        coordinator.report_ended_turns();
+        coordinator.flush_mail();
+        assert!(!told(&boss_got).contains("with no report"), "the subagent runs");
+
+        // A turn that ends without a report gives the parent one, once.
+        digest.lock().see(&subagent(ToolStatus::Completed));
+        digest.lock().see(&ended);
         coordinator.report_ended_turns();
         coordinator.report_ended_turns();
         coordinator.flush_mail();
@@ -17061,6 +17085,57 @@ done
             !told(&child_got).contains("go on"),
             "only the user starts it again"
         );
+    }
+
+    /// An approval with a time limit covers nothing while the user has the agent stopped, and a call
+    /// that was on its way gets a card. A prompt of the user gives the approval back.
+    #[test]
+    fn a_stopped_agent_uses_no_lease() {
+        let (mut coordinator, client) = test_coordinator();
+        let (boss, _, _) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let (other, _, _) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let action = crate::crew::Action::Message {
+            to: other,
+            text: "go".to_string(),
+        };
+        let scope = action.scope().unwrap();
+        let until = now_ms() + 60_000;
+        coordinator.crew.grant(boss, scope, "messages".to_string(), until);
+        assert!(coordinator.has_lease(boss, &action));
+
+        // It has no family, and Stop holds it all the same.
+        coordinator.user_stopped(boss);
+        assert!(!coordinator.has_lease(boss, &action));
+        let text = "go".to_string();
+        let send = crate::mcp::agents::Act::Send { to: other, text };
+        let answer = act(&mut coordinator, boss, send).unwrap();
+        assert_eq!(answer["status"], "waiting_for_the_user");
+        assert!(coordinator.crew.member(other).inbox.is_empty());
+
+        coordinator.user_spoke_to(boss);
+        assert!(coordinator.has_lease(boss, &action));
+    }
+
+    /// The window asks again before a slow read ends. The second ask starts nothing.
+    #[test]
+    fn one_inspection_of_an_agent_runs_at_a_time() {
+        let (mut coordinator, client) = test_coordinator();
+        let (agent, _, _) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let (end, ends) = flume::bounded::<()>(1);
+        let slow = std::thread::spawn(move || {
+            let _ = ends.recv();
+        });
+        let slow_id = slow.thread().id();
+        coordinator.inspections.insert(agent, slow);
+        coordinator.dispatch(client.id(), Message::InspectAgent { agent_id: agent });
+        assert_eq!(coordinator.inspections[&agent].thread().id(), slow_id);
+
+        end.send(()).unwrap();
+        while !coordinator.inspections[&agent].is_finished() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        coordinator.dispatch(client.id(), Message::InspectAgent { agent_id: agent });
+        assert_ne!(coordinator.inspections[&agent].thread().id(), slow_id);
     }
 
     /// The Info panel gets what the tool answers, and only for an agent of its own window.

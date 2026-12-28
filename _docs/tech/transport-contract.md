@@ -2315,7 +2315,7 @@ is what multiplexes several of them down one channel.
 | `RevokeAgentLeases` | UI → host | `agent_id` | `AgentChanged` |
 | `AnswerAgentBudget` | UI → host | `agent_id`, `go_on` | `AgentChanged`. `true` adds one more budget. `false` stops the agent and each agent under it. No effect under the limit (`D323`) |
 | `StopAgentFamily` | UI → host | `agent_id` | `ConvUpdate` for each turn that it cancels. Each agent under this one stops too (`D327`) |
-| `InspectAgent` | UI → host | `agent_id` | `AgentInspected`, or nothing for an agent that the window does not drive. Repeated while the Info panel is up (`D328`) |
+| `InspectAgent` | UI → host | `agent_id` | `AgentInspected`, or nothing for an agent that the window does not drive or that the host still reads. Repeated while the Info panel is up (`D328`) |
 | `AgentInspected` | host → UI | `agent_id`, `inspection` | Nothing. One window, `To::Client` |
 | `SetConversationDebugDump` | UI → host | `agent_id`, `debug_dump` | `AgentChanged` |
 | `RenameConversation` | UI → host | `agent_id`, `name` | `AgentChanged` |

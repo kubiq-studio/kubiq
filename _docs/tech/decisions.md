@@ -7495,7 +7495,8 @@ in `crates/kubiq-host/src/crew.rs` and the acts are in `crates/kubiq-host/src/co
 - **A child gets the prompt of its definition**, as the *New agent* form gives it: in the system prompt, or after the
   first message where the harness takes none. A mission's agents (`D320`) and the Kubiq agent (`D322`) get it too.
 - **A background child reports without a request.** When its turn ends with no `agent_report`, the host sends its last
-  message to the parent. **Take over** ends this.
+  message to the parent. It waits while a subagent of the child's harness runs, because the answer of that subagent
+  opens the next turn. **Take over** ends this.
 - **Limits:** 3 loaded children for each agent, 8 for the host, 2 levels, and 20 deliveries in a row with no word from the
   user. `D323` adds an optional token budget. The reach of a child is never wider than the reach of its parent.
 - **The user stops everything.** A stopped agent gets no message until the user prompts it.
@@ -7656,6 +7657,8 @@ shell command and not for the tool, so its own rule for one tool does not hold t
 
 - **`StopAgentFamily` cancels the turn of an agent and of each agent under it, and holds them.** No message starts a
   held agent. A prompt of the user to that agent does. The same code stops a family at its token budget (`D323`).
+- **A lease covers nothing while its agent is stopped.** A cancel takes time, so a call can still arrive after it. That
+  call shows its card.
 - **An action that a lease let run is written in the notification history, with no sound.** It names the action, and a
   click goes to the agent. A call that needs no approval writes nothing.
 
@@ -7673,7 +7676,8 @@ The window sends `InspectAgent` when the panel opens, and then every two seconds
 **Why:** a person and an agent must not read two different accounts of one run. The values change with no event, so a
 push has nothing to start it.
 
-**Cost:** one read of the process table every two seconds while the panel is up.
+**Cost:** one read of the process table every two seconds while the panel is up. One read of an agent runs at a time,
+and an ask that comes during it gets no answer, because git can be slow on a large checkout.
 
 ### D329 — The window points at the system project for its board and its wiki only
 

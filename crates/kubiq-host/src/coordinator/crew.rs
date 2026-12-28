@@ -134,10 +134,13 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn has_lease(&self, caller: AgentId, action: &Action) -> bool {
-        action
-            .scope()
-            .is_some_and(|scope| self.crew.allows(caller, &scope, now_ms()))
+    /// Whether an approval with a time limit covers this action. It covers nothing while the user has
+    /// the agent stopped: a call that was on its way then shows its card.
+    pub(super) fn has_lease(&mut self, caller: AgentId, action: &Action) -> bool {
+        !self.crew.member(caller).held
+            && action
+                .scope()
+                .is_some_and(|scope| self.crew.allows(caller, &scope, now_ms()))
     }
 
     /// Arm the card of an action. The user's choice comes back to [`Self::settle_actions`].
@@ -268,6 +271,8 @@ impl Coordinator {
                     shown = format!("{}{}", first.to_uppercase(), &shown[1..]);
                 }
                 self.crew.grant(caller, scope, shown, until);
+                // An approval for a time is the user's word that this agent goes on.
+                self.crew.user_spoke(caller);
             }
             // A call answers from its thread, and a project when the window has it.
             let done = match action {
@@ -527,9 +532,11 @@ impl Coordinator {
         }
     }
 
-    /// Answer the Info panel. The process table and git are read on a thread of their own.
+    /// Answer the Info panel. The process table and git are read on a thread of their own, one read
+    /// of an agent at a time: git can take longer than the panel waits before it asks again.
     pub(super) fn inspect_agent(&mut self, client: ClientId, agent: AgentId) {
-        if !self.drives(client, agent) {
+        self.inspections.retain(|_, read| !read.is_finished());
+        if !self.drives(client, agent) || self.inspections.contains_key(&agent) {
             return;
         }
         let (_, project) = self.conversation_owners[&agent];
@@ -549,8 +556,13 @@ impl Coordinator {
             });
         };
         let named = std::thread::Builder::new().name("kubiq-inspect".to_string());
-        if let Err(error) = named.spawn(read) {
-            tracing::warn!("agent {agent}: the inspection did not start: {error}");
+        match named.spawn(read) {
+            Ok(read) => {
+                self.inspections.insert(agent, read);
+            }
+            Err(error) => {
+                tracing::warn!("agent {agent}: the inspection did not start: {error}");
+            }
         }
     }
 
@@ -582,7 +594,8 @@ impl Coordinator {
             let Some(digest) = self.digests.get(&agent).map(|it| it.snapshot()) else {
                 continue;
             };
-            if digest.turn_since.is_some() {
+            // A subagent outlives the turn that started it, and its answer opens the next turn.
+            if digest.turn_since.is_some() || digest.awaits_subagent() {
                 continue;
             }
             let how = match digest.last_stop {
@@ -620,7 +633,11 @@ impl Coordinator {
 
     pub(super) fn user_stopped(&mut self, agent: AgentId) {
         let member = self.crew.member(agent).clone();
-        if member.parent.is_some() || !member.inbox.is_empty() || self.has_children(agent) {
+        if member.parent.is_some()
+            || !member.inbox.is_empty()
+            || self.has_children(agent)
+            || !self.crew.leases(agent, now_ms()).is_empty()
+        {
             self.report_for(agent, "the user stopped it", None);
             self.crew.change(agent, |member| member.held = true);
         }
