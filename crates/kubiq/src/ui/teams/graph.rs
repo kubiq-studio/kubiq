@@ -41,6 +41,7 @@ use kubiq_proto::work::{AgentId, TaskRecord, WorkAgent};
 
 use crate::app::AppState;
 use crate::state::conversation::{Conversation, SubagentTab};
+use crate::state::route;
 use crate::state::status::Status;
 use crate::state::teams::{
     CARD_WIDTH, GROUP_LABEL, GROUP_PAD, TEAMS_CARD_HEIGHT, TeamsSpan, agent_status,
@@ -52,7 +53,7 @@ use crate::state::{TeamsHeld, TeamsSelection};
 use crate::theme;
 use crate::theme::{Family, Role};
 use crate::ui::kit::blocks::{self, Board, Fence, Look, Word};
-use crate::ui::kit::canvas::{self, Link};
+use crate::ui::kit::canvas::{self, Wire};
 use crate::ui::kit::{elided_with, harness_icon, mono, progress_ring_in};
 use crate::ui::mark;
 use crate::ui::project_face::{ProjectFace, project_face};
@@ -282,46 +283,54 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         ));
     }
 
-    // The connectors, over the containers and under the cards: parent's bottom edge to child's top.
-    // A delegate is joined to the card that spawned it the same way one card is joined to another —
-    // it is drawn inside its parent's fence, and the line is what says whose it is once it has been
-    // dragged somewhere else in that fence.
-    let mut links: Vec<Link> = visible
-        .iter()
-        .filter_map(|agent| {
-            let parent = work.agent(agent.parent?)?;
-            if !graph.visible(parent) {
-                return None;
-            }
-            let from = graph.at(parent);
-            let to = graph.at(agent);
-            Some(Link {
-                from: point(
-                    (from.0 + CARD_WIDTH / 2.0) * zoom,
-                    (from.1 + TEAMS_CARD_HEIGHT) * zoom,
-                ),
-                to: point((to.0 + CARD_WIDTH / 2.0) * zoom, to.1 * zoom),
-                colour: theme::fade(activity_colour(agent.activity), 0.5),
-            })
-        })
-        .collect();
+    // The connectors, over the containers and under the cards: from the card that spawned something
+    // to what it spawned. A delegate is joined to the card that spawned it the same way one card is
+    // joined to another — it is drawn inside its parent's fence, and the line is what says whose it
+    // is once it has been dragged somewhere else in that fence.
+    //
+    // `state::route` answers the points: the plain curve from bottom to top where that is clear,
+    // and a run through the gaps where a card or a delegate is in the way. It remembers its
+    // answers, so a frame that moved nothing works none of them out again.
+    let card_rect = |at: (f32, f32)| (at.0, at.1, CARD_WIDTH, TEAMS_CARD_HEIGHT);
+    let in_the_way: Vec<(f32, f32, f32, f32)> =
+        visible
+            .iter()
+            .map(|agent| card_rect(graph.at(agent)))
+            .chain(rings.iter().flat_map(|(_, _, _, spots)| {
+                spots.iter().map(|spot| (spot.0, spot.1, sub.0, sub.1))
+            }))
+            .collect();
+    let wire = |from: (f32, f32, f32, f32), to: (f32, f32, f32, f32), colour: Rgba| Wire {
+        points: route::routed(from, to, &in_the_way)
+            .into_iter()
+            .map(|at| point(at.0 * zoom, at.1 * zoom))
+            .collect(),
+        colour,
+    };
+    for agent in &visible {
+        let Some(parent) = agent.parent.and_then(|id| work.agent(id)) else {
+            continue;
+        };
+        if !graph.visible(parent) {
+            continue;
+        }
+        board.wire(wire(
+            card_rect(graph.at(parent)),
+            card_rect(graph.at(agent)),
+            theme::fade(activity_colour(agent.activity), 0.5),
+        ));
+    }
     for (_, at, delegates, spots) in &rings {
         for (tab, spot) in delegates.iter().zip(spots) {
-            links.push(Link {
-                from: point(
-                    (at.0 + CARD_WIDTH / 2.0) * zoom,
-                    (at.1 + TEAMS_CARD_HEIGHT) * zoom,
-                ),
-                to: point((spot.0 + sub.0 / 2.0) * zoom, spot.1 * zoom),
+            board.wire(wire(
+                card_rect(*at),
+                (spot.0, spot.1, sub.0, sub.1),
                 // The link is about whether the delegate is still going, which is the lifecycle
                 // half — a completed delegate's green result belongs on its card, not on the
                 // thread joining it to whoever spawned it.
-                colour: theme::fade(lifecycle_colour(delegate_status(tab).lifecycle), 0.45),
-            });
+                theme::fade(lifecycle_colour(delegate_status(tab).lifecycle), 0.45),
+            ));
         }
-    }
-    for link in links {
-        board.link(link);
     }
 
     // The delegate fences, under the cards and over the containers. **One fence, not two**: a
@@ -460,7 +469,22 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     // conversion: pan and zoom are subtracted and divided there and nowhere else, so a drag, a
     // drop and a hit test cannot disagree about where the pointer is on the canvas.
     let pan = graph.pan;
+    // The view fits the frame, and only a paint knows the frame: a new size owes one more frame.
+    let (frame, resized) = (graph.frame.clone(), view.clone());
     blocks::pannable("teams-graph")
+        .child(
+            gpui::canvas(
+                move |bounds, _, cx| {
+                    let (was, size) = (frame.get(), bounds.size);
+                    if (was.2, was.3) != (f32::from(size.width), f32::from(size.height)) {
+                        cx.defer(move |cx| resized.update(cx, |_, cx| cx.notify()));
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        )
         .child(canvas::pan_grid(
             theme::graph_dot_pitch(),
             zoom,

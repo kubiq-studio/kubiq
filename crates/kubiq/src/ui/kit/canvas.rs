@@ -169,6 +169,41 @@ pub fn links(links: Vec<Link>) -> impl IntoElement {
     )
 }
 
+/// One connector that is not a single curve: the points to draw a line through, in the colour of
+/// whatever it connects. The caller works the points out — `state::route` does for the graphs
+/// whose connectors go round boxes — and this only strokes them.
+pub struct Wire {
+    pub points: Vec<Point<f32>>,
+    pub colour: Rgba,
+}
+
+/// The connectors that go through given points. The same stroke [`links`] draws with.
+pub fn wires(wires: Vec<Wire>) -> impl IntoElement {
+    layer().child(
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let origin: Point<Pixels> = bounds.origin;
+                for wire in &wires {
+                    let mut path = gpui::PathBuilder::stroke(px(1.25));
+                    for (ix, at) in wire.points.iter().enumerate() {
+                        let p = origin + point(px(at.x), px(at.y));
+                        if ix == 0 {
+                            path.move_to(p);
+                        } else {
+                            path.line_to(p);
+                        }
+                    }
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, wire.colour);
+                    }
+                }
+            },
+        )
+        .size_full(),
+    )
+}
+
 /// One grain of a drag trail, as the painter wants it: where it is, how far through its life it
 /// is, and how big it started.
 pub struct Grain {

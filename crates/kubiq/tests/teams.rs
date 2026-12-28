@@ -1071,6 +1071,7 @@ fn a_card_is_never_filed_into_another_project_s_task(cx: &mut TestAppContext) {
         // Pinned rather than left to the packer: where the arrangement happens to put two frames
         // is not what this test is about, and a card dropped in the overlap would prove nothing.
         let teams = state.teams_mut(cx).expect("the window span's view");
+        teams.follow = false;
         teams.layout.place_task(mine, (0.0, 0.0));
         teams.layout.place_agent(ours, (0.0, 0.0));
         teams.layout.place_task(theirs, (2000.0, 0.0));

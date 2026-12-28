@@ -602,7 +602,11 @@ crates/kubiq/src/
 │   ├── providers_page.rs
 │   ├── pulls.rs
 │   ├── items_edit.rs
-│   └── items_rows.rs
+│   ├── items_rows.rs
+│   ├── teamsim/
+│   │   └── bench.rs
+│   ├── pack.rs
+│   └── route.rs
 ├── ui/
 │   ├── mod.rs
 │   ├── chat/
@@ -1773,6 +1777,7 @@ the documents in its row.
 | `crates/kubiq/src/state/notifications.rs` | [`features/notifications.md`](../features/notifications.md) |
 | `crates/kubiq/src/state/onboarding.rs` | [`features/onboarding.md`](../features/onboarding.md), [`features/workbench.md`](../features/workbench.md) |
 | `crates/kubiq/src/state/overlay.rs` | [`ui-and-design.md`](./ui-and-design.md) |
+| `crates/kubiq/src/state/pack.rs` | [`features/workbench-teams.md`](../features/workbench-teams.md) |
 | `crates/kubiq/src/state/pictures.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
 | `crates/kubiq/src/state/plan.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md) |
 | `crates/kubiq/src/state/policy.rs` | [`features/workbench.md`](../features/workbench.md) |
@@ -1782,6 +1787,7 @@ the documents in its row.
 | `crates/kubiq/src/state/pulls.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md) |
 | `crates/kubiq/src/state/quick_open.rs` | [`features/workbench.md`](../features/workbench.md) |
 | `crates/kubiq/src/state/remote.rs` | [`features/workbench.md`](../features/workbench.md), [`architecture.md`](./architecture.md) |
+| `crates/kubiq/src/state/route.rs` | [`features/workbench-teams.md`](../features/workbench-teams.md) |
 | `crates/kubiq/src/state/run_picker.rs` | [`features/workbench.md`](../features/workbench.md) |
 | `crates/kubiq/src/state/runbook.rs` | [`features/workbench-runbooks.md`](../features/workbench-runbooks.md) |
 | `crates/kubiq/src/state/scene.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
@@ -2245,6 +2251,7 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq/src/state/remote_hosts.rs` |
 | `crates/kubiq/src/state/search.rs` |
 | `crates/kubiq/src/state/store/form.rs` |
+| `crates/kubiq/src/state/teamsim/bench.rs` |
 | `crates/kubiq/src/state/tests.rs` |
 | `crates/kubiq/src/ui/agent_definitions.rs` |
 | `crates/kubiq/src/ui/api/dialogs.rs` |

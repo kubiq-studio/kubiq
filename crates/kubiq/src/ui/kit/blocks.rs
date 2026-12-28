@@ -22,7 +22,7 @@ use gpui::{
 
 use crate::theme;
 use crate::theme::{Family, Role};
-use crate::ui::kit::canvas::{self, Link};
+use crate::ui::kit::canvas::{self, Link, Wire};
 use crate::ui::kit::{card, mono};
 
 /// A rectangle at 100% zoom: `(x, y, w, h)`, in the board's own frame.
@@ -191,6 +191,7 @@ pub struct Board {
     extent: (f32, f32),
     fences: Vec<AnyElement>,
     links: Vec<Link>,
+    wires: Vec<Wire>,
     inner: Vec<AnyElement>,
     blocks: Vec<AnyElement>,
     over: Vec<AnyElement>,
@@ -204,6 +205,7 @@ impl Board {
             extent: (0.0, 0.0),
             fences: Vec::new(),
             links: Vec::new(),
+            wires: Vec::new(),
             inner: Vec::new(),
             blocks: Vec::new(),
             over: Vec::new(),
@@ -283,6 +285,11 @@ impl Board {
         self.links.push(link);
     }
 
+    /// One connector through given points, in the same layer as the links.
+    pub fn wire(&mut self, wire: Wire) {
+        self.wires.push(wire);
+    }
+
     /// One block, over the fences and the links. `rect` is what it takes up, which is how the
     /// board knows to leave room for it whatever the block itself drew.
     pub fn block(&mut self, rect: Rect, block: impl IntoElement) {
@@ -333,6 +340,9 @@ impl Board {
             content = content.child(fence);
         }
         content = content.child(canvas::links(self.links));
+        if !self.wires.is_empty() {
+            content = content.child(canvas::wires(self.wires));
+        }
         for inner in self.inner {
             content = content.child(inner);
         }

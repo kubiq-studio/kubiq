@@ -28,13 +28,14 @@ use crate::app::AppState;
 use crate::state::layout::{Algo, GROUP_LABEL, GROUP_PAD};
 use crate::state::teams::ZOOM_STEP;
 use crate::state::teamsim::{
-    Drawing, EdgeKind, LinkKind, PRESETS, SESSION_LABEL, SESSION_PAD, Sim, TeamsimHeld,
+    Drawing, EdgeKind, LinkKind, PRESETS, PROJECT_LABEL, PROJECT_PAD, SESSION_LABEL, SESSION_PAD,
+    Sim, TeamsimHeld,
 };
 use crate::state::workbench::MenuId;
 use crate::theme;
 use crate::theme::{Family, Role};
 use crate::ui::kit::blocks::{self, Board, Fence, Look, Word};
-use crate::ui::kit::canvas::Link;
+use crate::ui::kit::canvas::Wire;
 use crate::ui::kit::menu::{Picker, PickerStyle};
 use crate::ui::kit::{
     KubiqIcon, ghost_button, harness_icon, icon_button, mono, primary_button, section_label,
@@ -354,7 +355,22 @@ fn canvas(
     let held = page.carry.as_ref().map(|carry| carry.held.clone());
     let mut board = Board::new(zoom, MARGIN);
 
-    // The session outlines, outermost.
+    // The project outlines, outermost. Drawn only where the scenario names more than one.
+    for region in &drawing.projects {
+        board.fence(
+            Fence::new(region.rect, theme::fade(theme::accent_muted(), 0.8), false).labelled(
+                vec![Word::new(
+                    region.name.clone(),
+                    theme::text_muted(),
+                    Role::Meta,
+                )],
+                (PROJECT_PAD * 0.5, 4.0),
+                PROJECT_LABEL,
+            ),
+        );
+    }
+
+    // The session outlines, inside them.
     for group in &drawing.sessions {
         let Some(session) = sim.scenario.sessions.get(group.ix) else {
             continue;
@@ -430,10 +446,14 @@ fn canvas(
         );
     }
 
+    // The points are the state's: the same route the Teams canvas draws for the same blocks.
     for edge in &drawing.edges {
-        board.link(Link {
-            from: point(edge.from.0 * zoom, edge.from.1 * zoom),
-            to: point(edge.to.0 * zoom, edge.to.1 * zoom),
+        board.wire(Wire {
+            points: edge
+                .via
+                .iter()
+                .map(|at| point(at.0 * zoom, at.1 * zoom))
+                .collect(),
             colour: edge_colour(edge.kind),
         });
     }
