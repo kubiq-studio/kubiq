@@ -3,14 +3,19 @@
 //! The trigger renders in place and the list is painted through `deferred`, so it sits above the
 //! rest of the shell and is dismissed by a click anywhere outside it. Which menu is open is the
 //! caller's state, not the picker's — exactly one may be down at a time.
+//!
+//! **An open list owns the mouse and the list keys.** A clear layer under the list takes every
+//! click outside it, so that click only closes the list. The arrow keys move a cursor row, Enter
+//! picks it, and ⌘⏎ closes a multi-select. See [`MenuKeys`].
 
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Anchor, AnyElement, App, Div, ElementId, Entity, Focusable, FontWeight, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, Pixels, Point, RenderOnce, Rgba, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Window, anchored, deferred, div, px,
+    Anchor, AnyElement, App, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight,
+    InteractiveElement, IntoElement, KeyBinding, MouseButton, ParentElement, Pixels, Point,
+    RenderOnce, Rgba, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    Subscription, Window, anchored, deferred, div, point, px,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Sizable as _, Size};
@@ -31,6 +36,138 @@ pub const MODAL_MENU_LAYER: usize = 3;
 
 /// Anchor for a menu that must open upward, clear of the window's bottom edge.
 pub const MENU_ANCHOR_UP: Anchor = Anchor::BottomLeft;
+
+/// The context an open list answers its keys in, on the panel that holds the search field.
+const CONTEXT: &str = "KitMenu";
+const FIELD_CONTEXT: &str = "KitMenu > Input";
+
+gpui::actions!(
+    kubiq_kit_menu,
+    [MenuUp, MenuDown, MenuEnter, MenuDone, MenuDismiss]
+);
+
+/// The keys of an open list. Each is bound twice, for the reason `ui::navigator::key_bindings`
+/// gives: the caret is in a field that the component library already bound these keys for.
+pub fn key_bindings() -> Vec<KeyBinding> {
+    fn both<A: gpui::Action + Clone>(key: &str, action: A) -> [KeyBinding; 2] {
+        [
+            KeyBinding::new(key, action.clone(), Some(CONTEXT)),
+            KeyBinding::new(key, action, Some(FIELD_CONTEXT)),
+        ]
+    }
+
+    [
+        both("up", MenuUp),
+        both("down", MenuDown),
+        both("enter", MenuEnter),
+        both("cmd-enter", MenuDone),
+        both("ctrl-enter", MenuDone),
+        both("escape", MenuDismiss),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// Where an arrow key moves the cursor: the next row that can be picked. `live` says that for each
+/// drawn row, so a heading, a separator and a disabled row are passed over. The cursor stops at
+/// each end of the list.
+pub fn step_cursor(live: &[bool], at: Option<usize>, down: bool) -> Option<usize> {
+    let can = |ix: &usize| live[*ix];
+    let next = match (at, down) {
+        (None, _) => (0..live.len()).find(can),
+        (Some(at), true) => (at + 1..live.len()).find(can),
+        (Some(at), false) => (0..at.min(live.len())).rev().find(can),
+    };
+    next.or(at)
+}
+
+/// What an open list holds between two frames: the row the arrow keys are on, the focus and the
+/// scroll position. It lives as long as the list is down, so each opening starts fresh.
+struct MenuKeys {
+    /// The cursor, as a place among the drawn rows.
+    at: Option<usize>,
+    /// The query the cursor was placed for. A new query places it again.
+    query: Option<String>,
+    /// The ticked rows a multi-select draws first, and the length and query they were read for.
+    /// Held, so a row does not move from under the cursor when it is ticked.
+    pinned: Option<(usize, String, Vec<usize>)>,
+    /// The focus of a list with no search field.
+    own: FocusHandle,
+    /// What the list gave the keyboard to: `own`, or the search field.
+    target: Option<FocusHandle>,
+    scroll: ScrollHandle,
+    _release: Subscription,
+}
+
+impl MenuKeys {
+    /// The state of the open list `id`. The first call gives the list the keyboard. When the list
+    /// closes, the keyboard goes back to what had it, unless something else took it.
+    fn of(
+        id: &ElementId,
+        search: Option<&Entity<InputState>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        let key = ElementId::Name(format!("{id:?}-keys").into());
+        let keys = window.use_keyed_state(key, cx, |window, cx| {
+            let before = window.focused(cx);
+            Self {
+                at: None,
+                query: None,
+                pinned: None,
+                own: cx.focus_handle(),
+                target: None,
+                scroll: ScrollHandle::new(),
+                _release: cx.on_release_in(window, move |this: &mut Self, window, cx| {
+                    let held = this.target.as_ref().is_some_and(|at| at.is_focused(window));
+                    if let Some(before) = before.filter(|_| held) {
+                        window.focus(&before, cx);
+                    }
+                }),
+            }
+        });
+        let target = match search {
+            Some(search) => search.read(cx).focus_handle(cx),
+            None => keys.read(cx).own.clone(),
+        };
+        if keys.read(cx).target.as_ref() != Some(&target) {
+            keys.update(cx, |keys, _| keys.target = Some(target.clone()));
+            // This runs while the frame is drawn. The focus moves after it.
+            window.defer(cx, move |window, cx| window.focus(&target, cx));
+        }
+        keys
+    }
+
+    /// Put the cursor on a row that can be picked. An open list starts at `selected`. A typed
+    /// query starts at its first match.
+    fn settle(&mut self, query: &str, live: &[bool], selected: Option<usize>) {
+        let can = |ix: &usize| live.get(*ix) == Some(&true);
+        let fresh = self.query.as_deref() != Some(query);
+        if !fresh && self.at.as_ref().is_some_and(can) {
+            return;
+        }
+        self.query = Some(query.to_string());
+        self.at = selected
+            .filter(|at| query.is_empty() && can(at))
+            .or_else(|| (0..live.len()).find(can));
+        if let Some(at) = self.at {
+            self.scroll.scroll_to_item(at);
+        }
+    }
+
+    /// The ticked rows to draw first: the ones that were ticked when the list opened, or when the
+    /// query or the length of the list last changed.
+    fn pinned(&mut self, len: usize, query: &str, selected: &[usize]) -> Vec<usize> {
+        match &self.pinned {
+            Some((l, q, pinned)) if *l == len && q == query => pinned.clone(),
+            _ => {
+                self.pinned = Some((len, query.to_string(), selected.to_vec()));
+                selected.to_vec()
+            }
+        }
+    }
+}
 
 /// How the trigger is drawn. The titlebar's pickers read as plain text; the composer's read as
 /// chips, because they sit on a busier surface.
@@ -330,7 +467,8 @@ impl RenderOnce for Picker {
         }
 
         if open {
-            let rows = items
+            let keys = MenuKeys::of(&panel_id, search.as_ref().map(|(s, _)| s), window, cx);
+            let rows: Vec<PanelRow> = items
                 .into_iter()
                 .enumerate()
                 .filter(|(_, label)| query.is_empty() || label.to_lowercase().contains(&query))
@@ -354,7 +492,8 @@ impl RenderOnce for Picker {
                 })
                 .collect();
             trigger = trigger.child(menu_panel(
-                panel_id, anchor, rows, on_pick, None, on_dismiss, search, layer,
+                panel_id, anchor, rows, on_pick, None, on_dismiss, search, layer, false, keys,
+                window, cx,
             ));
         }
 
@@ -488,7 +627,24 @@ fn menu_panel(
     on_dismiss: Option<Action>,
     search: Option<(Entity<InputState>, bool)>,
     layer: usize,
+    multi: bool,
+    keys: Entity<MenuKeys>,
+    window: &Window,
+    cx: &mut App,
 ) -> impl IntoElement {
+    let query = search
+        .as_ref()
+        .map(|(state, _)| state.read(cx).value().to_string())
+        .unwrap_or_default();
+    let live: Vec<bool> = rows.iter().map(|r| !r.separator && !r.disabled).collect();
+    let indices: Vec<usize> = rows.iter().map(|r| r.index).collect();
+    // A multi-select has many ticked rows, so its cursor starts at the top.
+    let selected = rows.iter().position(|r| r.selected).filter(|_| !multi);
+    let (cursor, scroll, own) = keys.update(cx, |keys, _| {
+        keys.settle(&query, &live, selected);
+        (keys.at, keys.scroll.clone(), keys.own.clone())
+    });
+
     // The caller has already filtered its items — an empty result is said, once, rather than left
     // as a panel with nothing in it.
     let rows: Vec<AnyElement> = if rows.is_empty() {
@@ -505,7 +661,8 @@ fn menu_panel(
         ]
     } else {
         rows.into_iter()
-            .map(|item| {
+            .enumerate()
+            .map(|(at, item)| {
                 let ix = item.index;
                 let caption = item.caption;
                 if item.separator {
@@ -557,9 +714,22 @@ fn menu_panel(
                     });
                 }
                 if !is_disabled {
+                    // The pointer moves the same cursor as the arrow keys, so one row is lit.
+                    let keys = keys.clone();
                     row = row
+                        .debug_selector(move || format!("menu-row-{ix}"))
                         .cursor_pointer()
-                        .hover(|this| this.bg(theme::hover()).text_color(theme::text()))
+                        .when(cursor == Some(at), |this| {
+                            this.bg(theme::hover()).text_color(theme::text())
+                        })
+                        .on_hover(move |hovered, _, cx| {
+                            if *hovered {
+                                keys.update(cx, |keys, cx| {
+                                    keys.at = Some(at);
+                                    cx.notify();
+                                });
+                            }
+                        })
                         .on_click(move |_, window, cx| {
                             if let Some(pick) = pick.clone() {
                                 pick(ix, window, cx);
@@ -613,6 +783,7 @@ fn menu_panel(
             .collect()
     };
 
+    let has_field = search.is_some();
     let search_field = search.map(|(state, focused)| {
         field(theme::accent(), focused)
             .h(px(28.))
@@ -648,46 +819,105 @@ fn menu_panel(
             true => this.right_0(),
             false => this.left_0(),
         });
+    let step = |down: bool| {
+        let (keys, live) = (keys.clone(), live.clone());
+        move |cx: &mut App| {
+            keys.update(cx, |keys, cx| {
+                keys.at = step_cursor(&live, keys.at, down);
+                if let Some(at) = keys.at {
+                    keys.scroll.scroll_to_item(at);
+                }
+                cx.notify();
+            })
+        }
+    };
+    let (up_key, down_key) = (step(false), step(true));
+    let press: Action = {
+        let keys = keys.clone();
+        Rc::new(move |window, cx| {
+            let index = keys.read(cx).at.and_then(|at| indices.get(at).copied());
+            if let (Some(index), Some(pick)) = (index, &on_pick) {
+                pick(index, window, cx);
+            }
+        })
+    };
+    // ⌘⏎ ends a multi-select. A single choice has nothing to end, so there it picks as Enter does.
+    let done = match multi {
+        true => on_dismiss.clone(),
+        false => Some(press.clone()),
+    };
+    let escape = on_dismiss.clone();
+    // Under the list, over everything else, and clear: a click outside the list lands here, so it
+    // closes the list and does nothing to the surface it was over. The list's own
+    // `on_mouse_down_out` is a capture-phase handler, so it still sees that click.
+    let shield = anchored().position(point(px(0.), px(0.))).child(
+        div()
+            .w(window.viewport_size().width)
+            .h(window.viewport_size().height)
+            .occlude()
+            .on_any_mouse_down(|_, _, cx| cx.stop_propagation()),
+    );
     super::overlay::raise();
     corner.child(
         deferred(
-            anchored()
-                .anchor(anchor)
-                .snap_to_window_with_margin(px(8.))
-                .child(
-                    div()
-                        .id(id)
-                        .min_w(px(180.))
-                        .p_1()
-                        .flex()
-                        .flex_col()
-                        .bg(theme::surface_raised())
-                        .border_l(px(theme::accent_edge()))
-                        .border_color(theme::accent())
-                        .shadow_lg()
-                        .font_weight(FontWeight::NORMAL)
-                        .occlude()
-                        .children(search_field)
-                        // The search field stays in place while the rows scroll.
-                        .child(crate::ui::kit::scroll_area(
-                            div()
-                                .id("menu-rows")
-                                .max_h(px(MENU_MAX_H))
-                                .overflow_y_scroll()
-                                .children(rows),
-                        ))
-                        // The list is painted above whatever it hangs from — a modal's own body
-                        // included, per `ui/kit/overlay.rs` — so a click on a row sits at the same
-                        // screen point as a control underneath. Stopping it here is what keeps it
-                        // from also landing on that control, the way a dock resize strip already
-                        // consumes its own mouse-down.
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_mouse_down_out(move |_, window, cx| {
-                            if let Some(dismiss) = on_dismiss.clone() {
-                                dismiss(window, cx);
-                            }
-                        }),
-                ),
+            div().child(shield).child(
+                anchored()
+                    .anchor(anchor)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(
+                        div()
+                            .id(id)
+                            .key_context(CONTEXT)
+                            // With a search field the keyboard is there, and a click in the list must
+                            // not take it away.
+                            .when(!has_field, |this| this.track_focus(&own))
+                            .on_action(move |_: &MenuUp, _, cx| up_key(cx))
+                            .on_action(move |_: &MenuDown, _, cx| down_key(cx))
+                            .on_action(move |_: &MenuEnter, window, cx| press(window, cx))
+                            .on_action(move |_: &MenuDone, window, cx| {
+                                if let Some(done) = &done {
+                                    done(window, cx);
+                                }
+                            })
+                            .on_action(move |_: &MenuDismiss, window, cx| match &escape {
+                                Some(dismiss) => dismiss(window, cx),
+                                None => cx.propagate(),
+                            })
+                            .min_w(px(180.))
+                            .p_1()
+                            .flex()
+                            .flex_col()
+                            .bg(theme::surface_raised())
+                            .border_l(px(theme::accent_edge()))
+                            .border_color(theme::accent())
+                            .shadow_lg()
+                            .font_weight(FontWeight::NORMAL)
+                            .occlude()
+                            .children(search_field)
+                            // The search field stays in place while the rows scroll.
+                            .child(crate::ui::kit::scroll_area_with(
+                                &scroll,
+                                div()
+                                    .id("menu-rows")
+                                    .max_h(px(MENU_MAX_H))
+                                    .overflow_y_scroll()
+                                    .children(rows),
+                            ))
+                            // The list is painted above whatever it hangs from — a modal's own body
+                            // included, per `ui/kit/overlay.rs` — so a click on a row sits at the same
+                            // screen point as a control underneath. Stopping it here is what keeps it
+                            // from also landing on that control, the way a dock resize strip already
+                            // consumes its own mouse-down. Every button, and the release too.
+                            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+                            .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                            .on_mouse_down_out(move |_, window, cx| {
+                                if let Some(dismiss) = on_dismiss.clone() {
+                                    dismiss(window, cx);
+                                }
+                            }),
+                    ),
+            ),
         )
         .priority(layer),
     )
@@ -1011,9 +1241,13 @@ impl RenderOnce for MultiPicker {
                 .as_ref()
                 .map(|(state, _)| state.read(cx).value().to_string());
             let query = query.as_deref().filter(|_| captions.is_empty());
+            let keys = MenuKeys::of(&panel_id, search.as_ref().map(|(s, _)| s), window, cx);
+            let pinned = keys.update(cx, |keys, _| {
+                keys.pinned(items.len(), query.unwrap_or_default(), &selected)
+            });
             let group = |ix: usize| captions.iter().rev().find(|(at, _)| *at <= ix);
             let mut last = None;
-            let rows = multi_order(items.len(), &selected, query)
+            let rows: Vec<PanelRow> = multi_order(items.len(), &pinned, query)
                 .into_iter()
                 .filter(|ix| own_query.is_empty() || items[*ix].to_lowercase().contains(&own_query))
                 .map(|ix| {
@@ -1038,7 +1272,8 @@ impl RenderOnce for MultiPicker {
                 })
                 .collect();
             trigger = trigger.child(menu_panel(
-                panel_id, anchor, rows, on_pick, on_select, on_dismiss, search, layer,
+                panel_id, anchor, rows, on_pick, on_select, on_dismiss, search, layer, true, keys,
+                window, cx,
             ));
         }
 
