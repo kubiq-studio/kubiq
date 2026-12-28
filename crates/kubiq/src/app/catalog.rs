@@ -159,7 +159,8 @@ impl AppState {
         let form = self.new_agent_form()?;
         form.project.or_else(|| match form.purpose {
             crate::state::new_agent::Purpose::Start => self.new_agent_target_project(cx),
-            crate::state::new_agent::Purpose::AgentDefinition => None,
+            crate::state::new_agent::Purpose::AgentDefinition
+            | crate::state::new_agent::Purpose::Update => None,
         })
     }
 

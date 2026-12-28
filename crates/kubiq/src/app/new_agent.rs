@@ -7,9 +7,9 @@
 
 use super::*;
 use crate::state::new_agent::{
-    NewAgentForm, NewAgentOpen, NewAgentTab, OpenList, Purpose, TASK_ASSIGN_MCPS, Target,
-    WorkspaceChoices, WorkspacePick, fold_preamble, suggested_branch, task_assignment_prompt,
-    task_feedback_prefix,
+    AgentUpdate, NewAgentForm, NewAgentOpen, NewAgentTab, OpenList, Purpose, TASK_ASSIGN_MCPS,
+    Target, WorkspaceChoices, WorkspacePick, fold_preamble, suggested_branch,
+    task_assignment_prompt, task_feedback_prefix,
 };
 use crate::state::prefs::LastStart;
 use kubiq_proto::messages::{AgentReach, TAG_COORDINATOR, TAG_WORKER};
@@ -407,7 +407,94 @@ impl AppState {
                 self.start_new_agent(cx);
             }
             Purpose::AgentDefinition => self.save_new_agent_definition(cx),
+            Purpose::Update => match form.update.as_ref().is_some_and(|it| it.confirming) {
+                true => self.apply_agent_settings(cx),
+                false => self.save_agent_settings(cx),
+            },
         }
+    }
+
+    /// *Update agent settings*: ask the host what this conversation runs with. The dialog opens on
+    /// the answer ([`Self::show_agent_settings`]), because only the host holds the recipe.
+    pub fn open_agent_settings(&mut self, agent_id: AgentId, cx: &mut Context<Self>) {
+        self.workbench.agent_settings_asked = Some(agent_id);
+        self.bus.send(Message::AskConversationSetup { agent_id });
+        cx.notify();
+    }
+
+    /// The host's answer: raise the dialog over what the conversation runs with. An answer nobody
+    /// asked for, or one that arrives under another New agent form, raises nothing.
+    pub(super) fn show_agent_settings(
+        &mut self,
+        project: ProjectId,
+        agent_type: String,
+        account: Option<String>,
+        update: AgentUpdate,
+        cx: &mut Context<Self>,
+    ) {
+        if self.workbench.agent_settings_asked != Some(update.agent_id) {
+            return;
+        }
+        self.workbench.agent_settings_asked = None;
+        if self.workbench.new_agent.is_some() {
+            return;
+        }
+        self.workbench.new_agent = Some(NewAgentForm::from_setup(
+            project, agent_type, account, update,
+        ));
+        self.bus.send(Message::ListMcps);
+        self.bus.send(Message::ListPolicies);
+        self.ask_catalog_for_form(cx);
+        self.probe_new_agent_catalogue(cx);
+        cx.notify();
+    }
+
+    /// Save the dialog. A running agent is asked about first, because the save restarts it.
+    pub fn save_agent_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.workbench.new_agent.as_mut() else {
+            return;
+        };
+        if !form.setup_changed() {
+            return;
+        }
+        match form.update.as_mut() {
+            Some(update) if update.running => {
+                update.confirming = true;
+                form.open = None;
+                cx.notify();
+            }
+            _ => self.apply_agent_settings(cx),
+        }
+    }
+
+    /// Take the restart confirm down and keep the dialog with its answers.
+    pub fn cancel_agent_settings_restart(&mut self, cx: &mut Context<Self>) {
+        if let Some(update) = self
+            .workbench
+            .new_agent
+            .as_mut()
+            .and_then(|form| form.update.as_mut())
+        {
+            update.confirming = false;
+        }
+        cx.notify();
+    }
+
+    /// Send the new setup and close the dialog. The host stops the process, replaces the setup and
+    /// resumes the same session.
+    pub fn apply_agent_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.workbench.new_agent.as_ref() else {
+            return;
+        };
+        let Some(update) = &form.update else {
+            return;
+        };
+        self.bus.send(Message::UpdateConversationSetup {
+            agent_id: update.agent_id,
+            setup: form.as_setup(),
+        });
+        self.workbench.new_agent = None;
+        cx.notify();
     }
 
     /// Dismiss the form without starting anything — and forget where the start was aimed.
@@ -1874,6 +1961,8 @@ impl AppState {
     fn new_agent_rest_focus(&self, cx: &App) -> gpui::FocusHandle {
         match self.new_agent_form().map(|form| form.purpose) {
             Some(Purpose::AgentDefinition) => self.new_agent_prompt.read(cx).focus_handle(cx),
+            // This form draws no text field.
+            Some(Purpose::Update) => self.workbench_focus.clone(),
             _ => self.new_agent_initial_prompt.read(cx).focus_handle(cx),
         }
     }

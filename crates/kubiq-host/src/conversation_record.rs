@@ -131,6 +131,14 @@ pub struct ConversationRecord {
     /// The sandbox policies this launch picked, restored for the same reason.
     #[serde(default)]
     pub policies: Vec<String>,
+    /// The MCP servers and the skills this launch picked, restored for the same reason.
+    #[serde(default)]
+    pub mcps: Vec<String>,
+    #[serde(default)]
+    pub skills: Vec<String>,
+    /// As [`crate::agent::ConverseOptions::exact`].
+    #[serde(default)]
+    pub exact: bool,
     /// The system prompt the interface composed for this run. A relaunch places it again: before
     /// it moved off the first user turn, the prompt survived a resume inside the transcript.
     #[serde(default)]
@@ -349,6 +357,9 @@ mod tests {
             agent_home: AgentHome::Inherit,
             extra_rw: vec!["/tmp/extra".to_string()],
             policies: vec!["net-off".to_string()],
+            mcps: vec!["github".to_string()],
+            skills: Vec::new(),
+            exact: true,
             system_prompt: None,
         }
     }

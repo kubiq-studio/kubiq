@@ -54,6 +54,8 @@ pub enum Layer {
     NewMission,
     /// The extra-folders dialog, painted over the New agent modal or the definition editor.
     NewAgentFolders,
+    /// The restart confirm of *Update agent settings*, painted over its dialog.
+    AgentSettingsRestart,
     /// The SSH-profile form.
     SshForm,
     /// The clone modal.

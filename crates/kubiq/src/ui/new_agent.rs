@@ -35,9 +35,9 @@ use crate::state::workspace::next_branch_name;
 use crate::theme;
 use crate::ui::kit::menu::{MENU_ANCHOR_UP, MODAL_MENU_LAYER};
 use crate::ui::kit::{
-    Picker, PickerStyle, Status, check_box, choice_group, choice_pill, elided, field, ghost_button, hint_row,
-    label_hint, loading, modal, modal_note, primary_button, prompt_modal, removable_tag,
-    section_label, slab, status_line, toggle_pill,
+    Picker, PickerStyle, Status, check_box, choice_group, choice_pill, confirm_modal, elided,
+    field, ghost_button, hint_row, label_hint, loading, modal, modal_note, primary_button,
+    prompt_modal, removable_tag, section_label, slab, status_line, toggle_pill,
 };
 use crate::ui::project_face::project_face;
 use crate::ui::{eid, handler};
@@ -79,6 +79,9 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     let Some(form) = app.workbench.new_agent.clone() else {
         return div().into_any_element();
     };
+    if form.purpose == Purpose::Update {
+        return render_update(app, &form, window, cx);
+    }
     let view = cx.entity();
     let ready = form.target.is_some();
     // Only a bare harness is worth writing down: a start already pointed at a definition would be
@@ -100,8 +103,8 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             cx.listener(|this, _, window, cx| this.open_new_agent_naming(window, cx)),
         ));
     }
-    // No `Purpose` gate needed: this `render` draws only `workbench.new_agent`, which is never
-    // raised except as `Purpose::Start` (see `open_new_agent`) — the settings page's definition form
+    // No `Purpose` gate needed: `workbench.new_agent` holds a `Purpose::Start` form or a
+    // `Purpose::Update` one, which `render_update` drew above. The settings page's definition form
     // is the same body with its own footer, drawn elsewhere. "Start in terminal" sits beside
     // Start, faded the same way while nothing is chosen yet.
     actions = actions.child(
@@ -189,6 +192,86 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             ))
         })
         .into_any_element()
+}
+
+/// The same modal over a conversation that exists: *Update agent settings*. Save restarts a
+/// running agent, so it asks first.
+fn render_update(
+    app: &AppState,
+    form: &NewAgentForm,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let Some(update) = form.update.as_ref() else {
+        return div().into_any_element();
+    };
+    let view = cx.entity();
+    let changed = form.setup_changed();
+    let actions = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_end()
+        .gap_2()
+        .child(ghost_button(
+            "agent-settings-cancel",
+            None,
+            "Cancel",
+            cx.listener(|this, _, _, cx| this.close_new_agent(cx)),
+        ))
+        .child(
+            primary_button(
+                "agent-settings-save",
+                None,
+                if update.running {
+                    "Save and restart"
+                } else {
+                    "Save"
+                },
+                cx.listener(|this, _, _, cx| this.save_agent_settings(cx)),
+            )
+            .when(!changed, |button| button.opacity(0.5)),
+        );
+    let footer = footer_row(app, actions.into_any_element(), cx);
+    let modal = modal(
+        "agent-settings",
+        theme::accent(),
+        "Update agent settings",
+        body(app, window, cx),
+        footer,
+        crate::ui::dismiss(&view, Layer::NewAgent, |this, _, cx| {
+            this.close_new_agent(cx)
+        }),
+        window,
+    );
+    confirmable(div().child(modal), cx)
+        .when(form.folders_open, |this| {
+            this.child(folders_modal(app, form, window, cx))
+        })
+        .when(update.confirming, |this| {
+            this.child(confirm_modal(
+                "agent-settings-restart",
+                "Restart the agent?",
+                restart_message(update.resumes),
+                "Restart",
+                false,
+                handler(&view, |this, _, cx| this.apply_agent_settings(cx)),
+                handler(&view, |this, _, cx| this.cancel_agent_settings_restart(cx)),
+                window,
+            ))
+        })
+        .into_any_element()
+}
+
+/// What the restart confirm says. A harness that gave no session id cannot continue its session.
+fn restart_message(resumes: bool) -> &'static str {
+    if resumes {
+        "This change requires a restart of the agent. The turn in progress stops. The agent then \
+         continues in the same session, with its history."
+    } else {
+        "This change requires a restart of the agent. The turn in progress stops. This harness gave \
+         no session to continue: the transcript stays, but the agent starts without its memory."
+    }
 }
 
 /// Make Enter and ⌘⏎ mean "do the thing this form is for", wherever they are pressed inside it.
@@ -906,6 +989,28 @@ pub fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
         return rows.child(resume_list(app, window, cx)).into_any_element();
     }
 
+    // An agent that exists keeps its harness and its account, because its session lives under them.
+    let updating = form.purpose == Purpose::Update;
+    if updating {
+        rows = rows.child(hint_row(
+            "agent-settings-harness-hint",
+            "Harness",
+            "The session belongs to this harness and account, so they cannot change.",
+            div()
+                .flex()
+                .flex_none()
+                .justify_end()
+                .w(px(CONTROL_WIDTH))
+                .child(elided(
+                    "agent-settings-harness",
+                    held_harness_label(app, &form).unwrap_or_else(|| form.agent_type.clone()),
+                    theme::text_muted(),
+                    theme::font(theme::Family::Chrome, theme::Role::Body),
+                ))
+                .into_any_element(),
+        ));
+    }
+
     // 1 ─ what is being started. The one row that is always live, and the one the rest of the
     // form is downstream of — so it is drawn as a question of its own rather than as the first of
     // a column: its label above it, the control the full width of the body, and a gap under it
@@ -968,7 +1073,7 @@ pub fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
                 .into_any_element(),
         )
     };
-    rows = rows.child(
+    let lead_row = (!updating).then(|| {
         div()
             .flex()
             .flex_col()
@@ -998,8 +1103,9 @@ pub fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
                         // question and only one of the three has a fix behind it.
                         false => app.no_harness_reason().to_string(),
                     })
-            })),
-    );
+            }))
+    });
+    rows = rows.children(lead_row);
 
     // 1a ─ where it runs (D252): the window's active workspace, another one, or a new one the host
     // makes first. Drawn only for a project that can have workspaces.
@@ -1117,7 +1223,11 @@ pub fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
         &form,
         "new-agent-mode",
         "Mode",
-        "What it may do without asking. A new agent starts on the harness's unattended mode.",
+        if updating {
+            "What it may do without asking."
+        } else {
+            "What it may do without asking. A new agent starts on the harness's unattended mode."
+        },
         "The harness's own",
         mode_rows,
         Some(form.mode.clone()),
@@ -1129,6 +1239,11 @@ pub fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
     ));
     if engine_shown {
         rows = rows.child(engine);
+    }
+
+    // The rows below are about a new start or about a definition.
+    if updating {
+        return rows.into_any_element();
     }
 
     // 5 ─ whether the conversation outlives a restart: the three-dots *Make persistent*, asked up
@@ -1504,7 +1619,7 @@ pub fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
              directive. Sent as the harness system prompt where the harness supports it, else \
              folded in front of the first turn. Neither is shown in the transcript.",
         ),
-        Purpose::Start => (
+        Purpose::Start | Purpose::Update => (
             &app.new_agent_initial_prompt,
             "new-agent-initial-prompt-hint",
             "Initial prompt",

@@ -309,6 +309,8 @@ fn conversation_follow_up(message: &Message) -> Option<AgentId> {
         | Message::EndConversation { agent_id, .. }
         | Message::UnloadConversation { agent_id, .. }
         | Message::ResumeConversation { agent_id, .. }
+        | Message::AskConversationSetup { agent_id }
+        | Message::UpdateConversationSetup { agent_id, .. }
         | Message::RenameConversation { agent_id, .. }
         | Message::SetAgentConfig { agent_id, .. }
         | Message::SetConversationAcceptAll { agent_id, .. }

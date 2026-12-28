@@ -2317,6 +2317,9 @@ is what multiplexes several of them down one channel.
 | `UnloadConversation` | UI → host | `agent_id` | `ConversationUnloaded` |
 | `AbortConversation` | UI → host | `agent_id` | `ConversationUnloaded` |
 | `ResumeConversation` | UI → host | `agent_id` | `ConvUpdate::Started`, or nothing if already live |
+| `AskConversationSetup` | UI → host | `agent_id` | `ConversationSetup` |
+| `ConversationSetup` | host → UI | `agent_id`, `project_id`, `agent_type`, `account?`, `setup` (`RunSetup`), `running`, `resumes`, `refused?` | — |
+| `UpdateConversationSetup` | UI → host | `agent_id`, `setup` (`RunSetup`) | `ConvUpdate::ConfigOptions`, and for a running agent `ConversationUnloaded` before it and `ConvUpdate::Started` after it, or `ConversationError` |
 | `SetConversationPersistent` | UI → host | `agent_id`, `persistent` | `AgentChanged` |
 | `SetConversationAcceptAll` | UI → host | `agent_id`, `accept_all` | `AgentChanged` |
 | `SetConversationBackground` | UI → host | `agent_id`, `background` | `AgentChanged`. `false` is **Take over**. No effect on an agent that no agent started (`D326`) |
@@ -2676,6 +2679,14 @@ the agent record, and detaches — rather than closes — any chat tab that was 
 
 **The host also sends `ConversationUnloaded` with no request**, for a harness that exited on its own
 and for a conversation that was idle for `HostSettings::unload_idle_minutes`.
+
+**`UpdateConversationSetup` replaces what a conversation launches with.** `RunSetup` holds `model?`,
+`thinking?`, `mode?`, `mcps`, `skills`, `grants` and `policies`. The lists are exact: the host adds
+nothing from the definition to them, in this launch and in every later one. For a running agent the
+host does an unload and a resume around the change, so the harness session continues under the same
+`agent_id`. `ConversationSetup` answers with the lists the definition adds already folded in.
+`resumes` is `false` where the next process cannot continue the session, and `refused` says why the
+agent takes no update. Both messages from the interface are for the window that owns the agent.
 
 **`AbortConversation` is an unload that does not ask.** An unload asks the harness to shut down
 and waits for it to; a harness that does not act on the ask is what makes that wait long, and the

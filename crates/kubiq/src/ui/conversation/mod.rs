@@ -310,11 +310,11 @@ pub fn lifecycle(conversation: &Conversation) -> Lifecycle {
 /// to reach back into the built list to hang the file's path on that one row, and a bare `9` there
 /// is the position-matching skew the list itself exists to prevent. It moves whenever a row or a
 /// separator is added above it, which is the other half of why it is not a literal.
-pub const LIFECYCLE_DUMP_ROW: usize = 9;
+pub const LIFECYCLE_DUMP_ROW: usize = 10;
 
 /// Which row of [`lifecycle_menu_rows`] is the rule above Hide and Close. The rows of
 /// [`lineage::menu_rows`] go in front of it.
-pub const LIFECYCLE_CLOSING_RULE: usize = 10;
+pub const LIFECYCLE_CLOSING_RULE: usize = 11;
 
 /// The rows the lifecycle menu draws, in order, each with whether it applies — a pure reading of
 /// the conversation's own state, pulled out of [`lifecycle_header`] so the enable/disable rule is
@@ -328,9 +328,9 @@ pub const LIFECYCLE_CLOSING_RULE: usize = 10;
 /// ```text
 /// 0 Stop   1 Abort   2 Unload   3 Resume
 /// 4 ─────
-/// 5 Info   6 Fork   7 persistence   8 accept-all   9 dump
-/// 10 ─────
-/// 11 Hide   12 Close
+/// 5 Info   6 Update agent settings   7 Fork   8 persistence   9 accept-all   10 dump
+/// 11 ─────
+/// 12 Hide   13 Close
 /// ```
 ///
 /// A separator is `("", false)` here and becomes [`ContextItem::separator`] in [`lifecycle_menu`],
@@ -385,6 +385,8 @@ pub fn lifecycle_menu_rows(
         // Always enabled: what it draws is the record the host already sent, so there is nothing
         // to be waiting for and nothing a conversation can be in the wrong state to answer.
         ("Info".to_string(), true),
+        // Always enabled: a conversation that does not run takes the new setup at its next launch.
+        ("Update agent settings".to_string(), true),
         // Two conditions, and they refuse for different reasons. `keeps_sessions` is about the
         // harness: one that writes its sessions outside the run directory would be copied into a
         // fork that shares its store rather than diverging. The turn state is about the moment:

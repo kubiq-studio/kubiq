@@ -214,6 +214,9 @@ mod tests {
             agent_home: AgentHome::Inherit,
             extra_rw: Vec::new(),
             policies: Vec::new(),
+            mcps: Vec::new(),
+            skills: Vec::new(),
+            exact: false,
             system_prompt: None,
         }
     }

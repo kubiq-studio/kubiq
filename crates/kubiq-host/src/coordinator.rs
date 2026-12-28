@@ -25,7 +25,7 @@ use kubiq_proto::ids::{
     SuggestId, ToolId,
 };
 use kubiq_proto::messages::{
-    AgentPicks, CatalogueModel, LoginStatus, Message, Secret, TaskField, WorkspaceInfo,
+    AgentPicks, CatalogueModel, LoginStatus, Message, RunSetup, Secret, TaskField, WorkspaceInfo,
 };
 use kubiq_proto::notifications::{Family, NotificationRequest};
 use kubiq_proto::projects::{IndexLevel, ProjectHealth, Scope, TrustKind};
@@ -770,6 +770,8 @@ struct PendingConversation {
     /// The sandbox policies this launch picked, from [`Message::StartConversation::policies`],
     /// carried through to [`ConverseOptions::policies`] the same way.
     policies: Vec<String>,
+    /// As [`ConverseOptions::exact`]: set by [`Coordinator::update_conversation_setup`].
+    exact: bool,
     /// The saved remote this conversation is bound to, from
     /// [`Message::StartConversation::remote`]: registered on its MCP row so every `kubiq-remote`
     /// call names it, and turned into the run's remote instructions on every launch (`D226`).
@@ -1809,12 +1811,11 @@ impl Coordinator {
                         fork: false,
                         // A revive sets it: this row is only what one reads.
                         redraw: false,
-                        // Not part of the persisted row yet: an mcp or skill pick made before a
-                        // restart does not survive one, same as `catalogue` above.
-                        mcps: Vec::new(),
-                        skills: Vec::new(),
+                        mcps: row.mcps,
+                        skills: row.skills,
                         extra_rw: row.extra_rw,
                         policies: row.policies,
+                        exact: row.exact,
                         // Not persisted: a revived remote agent comes back unbound (`G461`).
                         remote: None,
                         system_prompt: row.system_prompt,
@@ -5376,6 +5377,12 @@ impl Coordinator {
             Message::ResumeConversation { agent_id } => {
                 self.resume_conversation(client, agent_id);
             }
+            Message::AskConversationSetup { agent_id } => {
+                self.send_conversation_setup(client, agent_id);
+            }
+            Message::UpdateConversationSetup { agent_id, setup } => {
+                self.update_conversation_setup(client, agent_id, setup);
+            }
             Message::SetConversationPersistent {
                 agent_id,
                 persistent,
@@ -6689,6 +6696,8 @@ impl Coordinator {
                 skills,
                 extra_rw,
                 policies,
+                // A revive and a resume from the history set it, for a setup that was edited.
+                exact: false,
                 remote,
                 system_prompt,
                 opening: None,
@@ -6943,6 +6952,7 @@ impl Coordinator {
                 skills: pending.skills.clone(),
                 extra_rw: pending.extra_rw.clone(),
                 policies: pending.policies.clone(),
+                exact: pending.exact,
                 instructions: pending
                     .remote
                     .as_ref()
@@ -7440,6 +7450,174 @@ impl Coordinator {
         self.launch(client, agent_id, pending, None);
     }
 
+    /// The recipe's MCP servers without `kubiq-remote`: that one belongs to the remote binding,
+    /// which adds it.
+    fn own_mcps(pending: &PendingConversation) -> Vec<String> {
+        pending
+            .mcps
+            .iter()
+            .filter(|mcp| mcp.as_str() != crate::mcp::catalogue::KUBIQ_REMOTE)
+            .cloned()
+            .collect()
+    }
+
+    /// Why this conversation takes no update of its setup. The user consented to a space's agent in
+    /// the dialog of the space, and `run_for_space` checked that setup (`D321`).
+    fn setup_refusal(&self, agent_id: AgentId) -> Option<String> {
+        self.spaces
+            .ear(agent_id)
+            .is_some()
+            .then(|| "A space started this agent. Its settings cannot be changed here.".to_string())
+    }
+
+    /// Answer [`Message::AskConversationSetup`]: the recipe, with what the definition adds to it.
+    fn send_conversation_setup(&mut self, client: ClientId, agent_id: AgentId) {
+        if !self.drives(client, agent_id) {
+            return;
+        }
+        // A session id that arrived since the last poll counts.
+        self.remember_sessions();
+        let Some(pending) = self.pending_conversations.get(&agent_id).cloned() else {
+            return;
+        };
+        let union = |mut held: Vec<String>, picked: Vec<String>| {
+            for name in picked {
+                if !held.contains(&name) {
+                    held.push(name);
+                }
+            }
+            held
+        };
+        // A run that names no definition takes the servers and the skills of the one named
+        // `default`, and nothing else of it (`Agents::converse`).
+        let brings = match pending.definition.as_deref() {
+            _ if pending.exact => Default::default(),
+            None if pending.bare => Default::default(),
+            id => {
+                let root = self.projects.root_holding(pending.project_id, &pending.cwd);
+                let mut brings = self.agents.definition_brings(
+                    id.unwrap_or("default"),
+                    pending.project_id,
+                    self.project_root(root).as_deref(),
+                    self.local_agents(pending.project_id).as_deref(),
+                );
+                if id.is_none() {
+                    brings.extra_rw.clear();
+                    brings.policies.clear();
+                }
+                brings
+            }
+        };
+        let filled = |value: &Option<String>| value.clone().filter(|it| !it.is_empty());
+        let setup = RunSetup {
+            model: filled(&pending.chosen_model),
+            thinking: filled(&pending.chosen_thinking),
+            mode: filled(&pending.chosen_mode),
+            mcps: union(brings.mcps, Self::own_mcps(&pending)),
+            skills: union(brings.skills, pending.skills.clone()),
+            grants: union(brings.extra_rw, pending.extra_rw.clone())
+                .into_iter()
+                .map(|path| kubiq_proto::settings::Grant { path, write: true })
+                .collect(),
+            policies: union(brings.policies, pending.policies.clone()),
+        };
+        let resumes = pending.resume.is_some()
+            || conversation_record::prompts(&self.sessions(), agent_id).is_empty();
+        self.host.send(
+            To::Client(client),
+            Message::ConversationSetup {
+                agent_id,
+                project_id: pending.project_id,
+                agent_type: pending.agent_type,
+                account: pending.account,
+                setup,
+                running: self.conversations.contains_key(&agent_id),
+                resumes,
+                refused: self.setup_refusal(agent_id),
+            },
+        );
+    }
+
+    /// Replace what a conversation launches with, and restart it when it runs.
+    ///
+    /// An unload, a new recipe and a resume. The harness has no way to take a server, a folder or
+    /// a policy while it runs, so the process goes. The recipe keeps the harness's own session id,
+    /// so the next process continues the same session, and the window keeps its transcript. A
+    /// one-shot harness has no process between turns: its next prompt launches with the new recipe.
+    fn update_conversation_setup(&mut self, client: ClientId, agent_id: AgentId, setup: RunSetup) {
+        if !self.drives(client, agent_id) {
+            return;
+        }
+        if let Some(why) = self.setup_refusal(agent_id) {
+            self.refuse_conversation(client, agent_id, why);
+            return;
+        }
+        if !self.pending_conversations.contains_key(&agent_id) {
+            return;
+        }
+        // Stopping the process loses a session id that no poll has read yet.
+        self.remember_sessions();
+        let running = self.conversations.contains_key(&agent_id);
+        if running {
+            self.unload_conversation(client, agent_id);
+        }
+        let Some(pending) = self.pending_conversations.get_mut(&agent_id) else {
+            return;
+        };
+        pending.chosen_model = setup.model;
+        pending.chosen_thinking = setup.thinking;
+        pending.chosen_mode = setup.mode;
+        // A launch reads the last used level from it where the recipe names none, and here "none"
+        // is an answer.
+        pending.catalogue = Vec::new();
+        pending.mcps = setup.mcps;
+        if pending.remote.is_some() {
+            pending
+                .mcps
+                .push(crate::mcp::catalogue::KUBIQ_REMOTE.to_string());
+        }
+        pending.skills = setup.skills;
+        pending.extra_rw = rw_paths(setup.grants);
+        pending.policies = setup.policies;
+        pending.exact = true;
+
+        // The pickers of the window show the old answers, and a native harness never states them.
+        let models = probe_catalogue(
+            &pending.agent_type,
+            pending.account.as_deref().unwrap_or_default(),
+            self.agents.commands(),
+            &self.catalogue,
+        )
+        .unwrap_or_default();
+        let (last_model, _) = self
+            .catalogue
+            .last_used(&pending.agent_type)
+            .unwrap_or_default();
+        let options = build_config_options(
+            &pending.agent_type,
+            &models,
+            &advertised_model(&models, pending.chosen_model.as_deref(), &last_model),
+            pending.chosen_thinking.as_deref().unwrap_or_default(),
+            pending.chosen_mode.as_deref().unwrap_or_default(),
+        );
+        pending.next_seq += 1;
+        let seq = pending.next_seq;
+        self.host.send(
+            To::Client(client),
+            Message::ConversationUpdate {
+                agent_id,
+                seq,
+                update: Box::new(ConvUpdate::ConfigOptions(options)),
+                raw: None,
+            },
+        );
+        self.remember_conversation(agent_id);
+        self.track_conversation(agent_id);
+        if running {
+            self.resume_conversation(client, agent_id);
+        }
+    }
+
     /// Mark a conversation as one to keep, or stop keeping it.
     ///
     /// The flag lives on the durable row and nowhere else, because what it decides happens after
@@ -7723,6 +7901,13 @@ impl Coordinator {
                     pending.chosen_thinking.clone(),
                     pending.chosen_mode.clone(),
                     pending.system_prompt.clone(),
+                    (
+                        Self::own_mcps(pending),
+                        pending.skills.clone(),
+                        pending.extra_rw.clone(),
+                        pending.policies.clone(),
+                        pending.exact,
+                    ),
                 )
             })
             .or_else(|| {
@@ -7736,11 +7921,21 @@ impl Coordinator {
                         row.thinking,
                         row.mode,
                         row.system_prompt,
+                        (row.mcps, row.skills, row.extra_rw, row.policies, row.exact),
                     )
                 })
             });
-        let Some((agent_type, cwd, account, definition, model, thinking, mode, system_prompt)) =
-            facts
+        let Some((
+            agent_type,
+            cwd,
+            account,
+            definition,
+            model,
+            thinking,
+            mode,
+            system_prompt,
+            (mcps, skills, extra_rw, policies, exact),
+        )) = facts
         else {
             self.refuse_conversation(
                 client,
@@ -7847,14 +8042,14 @@ impl Coordinator {
             model,
             thinking,
             mode,
-            Vec::new(),
-            Vec::new(),
+            mcps,
+            skills,
             // A relaunch from a stored recipe, not a spawn: who once asked for this agent is not
             // on the row, and re-stamping a parent a reassignment has since cleared would invent
             // a link nobody made.
             None,
-            Vec::new(),
-            Vec::new(),
+            extra_rw,
+            policies,
             // The binding is not on the row: the window's, or the live recipe's, above (`G461`).
             remote,
             // The live recipe's, else the row's: the run keeps the prompt it started with.
@@ -7920,10 +8115,12 @@ impl Coordinator {
             // directory ignores it.
             pending.fork = forking;
             pending.bare = bare;
+            pending.exact = exact;
             // A revived conversation's window holds no transcript, re-attach or fork: the history
             // a bridge replays on loading the session is what draws it.
             pending.redraw = true;
         }
+        self.remember_conversation(agent_id);
         if forking {
             let sessions = self.sessions();
             if let Some(mut row) = conversation_record::load(&sessions, agent_id) {
@@ -8382,9 +8579,11 @@ impl Coordinator {
         if let Some(pending) = self.pending_conversations.get_mut(&agent_id) {
             pending.resume = Some(harness_session_id);
             pending.fork = false;
+            pending.exact = tracked.as_ref().is_some_and(|row| row.track.exact);
             // The window holds none of this transcript: the history the harness replays draws it.
             pending.redraw = true;
         }
+        self.remember_conversation(agent_id);
         if let Some(row) = tracked.filter(|row| row.title.is_some()) {
             if let Some(pending) = self.pending_conversations.get_mut(&agent_id) {
                 pending.named = true;
@@ -8437,13 +8636,8 @@ impl Coordinator {
         let model = Some(live_model)
             .filter(|model| !model.is_empty())
             .or_else(|| chosen.filter(|model| !model.is_empty()));
-        // The `kubiq-remote` server belongs to a remote binding, which a resume does not restore.
-        let mcps: Vec<String> = pending
-            .mcps
-            .iter()
-            .filter(|mcp| mcp.as_str() != crate::mcp::catalogue::KUBIQ_REMOTE)
-            .cloned()
-            .collect();
+        // A resume does not restore a remote binding.
+        let mcps = Self::own_mcps(pending);
         self.history.update(
             pending.project_id,
             &pending.agent_type,
@@ -8455,6 +8649,7 @@ impl Coordinator {
                 track.track.mcps = mcps;
                 track.track.skills = pending.skills.clone();
                 track.track.policies = pending.policies.clone();
+                track.track.exact = pending.exact;
                 track.track.system_prompt = pending.system_prompt.clone();
                 track.grants = pending.extra_rw.clone();
                 if title.is_some() {
@@ -8547,6 +8742,9 @@ impl Coordinator {
             agent_home: self.settings.host().agent_home.clone(),
             extra_rw: pending.extra_rw.clone(),
             policies: pending.policies.clone(),
+            mcps: Self::own_mcps(pending),
+            skills: pending.skills.clone(),
+            exact: pending.exact,
             system_prompt: pending.system_prompt.clone(),
         };
         conversation_record::save(&sessions, agent_id, &record);
@@ -12145,6 +12343,7 @@ impl Coordinator {
             skills: picks.skills,
             extra_rw: rw_paths(picks.grants),
             policies: picks.policies,
+            exact: false,
             prompt: None,
             resume: None,
             fork: false,
@@ -14036,6 +14235,7 @@ mod tests {
                 skills: Vec::new(),
                 extra_rw: Vec::new(),
                 policies: Vec::new(),
+                exact: false,
                 remote: None,
                 system_prompt: None,
                 opening: None,
@@ -14503,6 +14703,162 @@ mod tests {
             .resume = session;
         coordinator.unload_idle();
         assert!(!coordinator.conversations.contains_key(&agent_id));
+    }
+
+    fn a_setup() -> RunSetup {
+        RunSetup {
+            model: Some("opus".to_string()),
+            thinking: None,
+            mode: Some("plan".to_string()),
+            mcps: vec!["project-info".to_string()],
+            skills: vec!["review".to_string()],
+            grants: vec![kubiq_proto::settings::Grant {
+                path: "/shared".to_string(),
+                write: true,
+            }],
+            policies: vec!["offline".to_string()],
+        }
+    }
+
+    /// An update of a running agent stops the process, replaces the recipe and launches again on
+    /// the same harness session. `not-a-real-harness` proves the launch: it is refused at once.
+    #[test]
+    fn an_update_of_the_setup_restarts_a_running_agent_in_the_same_session() {
+        let (mut coordinator, client) = test_coordinator();
+        let (agent_id, _) = seed_live_conversation(&mut coordinator, &client, 5);
+        coordinator
+            .pending_conversations
+            .get_mut(&agent_id)
+            .unwrap()
+            .resume = Some("hs-1".to_string());
+
+        coordinator.update_conversation_setup(client.id(), agent_id, a_setup());
+
+        let said = drain_all(&client);
+        let at = |found: &dyn Fn(&Message) -> bool| said.iter().position(found);
+        let unloaded = at(&|it| matches!(it, Message::ConversationUnloaded { .. }));
+        let options = at(&|it| {
+            matches!(it, Message::ConversationUpdate { update, .. }
+                if matches!(**update, ConvUpdate::ConfigOptions(_)))
+        });
+        let launched = at(&|it| matches!(it, Message::ConversationError { .. }));
+        assert!(
+            unloaded.is_some() && unloaded < options && options < launched,
+            "stop, new answers, launch: {said:?}"
+        );
+        let pending = &coordinator.pending_conversations[&agent_id];
+        assert_eq!(pending.resume.as_deref(), Some("hs-1"), "the same session");
+        assert_eq!(pending.chosen_model.as_deref(), Some("opus"));
+        assert_eq!(pending.chosen_mode.as_deref(), Some("plan"));
+        assert_eq!(pending.mcps, vec!["project-info".to_string()]);
+        assert_eq!(pending.skills, vec!["review".to_string()]);
+        assert_eq!(pending.extra_rw, vec!["/shared".to_string()]);
+        assert_eq!(pending.policies, vec!["offline".to_string()]);
+        assert!(pending.exact);
+    }
+
+    /// An agent that does not run takes the new setup and stays stopped. The row keeps it, so a
+    /// restart of the host launches with it.
+    #[test]
+    fn an_update_of_the_setup_leaves_an_unloaded_agent_stopped() {
+        let (mut coordinator, client) = test_coordinator();
+        let (agent_id, _) = seed_live_conversation(&mut coordinator, &client, 5);
+        coordinator.unload_conversation(client.id(), agent_id);
+        let _ = drain_all(&client);
+
+        coordinator.update_conversation_setup(client.id(), agent_id, a_setup());
+
+        let said = drain_all(&client);
+        assert!(
+            !said
+                .iter()
+                .any(|it| matches!(it, Message::ConversationError { .. })),
+            "nothing was launched: {said:?}"
+        );
+        let row = conversation_record::load(&coordinator.sessions(), agent_id).unwrap();
+        assert_eq!(row.mcps, vec!["project-info".to_string()]);
+        assert_eq!(row.skills, vec!["review".to_string()]);
+        assert_eq!(row.policies, vec!["offline".to_string()]);
+        assert!(row.exact);
+
+        // A revive from the row alone launches with the same setup.
+        let held = tempfile::TempDir::new().unwrap();
+        let folder = held.path().canonicalize().unwrap();
+        let project_id = add_test_project(&mut coordinator, &folder);
+        coordinator.pending_conversations.remove(&agent_id);
+        coordinator.revive_conversation(
+            client.id(),
+            agent_id,
+            agent_id,
+            project_id,
+            SessionId::generate(),
+            None,
+        );
+        let pending = &coordinator.pending_conversations[&agent_id];
+        assert_eq!(pending.mcps, vec!["project-info".to_string()]);
+        assert_eq!(pending.skills, vec!["review".to_string()]);
+        assert_eq!(pending.extra_rw, vec!["/shared".to_string()]);
+        assert_eq!(pending.policies, vec!["offline".to_string()]);
+        assert!(pending.exact);
+    }
+
+    /// The question answers with the recipe, says whether a save restarts, and answers only the
+    /// window that owns the agent. That window alone may update it.
+    #[test]
+    fn the_setup_of_an_agent_is_told_to_its_owner_alone() {
+        let (mut coordinator, client) = test_coordinator();
+        let (agent_id, project_id) = seed_live_conversation(&mut coordinator, &client, 5);
+        {
+            let pending = coordinator
+                .pending_conversations
+                .get_mut(&agent_id)
+                .unwrap();
+            pending.bare = true;
+            pending.mcps = vec![
+                "project-info".to_string(),
+                crate::mcp::catalogue::KUBIQ_REMOTE.to_string(),
+            ];
+            pending.resume = Some("hs-1".to_string());
+        }
+
+        let (hub, _host) = bus::hub();
+        let _first = hub.connect();
+        let stranger = hub.connect().id();
+        assert_ne!(stranger, client.id());
+        coordinator.send_conversation_setup(stranger, agent_id);
+        coordinator.update_conversation_setup(stranger, agent_id, a_setup());
+        assert!(drain_all(&client).is_empty());
+        assert!(!coordinator.pending_conversations[&agent_id].exact);
+
+        coordinator.send_conversation_setup(client.id(), agent_id);
+        let said = drain_all(&client);
+        let [
+            Message::ConversationSetup {
+                project_id: told,
+                setup,
+                running,
+                resumes,
+                refused,
+                ..
+            },
+        ] = said.as_slice()
+        else {
+            panic!("one answer: {said:?}");
+        };
+        assert_eq!(*told, project_id);
+        assert_eq!(
+            setup.mcps,
+            vec!["project-info".to_string()],
+            "the remote binding's own server is not the user's to untick"
+        );
+        assert!(*running && *resumes);
+        assert_eq!(*refused, None);
+
+        coordinator
+            .conversations
+            .remove(&agent_id)
+            .unwrap()
+            .stop(true);
     }
 
     #[test]

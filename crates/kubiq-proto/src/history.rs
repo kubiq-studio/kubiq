@@ -73,6 +73,9 @@ pub struct HistoryTrack {
     pub skills: Vec<String>,
     #[serde(default)]
     pub policies: Vec<String>,
+    /// The lists above are all of it: the definition adds nothing to them.
+    #[serde(default)]
+    pub exact: bool,
     /// The system prompt the run was composed with, so a resume places it again.
     #[serde(default)]
     pub system_prompt: Option<crate::messages::SystemPromptPick>,

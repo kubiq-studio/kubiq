@@ -9,7 +9,8 @@ use kubiq_proto::conversation::ConfigChoice;
 use kubiq_proto::ids::{ProjectId, TaskId};
 use kubiq_proto::messages::{
     AgentDefinition, AgentReach, AgentTypeInfo, CatalogueModel, DIRECTIVE_HEAD, DIRECTIVE_TAIL,
-    SystemPromptPick, SystemPromptSupportInfo, TAG_COORDINATOR, TAG_DOC, TAG_WORKER, agent_preamble,
+    RunSetup, SystemPromptPick, SystemPromptSupportInfo, TAG_COORDINATOR, TAG_DOC, TAG_WORKER,
+    agent_preamble,
 };
 use kubiq_proto::settings::Grant;
 use kubiq_proto::work::AgentId;
@@ -22,6 +23,24 @@ pub enum Purpose {
     Start,
     /// Write a definition. No definition row in the target picker, no `Start`, a name and a `Save`.
     AgentDefinition,
+    /// Change what a conversation that exists runs with ([`AgentUpdate`]). The harness and the
+    /// account are read only: the session lives under them.
+    Update,
+}
+
+/// The conversation a [`Purpose::Update`] form is about, as `Message::ConversationSetup` told it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentUpdate {
+    pub agent_id: AgentId,
+    /// Whether a process runs, so a save restarts it and asks first.
+    pub running: bool,
+    /// Whether the next process continues the same harness session. `false` loses what the agent
+    /// remembers, and the confirm says it.
+    pub resumes: bool,
+    /// What the conversation runs with now. An equal answer has nothing to save.
+    pub before: RunSetup,
+    /// Whether the restart confirm is up over the form.
+    pub confirming: bool,
 }
 
 /// Which half of the New agent dialog is in front.
@@ -279,6 +298,8 @@ pub struct NewAgentForm {
     /// screen or with no active project: there the start is not about one project, so it has to
     /// name one. The pick itself is `AppState::new_agent_project`, which the launch path reads.
     pub pick_project: bool,
+    /// The conversation being edited. `Some` exactly under [`Purpose::Update`].
+    pub update: Option<AgentUpdate>,
 }
 
 /// Which workspace a start runs in (D252).
@@ -539,7 +560,64 @@ impl NewAgentForm {
             workspace_start: None,
             workspace_error: None,
             pick_project: false,
+            update: None,
         }
+    }
+
+    /// The form over a conversation that exists, holding what it runs with now.
+    pub fn from_setup(
+        project: ProjectId,
+        agent_type: String,
+        account: Option<String>,
+        update: AgentUpdate,
+    ) -> Self {
+        let setup = update.before.clone();
+        Self {
+            target: Some(Target::Harness {
+                agent_type: agent_type.clone(),
+                account: account.clone(),
+            }),
+            agent_type,
+            account,
+            model: setup.model,
+            thinking: setup.thinking,
+            mode: setup.mode,
+            mcps: setup.mcps,
+            skills: setup.skills,
+            grants: setup.grants,
+            policy_picks: setup.policies,
+            project: Some(project),
+            update: Some(update),
+            ..Self::new(Purpose::Update)
+        }
+    }
+
+    /// The answers a [`Purpose::Update`] form saves.
+    pub fn as_setup(&self) -> RunSetup {
+        RunSetup {
+            model: self.model.clone(),
+            thinking: self.thinking.clone(),
+            mode: self.mode.clone(),
+            mcps: self.mcps.clone(),
+            skills: self.skills.clone(),
+            grants: self.grants.clone(),
+            policies: self.policy_picks.clone(),
+        }
+    }
+
+    /// Whether a [`Purpose::Update`] form holds something to save. The order of a list is not a
+    /// change: a tick taken off and put back is the same setup.
+    pub fn setup_changed(&self) -> bool {
+        let sorted = |mut setup: RunSetup| {
+            setup.mcps.sort();
+            setup.skills.sort();
+            setup.policies.sort();
+            setup.grants.sort_by(|a, b| a.path.cmp(&b.path));
+            setup
+        };
+        self.update
+            .as_ref()
+            .is_some_and(|update| sorted(self.as_setup()) != sorted(update.before.clone()))
     }
 
     /// Whether a start that asked for a new workspace is out and not answered yet. Start does
@@ -564,7 +642,7 @@ impl NewAgentForm {
         Self {
             target: Some(match purpose {
                 Purpose::Start => Target::AgentDefinition(definition.id.clone()),
-                Purpose::AgentDefinition => Target::Harness {
+                Purpose::AgentDefinition | Purpose::Update => Target::Harness {
                     agent_type: definition.agent_type.clone(),
                     account: definition.account.clone(),
                 },
@@ -1174,7 +1252,10 @@ mod tests {
         definition.reach = AgentReach::Project;
         let form = NewAgentForm::from_definition(&definition, Purpose::AgentDefinition);
         assert!(form.may_create_workspace);
-        assert_eq!(form.as_definition("a".to_string()).reach, AgentReach::Project);
+        assert_eq!(
+            form.as_definition("a".to_string()).reach,
+            AgentReach::Project
+        );
         assert!(
             form.as_definition("reviewer".to_string())
                 .may_create_workspace

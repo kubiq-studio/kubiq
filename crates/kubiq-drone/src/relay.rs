@@ -1123,6 +1123,8 @@ fn refusal(message: &Message) -> Option<Message> {
         | UnloadConversation { agent_id }
         | AbortConversation { agent_id }
         | ResumeConversation { agent_id }
+        | AskConversationSetup { agent_id }
+        | UpdateConversationSetup { agent_id, .. }
         | SetConversationPersistent { agent_id, .. }
         | SetConversationAcceptAll { agent_id, .. }
         | SetConversationBackground { agent_id, .. }
