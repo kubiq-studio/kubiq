@@ -200,13 +200,16 @@ chrono = "0.4"
 
 # Mermaid, drawn here. A pure-Rust renderer with no browser and no system library behind it, which
 # is what lets a diagram be drawn on a background thread of the interface's own. **Pinned with `=`**:
-# its API moved across the 0.8 pre-releases, and the pin is half of the diagram cache's version
+# its API moves between minor releases, and the pin is half of the diagram cache's version
 # marker — the two move together or the cache serves yesterday's picture forever. `all-diagrams`
-# because since 0.8.0 the output features select no diagram family of their own.
-merman = { version = "=0.8.0", default-features = false, features = [
+# because the output features select no diagram family of their own. `parity-svg` and
+# `layout-mermaid-legacy` give the markup of Mermaid, which `state/diagrams/style.rs` reads.
+merman = { version = "=0.14.0", default-features = false, features = [
     "all-diagrams",
     "layout-cytoscape",
     "svg",
+    "parity-svg",
+    "layout-mermaid-legacy",
 ] }
 # The text widths a diagram is laid out with, and the facts `state/diagrams/check.rs` reads off a
 # drawn one. **The version and the features are GPUI's own**, because GPUI paints the SVG with them:

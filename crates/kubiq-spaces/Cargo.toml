@@ -118,8 +118,8 @@ base64 = { version = "0.23", optional = true }
 percent-encoding = { version = "2", optional = true }
 anyhow = { version = "1", optional = true }
 flume = { version = "0.12", optional = true }
-# The signature of a package. A release candidate, because it is the one version in the lock.
-ed25519-dalek = { version = "=3.0.0-rc.1", optional = true }
+# The signature of a package.
+ed25519-dalek = { version = "=3.0.0", optional = true }
 getrandom = { version = "0.4", optional = true }
 # The interpreter and its TypeScript front end, at the versions of `crates/kubiq`'s script page.
 # `loader` gives ES modules. `futures` stays off, because the event loop is this crate's own.

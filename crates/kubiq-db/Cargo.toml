@@ -44,7 +44,7 @@ stringprep = "0.1"
 quick-xml = "0.42"
 # The plan analyzer's YAML reader (`pg::plan::read`). The version the lock already holds (through
 # merman), so the graph keeps one serde-saphyr. `deserialize` adds `annotate-snippets` only.
-serde-saphyr = { version = "=1.0.0", default-features = false, features = ["deserialize"] }
+serde-saphyr = { version = "=1.3.0", default-features = false, features = ["deserialize"] }
 
 # ---- `drivers` ----
 rusqlite = { version = "0.40", optional = true, features = ["bundled", "column_decltype"] }

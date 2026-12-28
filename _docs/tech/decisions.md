@@ -6590,7 +6590,7 @@ Each reader (`pg::plan::read`: JSON, XML, YAML, text) gives the JSON objects `EX
 JSON)` writes, and `PgPlan` reads only those. A paste is cleaned and cut into one chunk for each
 plan before a reader sees it. A plan the user keeps is a Markdown file with the plan verbatim in a
 `pgplan` block, drawn by a contributed viewer (`D204`) that reuses the analyzer's body. The YAML
-reader is `serde-saphyr` 1.0.0, the version that `merman` puts in the lock, not the 3.0
+reader is `serde-saphyr` 1.3.0, the version that `merman` puts in the lock, not the 3.0
 line the evaluation named.
 
 **Why:** one model keeps the enrichment, the rules, the views and the agent tools blind to the
