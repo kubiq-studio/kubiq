@@ -11,11 +11,11 @@ depends_on: [inbox-agent-graph-final, inbox-agents-definitions, inbox-agent-port
 
 # Proposal — cross-agent operations, and one Kubiq agent over every project
 
-> **Implementation status, 2026-12-28: partially implemented.** Phases 1 to 4 are built. Phases 5
-> and 6 are not. Where the text below states another status, this block is
+> **Implementation status, 2026-12-28: partially implemented.** Phases 1 to 5 are built. Phase 6
+> is not. Where the text below states another status, this block is
 > correct.
 >
-> **Done** (`D318`, `D319`, `D320`, `D321`)
+> **Done** (`D318` to `D322`)
 > - `agent_list`, `agent_inspect`, the digest, the process tree and `AgentDefinition::reach`.
 > - `agent_start`, `agent_send`, `agent_report` and `agent_stop`. The inbox on disk, the automatic report, the
 >   limits and the lineage (`crew.rs`).
@@ -23,7 +23,7 @@ depends_on: [inbox-agent-graph-final, inbox-agents-definitions, inbox-agent-port
 > - `AgentDefinition::delegates`, and **Take over**.
 > - A mission starts its agents and speaks to them with the same start and the same inbox (`D320`).
 > - The marks of §5.1 in the chat, the sidebar and Teams. The agent over all projects on top of All Teams.
-> - The `project` argument, and `kubiq-projects` with its four tools.
+> - The `project` argument, and `kubiq-projects` with its four tools. The system project and the Kubiq agent.
 >
 > **Different from the text**
 > - The tool is `agent_start` and not `agent_spawn`. An interactive child opens no tab by itself.
@@ -41,7 +41,7 @@ depends_on: [inbox-agent-graph-final, inbox-agents-definitions, inbox-agent-port
 >
 > **Missing**
 >
-> - The system project and the shipped definition.
+> - A screen for the board and the wiki of the system project.
 > - The card of `project_create` cannot edit the proposal, and a clone uses no connection.
 > - **Stop family**, and the notification for each action that ran under a lease.
 > - The inspector in the interface.
@@ -307,8 +307,8 @@ table and the delivery at the end of the turn are the ones that exist.
 ## 7. The Kubiq agent
 
 One agent coordinates the agents of each open project. It is a **global definition with the reach
-`kubiq`**, and not a new kind of agent. Kubiq ships one, disabled, with a prompt that says: delegate,
-do not edit code.
+`kubiq`**, and not a new kind of agent. Kubiq writes one at the first start of the agent (`D322`), with a
+prompt that says: delegate, do not edit code.
 
 ### 7.1 Where it lives
 

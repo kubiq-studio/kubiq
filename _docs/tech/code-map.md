@@ -866,7 +866,8 @@ crates/kubiq/src/
 │   │   ├── mod.rs
 │   │   ├── overview.rs
 │   │   ├── overview_side.rs
-│   │   └── tokens.rs
+│   │   ├── tokens.rs
+│   │   └── kubiq_agent.rs
 │   ├── item.rs
 │   ├── discovery.rs
 │   ├── exec.rs
@@ -1073,7 +1074,8 @@ crates/kubiq/src/
 │   ├── providers_page.rs
 │   ├── pulls.rs
 │   ├── items_edit.rs
-│   └── spaces.rs
+│   ├── spaces.rs
+│   └── kubiq_agent.rs
 ├── version.rs
 ├── ext/
 │   ├── id.rs
@@ -1591,6 +1593,7 @@ the documents in its row.
 | `crates/kubiq/src/app/items.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md) |
 | `crates/kubiq/src/app/items_verbs.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md) |
 | `crates/kubiq/src/app/kb.rs` | [`wip/kb.md`](../wip/kb.md) |
+| `crates/kubiq/src/app/kubiq_agent.rs` | [`features/stats.md`](../features/stats.md) |
 | `crates/kubiq/src/app/mark.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
 | `crates/kubiq/src/app/mission.rs` | [`features/workbench-agents.md`](../features/workbench-agents.md), [`features/workbench-tasks.md`](../features/workbench-tasks.md) |
 | `crates/kubiq/src/app/mod.rs` | [`features/panes-and-terminals.md`](../features/panes-and-terminals.md), [`features/workbench.md`](../features/workbench.md), [`inbox/completed/teams-cross-project.md`](../inbox/completed/teams-cross-project.md), [`architecture.md`](./architecture.md), [`ui-and-design.md`](./ui-and-design.md) |
@@ -1965,6 +1968,7 @@ the documents in its row.
 | `crates/kubiq/src/ui/spaces/hub.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/ui/spaces/manifest.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq/src/ui/spaces/settings.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
+| `crates/kubiq/src/ui/stats/kubiq_agent.rs` | [`features/stats.md`](../features/stats.md) |
 | `crates/kubiq/src/ui/stats/mod.rs` | [`features/stats.md`](../features/stats.md) |
 | `crates/kubiq/src/ui/stats/overview.rs` | [`features/stats.md`](../features/stats.md) |
 | `crates/kubiq/src/ui/stats/overview_side.rs` | [`features/stats.md`](../features/stats.md) |

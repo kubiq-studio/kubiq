@@ -226,6 +226,7 @@ fn a_project_at(root: &str) -> ProjectSnapshot {
             custom_colour: None,
             storage: Default::default(),
             temporary: false,
+            system: false,
             created_at: Utc::now(),
             last_opened_at: None,
             search_excludes: Vec::new(),

@@ -78,12 +78,13 @@ pub(crate) fn render(
                 .flex_wrap()
                 .items_start()
                 .gap_6()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(LIST_MIN))
-                        .child(agents_section(app, &rows, &projects, window, cx)),
-                )
+                .child(div().flex_1().min_w(px(LIST_MIN)).child(agents_section(
+                    app,
+                    &rows,
+                    &app.held_projects(cx),
+                    window,
+                    cx,
+                )))
                 .child(
                     div()
                         .w(px(SIDE_WIDTH))

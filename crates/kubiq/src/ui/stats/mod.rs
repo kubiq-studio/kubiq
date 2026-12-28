@@ -13,6 +13,7 @@
 //! timer while this screen is up — see `AppState::poll_stats`. The agents come from the window's
 //! open projects, which are pushed.
 
+mod kubiq_agent;
 mod overview;
 mod overview_side;
 mod tokens;
@@ -64,8 +65,10 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         .collect();
 
     let page = match tab {
-        StatsTab::Overview => overview::render(app, window, cx),
-        StatsTab::Tokens => tokens::render(app, cx),
+        StatsTab::Overview => page(overview::render(app, window, cx)),
+        // A conversation scrolls by itself and fills the page.
+        StatsTab::Kubiq => kubiq_agent::render(app, window, cx),
+        StatsTab::Tokens => page(tokens::render(app, cx)),
     };
 
     div()
@@ -94,25 +97,31 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                     .into_any_element(),
             ),
         ))
-        .child(crate::ui::kit::scroll_area(
-            div()
-                .id("stats-page")
-                .flex_1()
-                .min_h(px(0.))
-                .overflow_y_scroll()
-                .child(
-                    div()
-                        .w_full()
-                        .max_w(px(1280.))
-                        .mx_auto()
-                        .p_6()
-                        .flex()
-                        .flex_col()
-                        .gap_6()
-                        .child(page),
-                ),
-        ))
+        .child(page)
         .into_any_element()
+}
+
+/// A page that scrolls in a centred column.
+fn page(body: AnyElement) -> AnyElement {
+    crate::ui::kit::scroll_area(
+        div()
+            .id("stats-page")
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(1280.))
+                    .mx_auto()
+                    .p_6()
+                    .flex()
+                    .flex_col()
+                    .gap_6()
+                    .child(body),
+            ),
+    )
+    .into_any_element()
 }
 
 /// The title, the pulse line under it, and the two ways to start work. New Agent is the one

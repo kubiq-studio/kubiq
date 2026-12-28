@@ -232,6 +232,7 @@ impl Coordinator {
         self.projects
             .records()
             .iter()
+            .filter(|record| !record.system)
             .filter_map(|record| {
                 let open = self.is_held(record.id);
                 if record.temporary && !open {

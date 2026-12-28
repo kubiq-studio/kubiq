@@ -149,6 +149,8 @@ recolour and a move on disk.
 | `OpenedProject` | UI → host | `project_id` | `ProjectChanged` |
 | `OpenProjectBehind` | host → UI | `project_id` | `ProjectOpenedBehind`. One window, `To::Client`. The user accepted the proposal of its agent (`D321`). The project on screen stays, and a project that a window holds does not move |
 | `ProjectOpenedBehind` | UI → host | `project_id`, `error?` | `ProjectChanged`, with the time of the opening. It goes to the local host after the `ProjectsHeld` that names the project. The agent gets the result as a turn |
+| `OpenKubiqAgent` | UI → host | `start` | `KubiqAgent`. The local host makes the system project when there is none (`D322`), and with `start` the definition and the agent. The window must hold the project before a start |
+| `KubiqAgent` | host → UI | `project_id?`, `error?` | Nothing. One window, `To::Client`. It comes after the `ProjectAdded` of a new system project and the `ConversationStarted` of a start |
 | `AdoptProject` | UI → host | `project_id` | — |
 | `RefreshProject` | UI → host | `project_id` | `ProjectChanged` |
 | `ServeProject` | UI → drone | `project_id`, `path` (the far folder) | `ProjectList` to every client, or `ProjectError`; a local host refuses it with `ProjectError` |

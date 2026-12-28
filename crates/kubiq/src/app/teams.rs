@@ -407,7 +407,7 @@ impl AppState {
     /// same rule about which hand-placed cards survive. Nothing to do for a window holding no
     /// project — [`Self::teams_merged`] answers `None` and there is no canvas.
     pub(super) fn settle_window_layout(&mut self, relayout: bool, cx: &App) {
-        let projects = self.window_projects(cx);
+        let projects = self.held_projects(cx);
         let Some((work, _)) = self.teams_merged(&projects) else {
             return;
         };

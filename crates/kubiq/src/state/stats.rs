@@ -26,14 +26,16 @@ pub enum StatsTab {
     /// What runs now and what needs the user: tiles, the live agents, projects, activity.
     #[default]
     Overview,
+    /// The chat of the agent that coordinates every open project (`D322`).
+    Kubiq,
     /// What the agents have spent, day by day, by project and by model.
     Tokens,
 }
 
 impl StatsTab {
-    /// The two, in the order the strip draws them.
+    /// The three, in the order the strip draws them.
     pub fn all() -> &'static [StatsTab] {
-        &[StatsTab::Overview, StatsTab::Tokens]
+        &[StatsTab::Overview, StatsTab::Kubiq, StatsTab::Tokens]
     }
 
     /// What the strip's tab says.
@@ -48,8 +50,9 @@ impl StatsTab {
 }
 
 /// The tab and the line beside it, one row per [`StatsTab`], in variant order.
-const TAB_COPY: [(&str, &str); 2] = [
+const TAB_COPY: [(&str, &str); 3] = [
     ("Overview", "What runs now, and what needs you."),
+    ("Kubiq agent", "One agent over every open project."),
     ("Token usage", "What the agents have spent, by day."),
 ];
 
@@ -179,6 +182,16 @@ pub struct StatsState {
     /// When a login's plan was last asked for again, in unix seconds, by `(harness, account)`. See
     /// [`StatsState::quota_due`].
     pub quota_asked_at: HashMap<(String, String), i64>,
+    pub kubiq: KubiqPage,
+}
+
+/// What the Kubiq agent's page waits for. The agent itself is a conversation of the system project.
+#[derive(Clone, Debug, Default)]
+pub struct KubiqPage {
+    /// The page asked the host for the project, or for a start, and has no answer.
+    pub waiting: bool,
+    /// Why there is no project or no agent.
+    pub error: Option<String>,
 }
 
 /// How old a plan reading or its error gets before the Dashboard asks the provider again, in

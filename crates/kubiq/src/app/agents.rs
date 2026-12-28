@@ -412,6 +412,9 @@ impl AppState {
         if slot == crate::state::agents::SINK_SLOT {
             return self.sink_agent();
         }
+        if slot == crate::state::agents::KUBIQ_SLOT {
+            return self.kubiq_agent(cx);
+        }
         if slot >= COLUMNS_MAX {
             return self
                 .open_project(cx)?

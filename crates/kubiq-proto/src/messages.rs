@@ -1575,6 +1575,20 @@ pub enum Message {
         project_id: ProjectId,
         error: Option<String>,
     },
+    /// UI → host: the user opened the page of the Kubiq agent, or pressed its Start (`D322`). The
+    /// host makes the system project and the definition when they are absent. With `start` it also
+    /// starts the agent, so the window must hold the project first. Answered with
+    /// [`Message::KubiqAgent`].
+    OpenKubiqAgent {
+        start: bool,
+    },
+    /// Host → UI: the answer to [`Message::OpenKubiqAgent`], to the window that asked. It comes
+    /// after the [`Message::ProjectAdded`] of a new system project, and after the
+    /// [`Message::ConversationStarted`] of a start. `error` says why there is no agent.
+    KubiqAgent {
+        project_id: Option<ProjectId>,
+        error: Option<String>,
+    },
     /// Take over every pane and every conversation running in a project, from whichever window
     /// owned them until now.
     ///

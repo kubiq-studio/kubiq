@@ -2716,6 +2716,10 @@ impl Coordinator {
             Message::ProjectOpenedBehind { project_id, error } => {
                 self.opened_behind(client, project_id, error);
             }
+            Message::OpenKubiqAgent { start } => self.open_kubiq_agent(client, start),
+            Message::KubiqAgent { .. } => {
+                tracing::warn!("the host was sent the Kubiq agent, which only it may send");
+            }
             Message::ListProjects => {
                 let reply = self.projects.list_projects();
                 self.answer(client, vec![reply]);
@@ -16510,6 +16514,104 @@ done
         let rows = coordinator.project_rows();
         let row = rows.iter().find(|row| row.id == other).unwrap();
         assert!(!row.open && row.tasks.is_empty());
+    }
+
+    /// The first use makes the system project and the definition. No agent is offered the project,
+    /// nobody can forget it, and a start needs the window to hold it (`D322`).
+    #[cfg(unix)]
+    #[test]
+    fn the_kubiq_agent_gets_a_project_and_a_definition_at_its_first_use() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (mut coordinator, client) = test_coordinator();
+        let dir = tempfile::TempDir::new().unwrap();
+        let script = dir.path().canonicalize().unwrap().join("claude");
+        std::fs::write(&script, "#!/bin/sh\ncat > /dev/null\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        coordinator.agents.set_commands(BTreeMap::from([(
+            "claude-code".to_string(),
+            script.display().to_string(),
+        )]));
+        coordinator.agents.set_isolate(false);
+        let mut worker = a_blank_definition("Fixer");
+        worker.tags = vec![kubiq_proto::messages::TAG_WORKER.to_string()];
+        coordinator.agents.save_definition(worker).unwrap();
+        let open = |it: &mut Coordinator, start| -> Vec<Message> {
+            it.dispatch(client.id(), Message::OpenKubiqAgent { start });
+            client.from_host().try_iter().collect()
+        };
+        let answer = |said: &[Message]| {
+            said.iter()
+                .find_map(|it| match it {
+                    Message::KubiqAgent { project_id, error } => Some((*project_id, error.clone())),
+                    _ => None,
+                })
+                .expect("the page gets an answer")
+        };
+
+        let said = open(&mut coordinator, false);
+        let (project, error) = answer(&said);
+        let project = project.expect("the project was made");
+        assert_eq!(error, None);
+        let added: Vec<_> = said
+            .iter()
+            .filter_map(|it| match it {
+                Message::ProjectAdded { project } => Some(&project.record),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(added.len(), 1, "one message says all of it");
+        assert!(added[0].system && added[0].id == project);
+        assert!(std::path::Path::new(&added[0].path).is_dir());
+        assert!(
+            !coordinator
+                .agents
+                .definitions()
+                .unwrap()
+                .iter()
+                .any(|it| it.id == "Kubiq"),
+            "a look at the page writes no definition"
+        );
+
+        let (again, error) = answer(&open(&mut coordinator, true));
+        assert_eq!(again, Some(project));
+        assert!(error.unwrap().contains("does not hold"));
+
+        holds(&mut coordinator, &client, vec![project]);
+        let said = open(&mut coordinator, true);
+        assert_eq!(answer(&said), (Some(project), None));
+        let started = said.iter().find_map(|it| match it {
+            Message::ConversationStarted {
+                project_id, agent, ..
+            } => Some((*project_id, agent.clone())),
+            _ => None,
+        });
+        let (at, agent) = started.expect("the agent started");
+        assert_eq!((at, agent.parent), (project, None));
+        assert_eq!(
+            agent.control.reach,
+            kubiq_proto::messages::AgentReach::Kubiq
+        );
+        let definitions = coordinator.agents.definitions().unwrap();
+        let kubiq = definitions.iter().find(|it| it.id == "Kubiq").unwrap();
+        assert_eq!(
+            kubiq.delegates,
+            ["Fixer", "Worker"],
+            "it may start each worker, and not the planner"
+        );
+
+        assert!(
+            coordinator
+                .project_rows()
+                .iter()
+                .all(|row| row.id != project)
+        );
+        coordinator.dispatch(
+            client.id(),
+            Message::ForgetProject {
+                project_id: project,
+            },
+        );
+        assert!(coordinator.projects.record(project).is_some());
     }
 
     /// A proposal needs the user each time. The agent hears when the window has the project, and

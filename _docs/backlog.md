@@ -576,6 +576,7 @@ change what Kubiq does (here), or where a document lives (there)?
 | G666 | A background agent keeps `ask_user_question`, so its question goes to the user and not to its parent (`D319`) | [`features/workbench-agents.md`](./features/workbench-agents.md) |
 | G667 | The card of `project_create` shows the proposal and cannot edit its name or its folder. The user must refuse it and tell the agent (`D321`) | [`features/workbench.md`](./features/workbench.md) |
 | G668 | `project_create` clones an https address with no account, so a private repository needs an ssh address or the clone dialog (`D321`) | [`features/workbench.md`](./features/workbench.md) |
+| G669 | The board and the wiki of the system project have no screen, so only the Kubiq agent reads what it writes there (`D322`) | [`features/stats.md`](./features/stats.md) |
 
 ## Related docs
 

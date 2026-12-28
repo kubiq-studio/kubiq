@@ -31,6 +31,11 @@ impl AppState {
     pub fn navigate(&mut self, mut dest: Destination, cx: &mut Context<Self>) {
         // A go to definition still waiting would jump after this one.
         self.cancel_nav_pending();
+        // The window never points at the system project. Its agent has a page.
+        if WindowRegistry::read(cx).is_system(dest.project) {
+            self.show_kubiq_agent(cx);
+            return;
+        }
         if self.project(cx) != Some(dest.project) {
             let holder = WindowRegistry::read(cx)
                 .holder(dest.project)

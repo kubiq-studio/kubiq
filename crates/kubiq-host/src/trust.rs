@@ -967,6 +967,7 @@ mod tests {
             colour: 3,
             custom_colour: None,
             temporary: false,
+            system: false,
             created_at: chrono::Utc::now(),
             last_opened_at: None,
             search_excludes: vec![],

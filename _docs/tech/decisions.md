@@ -7554,6 +7554,25 @@ An agent whose definition has the reach `kubiq` works in each open project. No s
 **Cost:** the card shows the arguments of a tool as JSON. The user cannot edit a proposal: the agent must propose
 again. A clone over https has no account, so a private repository needs ssh or the user's own clone.
 
+### D322 — The Kubiq agent runs in a system project that no list shows
+
+A conversation belongs to a project, and the agent over every project belongs to none of the user's.
+
+- **The host makes the project at the first use.** `OpenKubiqAgent` makes `<config root>/kubiq-agent/` and a record
+  with `system: true`. An install that never opens the page has neither. The record cannot be forgotten.
+- **A window holds it beside its projects and not among them** (`WindowSlot::system`). So the rail, the picker, the
+  counts and the active project need no exception. What counts agents reads `AppState::held_projects`.
+- **The definition is an ordinary global one**, `Kubiq`, written at the first start. What the user changes in it stays.
+  It gets the ids of the worker definitions as its `delegates`, because an empty list lets it start nobody.
+- **Its chat is a page of the Dashboard** with a composer slot of its own. The first chat tab of the system project
+  holds the conversation, so a restart brings it back as any chat. A link to the project goes to the page.
+- **One window has it at a time**, as with each project.
+
+**Why:** an optional `ProjectId` changes the contract, each store and each screen. A project gives the agent its own
+board, wiki and history with no new code. A separate field on the slot cannot leak into a list that somebody adds.
+
+**Cost:** the agent comes back after a restart only when its page opens. No screen shows its own board or wiki.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

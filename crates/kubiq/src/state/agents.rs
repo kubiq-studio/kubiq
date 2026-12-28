@@ -55,12 +55,15 @@ pub const CHATS_MAX: usize = 8;
 /// this page's conversation the moment both were open.
 pub const SINK_SLOT: usize = COLUMNS_MAX + CHATS_MAX;
 
+/// The composer slot of the Kubiq agent's page (`D322`), its own for the same reason.
+pub const KUBIQ_SLOT: usize = SINK_SLOT + 1;
+
 /// How many composer fields the window builds before its first frame: one per column, one per chat
-/// tab, and the sink bench's. Every pool indexed by a slot is this long. Columns allocate from the
+/// tab, the sink bench's and the Kubiq agent's. Every pool indexed by a slot is this long. Columns allocate from the
 /// low range, `0..COLUMNS_MAX` — see [`AgentsView::free_slot`] — chat tabs from the range above it,
 /// see `state::chat::free_chat_slot`, and [`SINK_SLOT`] is the one above those. None of them ever
 /// crosses into another's range.
-pub const COMPOSER_SLOTS: usize = COLUMNS_MAX + CHATS_MAX + 1;
+pub const COMPOSER_SLOTS: usize = KUBIQ_SLOT + 1;
 
 /// How many rows a composer nobody has resized grows to before it scrolls. What the pool is built
 /// with, and what a resized one is reset to.

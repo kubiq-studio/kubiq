@@ -65,7 +65,7 @@ use crate::state::sink::{
     ColourField, DroneField, ProjectNav, SettingsMenu, SettingsNav, SinkDoc, SinkModal,
     SinkSection, SinkState,
 };
-use crate::state::stats::{StatsState, StatsTab};
+use crate::state::stats::{KubiqPage, StatsState, StatsTab};
 use crate::state::teams::{
     TeamsHeld, TeamsInspectorTab, TeamsSelection, TeamsSpan, TeamsView, live_work, window_work,
 };
@@ -1705,6 +1705,7 @@ mod items_dialogs;
 mod items_edit;
 mod items_verbs;
 mod kb;
+mod kubiq_agent;
 mod mark;
 mod mission;
 pub use mission::OpenMissionRow;

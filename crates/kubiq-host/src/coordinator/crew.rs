@@ -737,6 +737,54 @@ impl Coordinator {
         Ok(agent)
     }
 
+    /// Answer the page of the Kubiq agent (`D322`).
+    pub(super) fn open_kubiq_agent(&mut self, client: ClientId, start: bool) {
+        let (project_id, error) = match self.projects.system() {
+            Ok((project, replies)) => {
+                self.answer(client, replies);
+                let started = match start {
+                    true => self.start_kubiq_agent(client, project),
+                    false => Ok(()),
+                };
+                (Some(project), started.err())
+            }
+            Err(error) => (None, Some(error)),
+        };
+        self.host.send(
+            To::Client(client),
+            Message::KubiqAgent { project_id, error },
+        );
+    }
+
+    /// It is started as any other agent, with no parent: the user talks to it.
+    fn start_kubiq_agent(&mut self, client: ClientId, project: ProjectId) -> Result<(), String> {
+        let default = self.settings.host().default_agent.clone();
+        let (definition, new) = self
+            .agents
+            .ensure_kubiq_definition(default.as_ref())
+            .map_err(|error| format!("{error:#}"))?;
+        if new {
+            self.send_definitions(client);
+        }
+        let session = self
+            .window_facts
+            .get(&client)
+            .map(|(session, _)| *session)
+            .ok_or("the window does not hold the project of the Kubiq agent")?;
+        self.start_agent(NewAgent {
+            owner: client,
+            session,
+            project,
+            root: project,
+            definition,
+            mcps: Vec::new(),
+            parent: None,
+            background: false,
+            task: None,
+        })
+        .map(|_| ())
+    }
+
     fn assign(&mut self, owner: ClientId, project: ProjectId, agent: AgentId, task: TaskId) {
         self.dispatch(
             owner,

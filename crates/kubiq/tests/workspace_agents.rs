@@ -192,6 +192,7 @@ fn a_record() -> ProjectRecord {
         custom_colour: None,
         storage: Default::default(),
         temporary: false,
+        system: false,
         created_at: Utc::now(),
         last_opened_at: None,
         search_excludes: Vec::new(),
@@ -648,4 +649,113 @@ fn the_sidebar_groups_by_workspace_once_a_linked_one_has_agents() {
     assert_eq!(groups[0].id, Some(record.id));
     assert_eq!(groups[1].id, Some(record.workspaces[0].id));
     assert_eq!(groups[2].binding, Some(WorkspaceBinding::Task(task)));
+}
+
+/// The Kubiq agent has a page on the Dashboard and a project that no list shows (`D322`).
+#[gpui::test]
+fn the_kubiq_agent_lives_on_its_page_and_in_no_list(cx: &mut TestAppContext) {
+    use kubiq::state::RailMode;
+    use kubiq::state::stats::StatsTab;
+    let fixture = Fixture::open(cx);
+    fixture.said();
+    let asked = |said: Vec<Message>| {
+        said.into_iter().find_map(|message| match message {
+            Message::OpenKubiqAgent { start } => Some(start),
+            _ => None,
+        })
+    };
+    let tell = |cx: &mut TestAppContext, message: Message| {
+        fixture.host.send(bus::To::Everyone, message);
+        cx.run_until_parked();
+    };
+    fixture
+        .state
+        .update(cx, |state, cx| state.show_kubiq_agent(cx));
+    cx.run_until_parked();
+    assert_eq!(asked(fixture.said()), Some(false));
+
+    let mut record = a_record();
+    record.id = ProjectId::generate();
+    record.name = "Kubiq".to_string();
+    record.workspaces.clear();
+    record.system = true;
+    let system = record.id;
+    let project = ProjectSnapshot {
+        record,
+        health: ProjectHealth::Ok,
+        open_panes: 0,
+        ephemeral: false,
+        workarea: "/tmp/kubiq-agent-workarea".to_string(),
+    };
+    tell(cx, Message::ProjectAdded { project });
+    tell(
+        cx,
+        Message::KubiqAgent {
+            project_id: Some(system),
+            error: None,
+        },
+    );
+    let held = fixture
+        .said()
+        .into_iter()
+        .find_map(|message| match message {
+            Message::ProjectsHeld { projects, .. } => Some(projects),
+            _ => None,
+        });
+    assert!(held.unwrap().contains(&system), "the host hears of it");
+    fixture.state.read_with(cx, |state, cx| {
+        let registry = WindowRegistry::read(cx);
+        assert!(!state.window_projects(cx).contains(&system));
+        assert!(state.held_projects(cx).contains(&system));
+        assert!(registry.all().all(|it| it.record.id != system));
+        assert!(!registry.all_matching("").contains(&system));
+        assert_ne!(registry.most_recent(), Some(system));
+        assert!(
+            !state
+                .project_groups_unfiltered(cx)
+                .history
+                .contains(&system)
+        );
+        assert_ne!(state.project(cx), Some(system));
+    });
+
+    fixture
+        .state
+        .update(cx, |state, cx| state.start_kubiq_agent(cx));
+    assert_eq!(asked(fixture.said()), Some(true));
+    let session = a_session("s", "", false);
+    let started = |agent, session: &WorkSession| Message::ConversationStarted {
+        project_id: system,
+        agent: Box::new(agent),
+        session: session.clone(),
+        accepts_input: true,
+    };
+    let agent = AgentId::generate();
+    tell(cx, started(an_agent(agent, &session), &session));
+    // An agent that it starts at home does not take the page.
+    let mut child = an_agent(AgentId::generate(), &session);
+    child.parent = Some(agent);
+    tell(cx, started(child, &session));
+    fixture.state.read_with(cx, |state, cx| {
+        assert_eq!(state.kubiq_agent(cx), Some(agent));
+        assert_eq!(
+            state.agent_for_slot(kubiq::state::agents::KUBIQ_SLOT, cx),
+            Some(agent),
+            "the composer of the page sends to it"
+        );
+    });
+
+    // A link to the project goes to the page, and the window still shows its own project.
+    let before = fixture.state.read_with(cx, |state, cx| state.project(cx));
+    fixture.state.update(cx, |state, cx| {
+        state.set_stats_tab(StatsTab::Overview, cx);
+        state.set_rail_mode(RailMode::IDE, cx);
+        state.activate_project(system, cx);
+    });
+    cx.run_until_parked();
+    fixture.state.read_with(cx, |state, cx| {
+        assert_eq!(state.workbench.rail_mode, RailMode::CONTROL);
+        assert_eq!(state.stats.tab, StatsTab::Kubiq);
+        assert_eq!(state.project(cx), before);
+    });
 }

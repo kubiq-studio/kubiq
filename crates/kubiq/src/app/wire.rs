@@ -2126,6 +2126,9 @@ impl AppState {
             }
 
             Message::OpenProjectBehind { project_id } => self.open_project_behind(project_id, cx),
+            Message::KubiqAgent { project_id, error } => {
+                self.kubiq_agent_answered(project_id, error, cx)
+            }
 
             // The host started a mission's planner for this window (addressed to one client).
             Message::MissionPlannerStarted {
@@ -2689,7 +2692,11 @@ impl AppState {
                 // An agent that another agent started (`D319`) was not asked for by a click. It
                 // takes no claim, because the claim waits for the user's own start, and it is not
                 // revealed: the sidebar and the chat menu list it.
-                if !started_by_agent {
+                if self.is_kubiq_project(root, cx) {
+                    if !started_by_agent {
+                        self.show_as_kubiq_agent(id, cx);
+                    }
+                } else if !started_by_agent {
                     match (
                         self.pending_chat_attach.take(),
                         std::mem::take(&mut self.pending_chat_open),

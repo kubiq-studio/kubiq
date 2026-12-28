@@ -43,6 +43,7 @@ fn snapshot(id: ProjectId, name: &str, path: &str, opened: Option<u32>) -> Proje
             custom_colour: None,
             storage: Default::default(),
             temporary: false,
+            system: false,
             created_at: at(1),
             last_opened_at: opened.map(at),
             search_excludes: Vec::new(),

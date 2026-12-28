@@ -70,7 +70,7 @@ impl AppState {
     /// its own.
     pub(super) fn sync_projects(&mut self, cx: &mut Context<Self>) {
         let (held, active) = match WindowRegistry::read(cx).slot(self.window_id) {
-            Some(slot) => (slot.projects.clone(), slot.active_project()),
+            Some(slot) => (slot.held(), slot.active_project()),
             None => (Vec::new(), None),
         };
 
@@ -571,7 +571,7 @@ impl AppState {
     pub fn teams_projects(&self, cx: &App) -> Vec<ProjectId> {
         match self.teams_span() {
             TeamsSpan::Project => self.project(cx).into_iter().collect(),
-            TeamsSpan::Window => self.window_projects(cx),
+            TeamsSpan::Window => self.held_projects(cx),
         }
     }
 
@@ -669,7 +669,7 @@ impl AppState {
         match self.teams_span() {
             TeamsSpan::Project => self.project(cx),
             TeamsSpan::Window => self
-                .window_projects(cx)
+                .held_projects(cx)
                 .into_iter()
                 .find(|id| {
                     self.projects.get(id).is_some_and(|open| {

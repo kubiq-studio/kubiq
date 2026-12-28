@@ -51,6 +51,25 @@ use crate::mcp::catalogue;
 /// ([`Agents::ensure_default_definitions`]) — the ones [`Agents::set_default_agent`] re-points.
 pub const DEFAULT_DEFINITIONS: [&str; 3] = ["Coordinator", "Kubiq helper", "Worker"];
 
+/// The id of the definition that the Kubiq agent runs ([`Agents::ensure_kubiq_definition`]).
+pub const KUBIQ_DEFINITION: &str = "Kubiq";
+
+const KUBIQ_PROMPT: &str = "\
+You are the Kubiq agent. You coordinate the work in every open project of the user, and you do not \
+do the work of a project yourself.
+
+- You run in a project of your own, with no code. Do not edit the files of another project.
+- To learn what happens, use agent_list, agent_inspect and project_overview, and read the tasks \
+and the wiki of a project with the `project` argument.
+- To get work done, write it as a task in the right project. Then start an agent there with \
+agent_start, or send a message to one that works there with agent_send. The user must approve \
+each of these.
+- End your turn when you wait for an approval or for the result of an agent. The answer arrives \
+as your next message. Do not poll.
+- Only open projects answer. project_list also names the closed ones. Propose to open one with \
+project_open, or to make one with project_create.
+- Say which project and which agent you talk about. Be brief.";
+
 /// Where agent definitions live, under the config root and under a project's own folder.
 pub const DEFINITIONS_DIR: &str = "agent-definitions";
 
@@ -1521,15 +1540,9 @@ impl Agents {
         if !store.profiles().unwrap_or_default().is_empty() {
             return Ok(false);
         }
-        let types = self.types();
-        let (harness, model) =
-            match default.filter(|it| types.iter().any(|t| t.available && t.id == it.agent_type)) {
-                Some(it) => (it.agent_type.clone(), it.model.clone()),
-                None => match types.into_iter().find(|it| it.available) {
-                    Some(it) => (it.id, None),
-                    None => return Ok(false),
-                },
-            };
+        let Some((harness, model)) = self.shipped_harness(default) else {
+            return Ok(false);
+        };
         for (id, description, tags, mcps) in [
             (
                 "Coordinator",
@@ -1586,6 +1599,83 @@ impl Agents {
         Ok(true)
     }
 
+    /// The harness and the model of a definition that Kubiq ships: `default` when this machine can
+    /// start it, else the first harness that it can.
+    fn shipped_harness(&self, default: Option<&DefaultAgent>) -> Option<(String, Option<String>)> {
+        let types = self.types();
+        match default.filter(|it| types.iter().any(|t| t.available && t.id == it.agent_type)) {
+            Some(it) => Some((it.agent_type.clone(), it.model.clone())),
+            None => types
+                .into_iter()
+                .find(|it| it.available)
+                .map(|it| (it.id, None)),
+        }
+    }
+
+    /// The definition of the Kubiq agent (`D322`), written when there is none. It is an ordinary
+    /// global definition: what the user changed in it stays. The answer says if it is new.
+    ///
+    /// It is written at the first use and not at the first start of Kubiq, so an install that never
+    /// opens the page has no agent that reaches every project. It may start the definitions that
+    /// are tagged as workers.
+    pub fn ensure_kubiq_definition(
+        &self,
+        default: Option<&DefaultAgent>,
+    ) -> Result<(AgentDefinition, bool)> {
+        let definitions = self.definitions()?;
+        if let Some(it) = definitions.iter().find(|it| it.id == KUBIQ_DEFINITION) {
+            return Ok((it.clone(), false));
+        }
+        let (agent_type, model) = self
+            .shipped_harness(default)
+            .ok_or_else(|| anyhow!("no harness is installed on this machine"))?;
+        let workers = definitions
+            .iter()
+            .filter(|it| !it.disabled && it.tags.iter().any(|tag| tag == TAG_WORKER));
+        let definition = AgentDefinition {
+            id: KUBIQ_DEFINITION.to_string(),
+            description: Some(
+                "Coordinates the agents and the tasks of every open project. It runs on the \
+                 Kubiq agent page of the Dashboard."
+                    .to_string(),
+            ),
+            agent_type,
+            account: None,
+            model,
+            mode: None,
+            thinking: None,
+            max_subagents: None,
+            prompt: Some(KUBIQ_PROMPT.to_string()),
+            mcps: [
+                catalogue::KUBIQ_AGENTS,
+                catalogue::KUBIQ_PROJECTS,
+                catalogue::MANAGE_KUBIQ_TASKS,
+                catalogue::KUBIQ_KB,
+                catalogue::KUBIQ_DOC,
+                catalogue::PROJECT_INFO,
+                catalogue::KUBIQ_TESTS,
+                catalogue::KUBIQ_HELP,
+            ]
+            .map(str::to_string)
+            .to_vec(),
+            skills: Vec::new(),
+            mission_assistant: None,
+            tags: Vec::new(),
+            disabled: false,
+            project: None,
+            grants: Vec::new(),
+            policies: Vec::new(),
+            local: None,
+            may_create_workspace: false,
+            reach: AgentReach::Kubiq,
+            delegates: workers.map(|it| it.id.clone()).collect(),
+            override_system_prompt: false,
+        };
+        self.save_definition(definition.clone())
+            .context("writing the definition of the Kubiq agent")?;
+        Ok((definition, true))
+    }
+
     /// Point the definitions [`Self::ensure_default_definitions`] seeds at `default` — the
     /// onboarding's **Default agent** step. Seeds them first when the global root holds none;
     /// otherwise rewrites whichever of [`DEFAULT_DEFINITIONS`] still exist globally, and nothing
@@ -1605,7 +1695,7 @@ impl Agents {
         for mut definition in self
             .definitions()?
             .into_iter()
-            .filter(|it| DEFAULT_DEFINITIONS.contains(&it.id.as_str()))
+            .filter(|it| it.id == KUBIQ_DEFINITION || DEFAULT_DEFINITIONS.contains(&it.id.as_str()))
         {
             if definition.agent_type != default.agent_type {
                 definition.agent_type = default.agent_type.clone();
