@@ -5,7 +5,7 @@ kind: feature
 status: current
 summary: One sink every subsystem writes its diagnostics to, and the console panel that reads it back with a subsystem selector and a level floor.
 read_when: you are adding a log event, adding or renaming a subsystem, changing what the console shows or where it sits, or chasing why something the application did left no trace
-updated: 2026-12-24
+updated: 2026-12-28
 verified: 2026-12-15
 code_anchors: [crates/kubiq-proto/src/log.rs, crates/kubiq/src/state/logs.rs, crates/kubiq/src/ui/logs.rs, crates/kubiq/src/state/dock.rs, crates/kubiq-app/src/lib.rs]
 depends_on: [tech-architecture, feat-panes]
@@ -34,7 +34,7 @@ never heard of Kubiq — the harness library, the emulator, the framework — is
 terms as Kubiq's own modules.
 
 **A record's subsystem is derived, not declared.** The event's target is the emitting module's path,
-and the map from module to subsystem lives in one function. Nine subsystems: **UI** for the window,
+and the map from module to subsystem lives in one function. Ten subsystems: **UI** for the window,
 its screens, the state they draw and the emulator; **Coordinator** for the coordinator, the
 conversation bridge and the bus; **PTY** for pseudo-terminals; **Harness** for the embedded library
 and, in this crate, `kubiq_host::agent` — the seam where Kubiq composes a run, signs an account's
@@ -43,7 +43,9 @@ hosts; **Search** for the file search worker and the project watcher; **Database
 the database engine's statement log (`kubiq_db`, under the target `kubiq_db::sql`) and the host's
 sessions (`kubiq_host::db`), whose lines carry the project, connection, session, elapsed time and
 row count but never a connection string or a password; **Web** for a web panel's
-vendor bundle fetch, its loopback server, its bridge and the embedded browser; and **External** for
+vendor bundle fetch, its loopback server, its bridge and the embedded browser; **Connectors** for the
+sign-ins, app registrations and token refreshes of external services (`kubiq_host::connectors`), whose
+lines never carry a token or a secret; and **External** for
 everything else that logs. Nothing falls through — an unrecognised target is External, not missing.
 
 **Records travel one way.** Producers write and never read. The console reads and writes nothing a

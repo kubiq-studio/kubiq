@@ -55,13 +55,15 @@ pub enum Subsystem {
     /// Web panels: the vendor bundle fetch, the loopback server that serves it, the bridge and
     /// the embedded browser. One name for both halves of a feature that spans them.
     Web,
+    /// The connections to external services: sign-ins, app registrations and token refreshes.
+    Connectors,
     /// Everything else that logs: the framework, and the crates under it.
     External,
 }
 
 impl Subsystem {
     /// Every subsystem, in the order the selector lists them.
-    pub const ALL: [Subsystem; 9] = [
+    pub const ALL: [Subsystem; 10] = [
         Subsystem::Ui,
         Subsystem::Coordinator,
         Subsystem::Pty,
@@ -70,6 +72,7 @@ impl Subsystem {
         Subsystem::Search,
         Subsystem::Db,
         Subsystem::Web,
+        Subsystem::Connectors,
         Subsystem::External,
     ];
 
@@ -83,6 +86,7 @@ impl Subsystem {
             Subsystem::Search => "Search",
             Subsystem::Db => "Database",
             Subsystem::Web => "Web",
+            Subsystem::Connectors => "Connectors",
             Subsystem::External => "External",
         }
     }
@@ -113,6 +117,8 @@ impl Subsystem {
             || target.starts_with("kubiq::ui::web_view")
         {
             Subsystem::Web
+        } else if target.starts_with("kubiq_host::connectors") {
+            Subsystem::Connectors
         } else if target.starts_with("kubiq_host::agent") {
             Subsystem::Harness
         } else if target.starts_with("kubiq") || target.starts_with("gpui_terminal") {

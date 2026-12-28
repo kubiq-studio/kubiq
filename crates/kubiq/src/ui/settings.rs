@@ -1,8 +1,8 @@
-//! Application settings, over the window: a nav, a column of rows, a fixed-size panel.
+//! Application settings, over the window: a nav, a column of rows, a panel the user can resize.
 //!
 //! **Not the kit's one-question modal.** A settings page is worked in rather than answered, so it
 //! follows the project-settings overlay: scrim, coloured left edge, left nav, scrolling body.
-//! The size is fixed — switching sections must not resize the panel.
+//! Only the corner grip changes the size: switching sections must not resize the panel.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -52,7 +52,7 @@ use crate::ui::kit::{
     ListHeader, Status, Width, banner, check_box_if, choice_group, discard_confirm,
     ghost_button_if, list_row_marked, list_row_with, loading, primary_button_if, record_list,
     row_verb, section_bar, section_page, setting_row_status, state_chip, status_line, text_field,
-    toggle_pill_if, type_tag,
+    text_field_with, toggle_pill_if, type_tag,
 };
 use crate::ui::sink::project::Form;
 use crate::ui::size;
@@ -91,6 +91,15 @@ pub fn overlay(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> A
                 .justify_center()
                 .bg(theme::scrim())
                 .occlude()
+                .on_mouse_move(
+                    cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
+                        this.drag_settings_resize(event, window, cx)
+                    }),
+                )
+                .on_mouse_up(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.end_settings_resize(cx)),
+                )
                 .child(panel),
         ),
     )
@@ -112,6 +121,13 @@ fn dialog(
         on_close: Box::new(cx.listener(|this, _, window, cx| {
             this.settings_detail_may_go(window, cx, |this, _, cx| this.close_settings(cx));
         })),
+        size: app.workbench.settings.ui.settings_size,
+        grip: Some(crate::ui::kit::resize_grip(
+            "app-settings",
+            cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                this.start_settings_resize(event, window, cx)
+            }),
+        )),
     };
     crate::ui::kit::dialog(spec, window, || {
         settings_split(
@@ -6372,6 +6388,12 @@ fn app_form_detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) 
             cx.listener(|this, _, _, cx| this.detail_keep(cx)),
         )
     });
+    let held = form.id.and_then(|id| {
+        let apps = &app.workbench.settings.host.oauth_apps;
+        apps.iter().find(|held| held.id == id)
+    });
+    let secret = app_secret_row(app, held.is_some_and(|held| held.has_secret), window, cx);
+    let check = app_check_group(app, identified, cx);
     let footer = detail_footer(
         prefix,
         ready,
@@ -6436,14 +6458,10 @@ fn app_form_detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) 
                     "The id the provider issued for the application.",
                     field("client-id", &app.connect_client_id_input),
                 ),
-                labelled(
-                    "Client secret",
-                    "Only for a confidential application. Kept in this machine's credential \
-                     store and never shown again.",
-                    field("secret", &app.connect_secret_input),
-                ),
+                secret,
             ],
         ),
+        check,
         form_group(
             "Callback",
             vec![labelled(
@@ -6470,6 +6488,96 @@ fn app_form_detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) 
         body,
         footer,
     )
+}
+
+/// The client secret of the app-registration page. A stored one is never shown. An empty field
+/// keeps it, and **Clear secret** deletes it.
+fn app_secret_row(
+    app: &AppState,
+    stored: bool,
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    const CLEAR: &str = "app-settings-app-form-secret-clear";
+    let field = text_field_with(
+        "app-settings-app-form-secret",
+        &app.connect_secret_input,
+        Width::Fill,
+        window,
+        cx,
+        |input| input.mask_toggle(),
+    );
+    let asking = app.workbench.settings.row_confirm.as_deref() == Some(CLEAR);
+    let clear = stored.then(|| match asking {
+        true => inline_confirm(
+            CLEAR,
+            "Delete the stored secret?",
+            "Clear",
+            "Keep",
+            true,
+            cx.listener(|this, _, _, cx| this.clear_app_registration_secret(cx)),
+            cx.listener(|this, _, _, cx| this.keep_row(cx)),
+        ),
+        false => row_verb(
+            CLEAR,
+            "Clear secret",
+            true,
+            "",
+            cx.listener(|this, _, _, cx| this.ask_row_delete(CLEAR.to_string(), cx)),
+        ),
+    });
+    labelled(
+        "Client secret",
+        if stored {
+            "A secret is stored. Leave the field empty to keep it, or type a new one."
+        } else {
+            "Kept in the credential store of this machine, and never shown again."
+        },
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_1()
+            .child(field)
+            .children(clear)
+            .into_any_element(),
+    )
+}
+
+/// **Check**: whether the provider accepts what the form holds, saved or not.
+fn app_check_group(app: &AppState, ready: bool, cx: &mut Context<AppState>) -> AnyElement {
+    let found = app.app_check(cx);
+    let running = found.is_some_and(|found| found.rows.is_none());
+    let mut rows = vec![
+        div()
+            .flex()
+            .child(if running {
+                loading("app-settings-app-form-checking", Some("Checking\u{2026}"))
+                    .into_any_element()
+            } else {
+                ghost_button_if(
+                    "app-settings-app-form-check",
+                    None,
+                    "Check",
+                    ready,
+                    "The client id is required.",
+                    cx.listener(|this, _, _, cx| this.check_app_form(cx)),
+                )
+                .into_any_element()
+            })
+            .into_any_element(),
+    ];
+    rows.extend(
+        found
+            .and_then(|found| found.rows.as_ref())
+            .into_iter()
+            .flatten()
+            .map(|row| {
+                let status = if row.ok { Status::Ok } else { Status::Error };
+                status_line(status, &format!("{}: {}", row.label, row.note))
+            }),
+    );
+    form_group("Check", rows)
 }
 
 /// The Connectors section's refusal banner: over the tabs, and over each of its drill-in pages, so

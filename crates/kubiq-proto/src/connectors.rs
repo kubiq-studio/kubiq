@@ -188,7 +188,9 @@ impl ProviderId {
     pub fn flows(self, self_hosted: bool) -> &'static [AuthKind] {
         use AuthKind::{Cli, Device, Entra, Oauth, Token};
         match (self, self_hosted) {
-            (ProviderId::Github, _) => &[Token, Device],
+            // GitHub exchanges a code only with a client secret (`needs_secret`). The device flow
+            // is for an application that has none.
+            (ProviderId::Github, _) => &[Token, Oauth, Device],
             (ProviderId::Gitlab, _) => &[Token, Oauth],
             (ProviderId::Gitea, true) => &[Token, Oauth],
             // Azure DevOps Services accepts an Entra token. A server on premises does not.
@@ -352,6 +354,12 @@ impl ProviderId {
             .iter()
             .map(|&kind| (kind, self.blocked(kind)))
             .collect()
+    }
+
+    /// Whether a way in works only for an application that has a client secret. GitHub refuses to
+    /// exchange a code without one, and says so only after the user signed in.
+    pub fn needs_secret(self, kind: AuthKind) -> bool {
+        self == ProviderId::Github && kind == AuthKind::Oauth
     }
 
     /// Why a way in cannot work whatever the user does. `None` is one that can.
@@ -677,7 +685,7 @@ pub enum ConnectStage {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConnectError {
-    /// The provider refused, or the user declined in the browser.
+    /// The user declined in the browser. A refusal with a reason of its own is [`Self::Http`].
     Denied,
     /// The device code or the callback ran out of time.
     Expired,

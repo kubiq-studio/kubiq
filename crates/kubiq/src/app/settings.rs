@@ -2707,6 +2707,8 @@ impl AppState {
         let client_id = held.map_or(String::new(), |app| app.client_id);
         self.set_app_form_fields(&name, &url, &client_id, window, cx);
         self.workbench.settings.connect = None;
+        self.workbench.settings.app_check = None;
+        self.workbench.settings.row_confirm = None;
         self.workbench.settings.app_form = Some(AppForm {
             id,
             provider,
@@ -2774,12 +2776,7 @@ impl AppState {
             self.workbench.settings.app_form = Some(form);
             return;
         }
-        // A URL equal to the provider's own cloud is that cloud, and stores nothing: `origin` is
-        // what a settings match and a certificate pin are keyed by, and "the cloud" is `None`.
-        let origin = match form.provider.cloud_url() {
-            Some(cloud) if cloud == url => None,
-            _ => origin(&url),
-        };
+        let origin = Self::app_form_origin(form.provider, &url);
         self.bus.send(Message::SaveOauthApp {
             id: form.id,
             provider: form.provider,
@@ -2788,14 +2785,21 @@ impl AppState {
             client_id: client_id.clone(),
         });
         match form.id {
-            // An existing registration already has an id to file a secret under.
-            Some(app) => self.send_app_secret(app, &secret),
+            // An existing registration already has an id to file a secret under. An empty field
+            // keeps the stored one: only **Clear secret** deletes it.
+            Some(app) if !secret.trim().is_empty() => {
+                self.bus.send(Message::SetAppSecret {
+                    app,
+                    secret: Secret::new(secret),
+                });
+            }
+            Some(_) => {}
             // A new one does not, so the secret waits for the record to come back with one.
             None if !secret.trim().is_empty() => {
                 self.workbench.settings.pending_secret = Some(PendingSecret {
                     name,
                     client_id,
-                    secret,
+                    secret: Secret::new(secret),
                 });
             }
             None => {}
@@ -2806,20 +2810,155 @@ impl AppState {
 
     pub fn close_app_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.workbench.settings.app_form = None;
+        self.workbench.settings.app_check = None;
+        self.workbench.settings.row_confirm = None;
         self.clear_connect_inputs(window, cx);
         cx.notify();
     }
 
-    /// Set or clear one registration's client secret. Blank clears, because a field the user
-    /// emptied is a secret they meant to be rid of.
-    fn send_app_secret(&mut self, app: OauthAppId, secret: &str) {
-        if secret.trim().is_empty() {
+    /// The origin a registration is stored under. A URL equal to the provider's own cloud is that
+    /// cloud, and stores nothing: `origin` is what a settings match and a certificate pin are
+    /// keyed by, and "the cloud" is `None`.
+    fn app_form_origin(provider: ProviderId, url: &str) -> Option<String> {
+        match provider.cloud_url() {
+            Some(cloud) if cloud == url => None,
+            _ => origin(url),
+        }
+    }
+
+    /// Delete the stored client secret of the registration on the page. The rest of the form is
+    /// not saved by this.
+    pub fn clear_app_registration_secret(&mut self, cx: &mut Context<Self>) {
+        let settings = &mut self.workbench.settings;
+        settings.row_confirm = None;
+        settings.app_check = None;
+        if let Some(app) = settings.app_form.as_ref().and_then(|form| form.id) {
             self.bus.send(Message::ClearAppSecret { app });
+        }
+        cx.notify();
+    }
+
+    /// A hash of the app-registration form, to tell whether a check is about what it holds now.
+    fn app_form_hash(&self, cx: &App) -> u64 {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        // The name says nothing to the provider.
+        let mut values = self.app_form_values(cx);
+        values.remove(1);
+        values.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// The last check of the app-registration page, while it is about what the form holds.
+    pub fn app_check(&self, cx: &App) -> Option<&crate::state::settings::AppCheck> {
+        let held = self.workbench.settings.app_check.as_ref()?;
+        (held.of == self.app_form_hash(cx)).then_some(held)
+    }
+
+    /// Ask the provider whether it accepts what the form holds. Nothing is saved.
+    pub fn check_app_form(&mut self, cx: &mut Context<Self>) {
+        let read = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
+        let url = read(&self.connect_instance_input);
+        let client_id = read(&self.connect_client_id_input);
+        let secret = read(&self.connect_secret_input);
+        let Some(form) = self.workbench.settings.app_form.clone() else {
+            return;
+        };
+        if client_id.is_empty() {
+            return;
+        }
+        let check = kubiq_proto::ids::ConnectId::generate();
+        self.workbench.settings.app_check = Some(crate::state::settings::AppCheck {
+            check,
+            of: self.app_form_hash(cx),
+            rows: None,
+        });
+        self.bus.send(Message::CheckOauthApp {
+            check,
+            app: form.id,
+            provider: form.provider,
+            origin: Self::app_form_origin(form.provider, &url),
+            client_id,
+            secret: (!secret.is_empty()).then(|| Secret::new(secret)),
+        });
+        cx.notify();
+    }
+
+    // ── The size of the settings dialogs ────────────────────────────
+
+    /// The corner grip went down. A double click puts the design size back.
+    pub fn start_settings_resize(
+        &mut self,
+        event: &gpui::MouseDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        if event.click_count > 1 {
+            self.workbench.settings.dialog_drag = None;
+            self.workbench.settings.ui.settings_size = None;
+            self.remember_settings();
         } else {
-            self.bus.send(Message::SetAppSecret {
-                app,
-                secret: Secret::new(secret.to_string()),
+            let viewport = window.viewport_size();
+            self.workbench.settings.dialog_drag = Some(crate::state::settings::DialogDrag {
+                from: (f32::from(event.position.x), f32::from(event.position.y)),
+                size: theme::settings_dialog_size(
+                    f32::from(viewport.width),
+                    f32::from(viewport.height),
+                    self.workbench.settings.ui.settings_size,
+                ),
             });
+        }
+        cx.notify();
+    }
+
+    /// Follow a corner drag. The dialog is centred, so it grows twice as fast as the pointer moves.
+    pub fn drag_settings_resize(
+        &mut self,
+        event: &gpui::MouseMoveEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.workbench.settings.dialog_drag else {
+            return;
+        };
+        // The button went up outside the window.
+        if !event.dragging() {
+            self.end_settings_resize(cx);
+            return;
+        }
+        let viewport = window.viewport_size();
+        let unit = theme::ui_scale();
+        let along = |from: f32, at: gpui::Pixels, size: f32, room: gpui::Pixels, least: f32| {
+            let most = (f32::from(room) - theme::SETTINGS_DIALOG_MARGIN) / unit;
+            ((size + (f32::from(at) - from) * 2.0) / unit)
+                .min(most)
+                .max(least)
+        };
+        self.workbench.settings.ui.settings_size = Some((
+            along(
+                drag.from.0,
+                event.position.x,
+                drag.size.0,
+                viewport.width,
+                theme::SETTINGS_MIN_WIDTH,
+            ),
+            along(
+                drag.from.1,
+                event.position.y,
+                drag.size.1,
+                viewport.height,
+                theme::SETTINGS_MIN_HEIGHT,
+            ),
+        ));
+        cx.notify();
+    }
+
+    /// The drag ended: the size is kept for the next time, and for the other settings dialog.
+    pub fn end_settings_resize(&mut self, cx: &mut Context<Self>) {
+        if self.workbench.settings.dialog_drag.take().is_some() {
+            self.remember_settings();
+            cx.notify();
         }
     }
 
@@ -2843,7 +2982,10 @@ impl AppState {
         else {
             return;
         };
-        self.send_app_secret(app, &pending.secret);
+        self.bus.send(Message::SetAppSecret {
+            app,
+            secret: pending.secret,
+        });
     }
 
     fn set_app_form_fields(
