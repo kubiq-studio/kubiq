@@ -259,8 +259,10 @@ mission's planner and worker pick, and the window moves the last-used start targ
 for and the tools it answers — and what is ticked rides out on `StartConversation::mcps` or is
 written into `AgentDefinition::mcps`. This build lists Test, Project info, Manage Kubiq tasks, and Use
 kubiq tasks. It is a checklist and not a picker because several servers may be
-asked for at once, so the panel is the same `deferred`/`anchored` shape the pickers are built on
-with check-box rows in it, opening upward from the footer and staying down across ticks. The
+asked for at once and a row takes three lines, so the panel is `kit::Checklist`, opening upward from
+the footer and staying down across ticks. It has the mouse and the keys of a `MultiPicker`: Up and
+Down move, Enter ticks, ⌘⏎ or Escape closes the list and leaves the form up. The cursor passes over
+a heading and a locked row. `Skills` and `Policies` use the same panel. The
 host resolves a ticked name that is not a built-in against the skill and MCP catalog
 ([`../tech/agent-manager.md`](../tech/agent-manager.md), `D196`), where a project's layer shadows the
 application's, and `skills` rides beside `mcps` on `StartConversation`, `AgentPicks` and

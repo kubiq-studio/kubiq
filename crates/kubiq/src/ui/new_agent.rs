@@ -15,8 +15,7 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, Focusable, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, StatefulInteractiveElement as _, Styled, Window, anchored,
-    deferred, div, px,
+    ParentElement, StatefulInteractiveElement as _, Styled, Window, div, px,
 };
 use gpui_component::input::{InputState, Textarea};
 use kubiq_proto::ids::ProjectId;
@@ -33,11 +32,11 @@ use crate::state::work::format_tokens;
 use crate::state::workbench::HarnessChoice;
 use crate::state::workspace::next_branch_name;
 use crate::theme;
-use crate::ui::kit::menu::{MENU_ANCHOR_UP, MODAL_MENU_LAYER};
+use crate::ui::kit::menu::MENU_ANCHOR_UP;
 use crate::ui::kit::{
-    Picker, PickerStyle, Status, check_box, choice_group, choice_pill, confirm_modal, elided,
-    field, ghost_button, hint_row, label_hint, loading, modal, modal_note, primary_button,
-    prompt_modal, removable_tag, section_label, slab, status_line, toggle_pill,
+    Checklist, ChecklistRow, Picker, PickerStyle, Status, check_box, choice_group, choice_pill,
+    confirm_modal, elided, field, ghost_button, hint_row, label_hint, loading, modal, modal_note,
+    primary_button, prompt_modal, removable_tag, section_label, slab, status_line, toggle_pill,
 };
 use crate::ui::project_face::project_face;
 use crate::ui::{eid, handler};
@@ -582,7 +581,7 @@ fn skill_panel(
     view: &Entity<AppState>,
 ) -> AnyElement {
     let form = app.new_agent_form();
-    let rows: Vec<AnyElement> = skills
+    let rows: Vec<ChecklistRow> = skills
         .iter()
         .map(|skill| {
             let named = McpInfo {
@@ -609,16 +608,16 @@ fn skill_panel(
 /// The checklist itself: one row per server Kubiq can inject, ticked where this form asks for it.
 ///
 /// **Not a [`Picker`].** A picker answers one question with one row, and this answers "which of
-/// these", which is a set — so it is the `deferred` + `anchored` panel a picker is built on, with
-/// check boxes in it instead of a column of ticks. It opens *upward*, because the button that
+/// these", which is a set. It is not a `MultiPicker` either, because a row takes three lines: it is
+/// the kit's [`Checklist`], which has the same mouse and keys. It opens *upward*, because the button that
 /// raises it sits on the form's footer and a list dropping from there would drop off the window.
 ///
-/// Painted at [`MODAL_MENU_LAYER`]: both surfaces that draw this footer are modals, so the layer
+/// Raised above a modal: both surfaces that draw this footer are modals, so the layer
 /// that clears a modal is the layer either of them needs — the settings page's definition form is a
 /// modal over the page, not a page of its own.
 fn mcp_panel(app: &AppState, view: &Entity<AppState>, cx: &App) -> AnyElement {
     let form = app.new_agent_form();
-    let mut rows: Vec<AnyElement> = app
+    let mut rows: Vec<ChecklistRow> = app
         .workbench
         .mcps
         .iter()
@@ -636,14 +635,14 @@ fn mcp_panel(app: &AppState, view: &Entity<AppState>, cx: &App) -> AnyElement {
     // under a sub-heading of their own: they are the user's, and the built-ins above are Kubiq's.
     let catalog = app.form_catalog_mcps(cx);
     if !catalog.is_empty() {
-        rows.push(
+        rows.push(ChecklistRow::inert(
             div()
+                .id("new-agent-mcp-catalog")
                 .px_2()
                 .pt_2()
                 .pb_1()
-                .child(section_label("From the catalog"))
-                .into_any_element(),
-        );
+                .child(section_label("From the catalog")),
+        ));
         rows.extend(catalog.iter().map(|mcp| {
             let named = McpInfo {
                 name: mcp.id.clone(),
@@ -661,41 +660,23 @@ fn mcp_panel(app: &AppState, view: &Entity<AppState>, cx: &App) -> AnyElement {
     checklist_panel("new-agent-mcps-panel", rows, view)
 }
 
-/// The anchored panel both checklists hang off their button: opens upward, scrolls, and dismisses
-/// on an outside click.
-fn checklist_panel(id: &'static str, rows: Vec<AnyElement>, view: &Entity<AppState>) -> AnyElement {
-    deferred(
-        anchored()
-            .anchor(MENU_ANCHOR_UP)
-            .snap_to_window_with_margin(px(8.))
-            .child(crate::ui::kit::scroll_area(
-                div()
-                    .id(id)
-                    .w(px(MCP_PANEL_WIDTH))
-                    .max_h(px(MCP_PANEL_MAX_HEIGHT))
-                    .p_1()
-                    .flex()
-                    .flex_col()
-                    .overflow_y_scroll()
-                    .bg(theme::surface_raised())
-                    .border_l(px(theme::accent_edge()))
-                    .border_color(theme::accent())
-                    .shadow_lg()
-                    .occlude()
-                    .children(rows)
-                    // Painted above the modal that raised it, so a click on a row sits at the same
-                    // screen point as a control underneath — the rule `kit::menu`'s own panel
-                    // states, for the same reason.
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_down_out({
-                        let view = view.clone();
-                        move |_, window, cx| {
-                            view.update(cx, |this, cx| this.dismiss_new_agent_list(window, cx));
-                        }
-                    }),
-            )),
+/// The panel every checklist hangs off its button. It opens upward, because the button sits on the
+/// form's footer.
+fn checklist_panel(
+    id: &'static str,
+    rows: Vec<ChecklistRow>,
+    view: &Entity<AppState>,
+) -> AnyElement {
+    Checklist::new(
+        id,
+        rows,
+        handler(view, |this, window, cx| {
+            this.dismiss_new_agent_list(window, cx)
+        }),
     )
-    .priority(MODAL_MENU_LAYER)
+    .anchor(MENU_ANCHOR_UP)
+    .size(MCP_PANEL_WIDTH, MCP_PANEL_MAX_HEIGHT)
+    .above_modal()
     .into_any_element()
 }
 
@@ -704,7 +685,12 @@ fn checklist_panel(id: &'static str, rows: Vec<AnyElement>, view: &Entity<AppSta
 /// Three lines rather than one, which is the exception the rest of the window's rows are not: a
 /// server is picked on what its tools are, and a name alone — `test`, `project-info` — says
 /// nothing about that. Each line is still one line, elided with the whole of itself on hover.
-fn mcp_row(server: &McpInfo, checked: bool, implied: bool, view: &Entity<AppState>) -> AnyElement {
+fn mcp_row(
+    server: &McpInfo,
+    checked: bool,
+    implied: bool,
+    view: &Entity<AppState>,
+) -> ChecklistRow {
     check_row(
         "new-agent-mcp",
         server,
@@ -726,7 +712,7 @@ fn check_row(
     implied_note: &'static str,
     view: &Entity<AppState>,
     toggle: fn(&mut AppState, String, &mut Context<AppState>),
-) -> AnyElement {
+) -> ChecklistRow {
     let name = server.name.clone();
     let tools = server
         .tools
@@ -773,30 +759,28 @@ fn check_row(
         ));
     }
 
-    div()
+    let row = div()
         .id(eid(prefix, &server.name))
         .px_2()
         .py_1p5()
         .flex()
         .items_start()
         .gap_2()
-        .when(!implied, |this| this.cursor_pointer())
-        .hover(|this| this.bg(theme::hover()))
-        // **The row owns the click, not the box.** An 18px tick is a small target for a row three
-        // lines tall, and wiring both would toggle twice and land back where it started.
-        .on_click({
-            let view = view.clone();
-            move |_, _, cx| {
-                view.update(cx, |this, cx| toggle(this, name.clone(), cx));
-            }
-        })
         .child(div().pt_0p5().child(check_box(
             eid(&format!("{prefix}-box"), &server.name),
             checked,
             |_, _, _| {},
         )))
-        .child(lines)
-        .into_any_element()
+        .child(lines);
+    if implied {
+        return ChecklistRow::inert(row);
+    }
+    // **The row owns the click, not the box.** An 18px tick is a small target for a row three
+    // lines tall, and wiring both would toggle twice and land back where it started.
+    ChecklistRow::new(
+        row,
+        handler(view, move |this, _, cx| toggle(this, name.clone(), cx)),
+    )
 }
 
 /// What an MCP row says when a role flag ticked it.
@@ -844,7 +828,7 @@ fn policy_panel(app: &AppState, view: &Entity<AppState>) -> AnyElement {
     let mut policies: Vec<&kubiq_proto::policy::PolicyInfo> =
         app.workbench.policy.policies.iter().collect();
     policies.sort_by_key(|policy| !policy.default);
-    let rows: Vec<AnyElement> = policies
+    let rows: Vec<ChecklistRow> = policies
         .into_iter()
         .map(|policy| {
             let named = McpInfo {

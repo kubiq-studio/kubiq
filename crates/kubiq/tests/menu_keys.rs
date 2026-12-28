@@ -11,12 +11,14 @@ use gpui::{
 };
 use kubiq::app::{DialogConfirm, SubmitSearch};
 use kubiq::ui::kit::menu::step_cursor;
-use kubiq::ui::kit::{MultiPicker, Picker};
+use kubiq::ui::kit::{Checklist, ChecklistRow, MultiPicker, Picker};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Single,
     Multi,
+    /// The list whose rows the caller draws, with `Heading` inert.
+    Check,
 }
 
 struct Host {
@@ -46,10 +48,10 @@ impl Render for Host {
         let pick = move |ix: usize, _: &mut Window, cx: &mut gpui::App| {
             pick.update(cx, |this, cx| {
                 match this.picked.iter().position(|p| *p == ix) {
-                    Some(at) if kind == Kind::Multi => drop(this.picked.remove(at)),
+                    Some(at) if kind != Kind::Single => drop(this.picked.remove(at)),
                     _ => this.picked.push(ix),
                 }
-                this.open = kind == Kind::Multi;
+                this.open = kind != Kind::Single;
                 cx.notify();
             })
         };
@@ -71,7 +73,7 @@ impl Render for Host {
                 if self.searchable {
                     picker = picker.searchable();
                 }
-                picker.into_any_element()
+                Ok(picker.into_any_element())
             }
             Kind::Multi => {
                 let mut picker = MultiPicker::new("menu", "Pick")
@@ -84,9 +86,30 @@ impl Render for Host {
                 if self.searchable {
                     picker = picker.searchable();
                 }
-                picker.into_any_element()
+                Ok(picker.into_any_element())
             }
+            Kind::Check => Err((pick, dismiss)),
         };
+        let menu = menu.unwrap_or_else(|(pick, dismiss)| {
+            let pick = std::rc::Rc::new(pick);
+            let rows = ITEMS
+                .iter()
+                .enumerate()
+                .map(|(ix, label)| {
+                    let row = div().id(("row", ix)).h(px(40.)).child(*label);
+                    let pick = pick.clone();
+                    match ix {
+                        1 => ChecklistRow::inert(row),
+                        _ => ChecklistRow::new(row, move |window, cx| pick(ix, window, cx)),
+                    }
+                })
+                .collect();
+            div()
+                .relative()
+                .size(px(20.))
+                .children(self.open.then(|| Checklist::new("check", rows, dismiss)))
+                .into_any_element()
+        });
         let count = |this: &mut Self| this.under += 1;
         div()
             .key_context("Workbench")
@@ -217,6 +240,33 @@ fn escape_closes_the_list_and_picks_nothing(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn only_a_moving_pointer_moves_the_cursor(cx: &mut TestAppContext) {
+    let (view, cx) = host(cx, Kind::Single, false);
+    let gamma = cx.debug_bounds("menu-row-3").expect("the row is drawn");
+    keys(cx, "escape");
+    cx.simulate_mouse_move(gamma.center(), None, Modifiers::none());
+    let open = |cx: &mut VisualTestContext| {
+        view.update(cx, |host, cx| {
+            host.open = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        // Hover states settle on the next frame.
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    };
+    // The list opens under the pointer, which stands still.
+    open(cx);
+    keys(cx, "enter");
+    view.read_with(cx, |host, _| assert_eq!(host.picked, vec![0]));
+    open(cx);
+    let near = gamma.center() + point(px(3.), px(0.));
+    cx.simulate_mouse_move(near, None, Modifiers::none());
+    keys(cx, "enter");
+    view.read_with(cx, |host, _| assert_eq!(host.picked, vec![0, 3]));
+}
+
+#[gpui::test]
 fn typing_filters_and_puts_the_cursor_on_the_first_match(cx: &mut TestAppContext) {
     let (view, cx) = host(cx, Kind::Single, true);
     cx.simulate_input("mm");
@@ -241,4 +291,99 @@ fn enter_toggles_and_cmd_enter_closes_a_multi_select(cx: &mut TestAppContext) {
         assert_eq!(host.picked, vec![2]);
         assert_eq!(host.form, 0, "the form under the list saw neither key");
     });
+}
+
+#[gpui::test]
+fn a_checklist_has_the_mouse_and_the_keys_of_a_multi_select(cx: &mut TestAppContext) {
+    let (view, cx) = host(cx, Kind::Check, false);
+    // A click ticks, and stays in the list.
+    let row = cx.debug_bounds("check-row-3").expect("the row is drawn");
+    cx.simulate_click(row.center(), Modifiers::none());
+    cx.run_until_parked();
+    view.read_with(cx, |host, _| {
+        assert_eq!(host.picked, vec![3]);
+        assert!(host.open);
+    });
+    // The click left the cursor on Gamma. Up goes to Beta, then past the heading to Alpha.
+    keys(cx, "up enter up enter");
+    view.read_with(cx, |host, _| assert_eq!(host.picked, vec![3, 2, 0]));
+    // The heading takes no click.
+    let heading = point(row.center().x, row.top() - px(60.));
+    cx.simulate_click(heading, Modifiers::none());
+    keys(cx, "cmd-enter");
+    view.read_with(cx, |host, _| {
+        assert_eq!(host.picked, vec![3, 2, 0]);
+        assert!(!host.open);
+        assert_eq!((host.under, host.form), (0, 0));
+    });
+}
+
+/// The MCPs list of the real New agent form: the keys tick in it, and the form under it neither
+/// starts nor closes.
+#[gpui::test]
+fn the_mcps_list_of_the_agent_form_answers_the_keys(cx: &mut TestAppContext) {
+    use gpui::AppContext as _;
+    use kubiq::app::{AppState, BusHub};
+    use kubiq::state::{WindowRegistry, new_agent::OpenList};
+
+    let (hub, _host) = kubiq_proto::bus::hub();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        kubiq::theme::set_mode(kubiq::app::boot_theme(), cx);
+        BusHub::install(hub, cx);
+        WindowRegistry::install(cx);
+        kubiq::app::install_key_bindings(cx);
+    });
+    let held: std::rc::Rc<std::cell::RefCell<Option<gpui::Entity<AppState>>>> = Default::default();
+    let taken = held.clone();
+    let (_root, cx) = cx.add_window_view(move |window, cx| {
+        let state = cx.new(|cx| AppState::for_project(None, 'A', window, cx));
+        *taken.borrow_mut() = Some(state.clone());
+        gpui_component::Root::new(state, window, cx)
+    });
+    let state = held.borrow_mut().take().expect("the window built it");
+    let open = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            state.update(cx, |state, cx| {
+                state.toggle_new_agent_list(OpenList::Mcps, window, cx)
+            })
+        });
+        cx.run_until_parked();
+    };
+    let wants = |cx: &mut VisualTestContext| {
+        state.read_with(cx, |state, _| {
+            let form = state.workbench.new_agent.as_ref().expect("the form is up");
+            let ticked = ["one", "two"].map(|name| form.wants_mcp(name));
+            (ticked, form.open.is_some())
+        })
+    };
+    cx.update(|window, cx| {
+        state.update(cx, |state, cx| {
+            state.workbench.mcps = ["one", "two"]
+                .map(|name| kubiq_proto::mcp::McpInfo {
+                    name: name.into(),
+                    title: name.into(),
+                    description: "A server".into(),
+                    tools: Vec::new(),
+                })
+                .to_vec();
+            state.open_new_agent(Default::default(), window, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(wants(cx), ([false, false], false));
+
+    open(cx);
+    keys(cx, "down enter");
+    assert_eq!(wants(cx), ([false, true], true));
+    keys(cx, "cmd-enter");
+    assert_eq!(wants(cx), ([false, true], false));
+
+    open(cx);
+    keys(cx, "enter escape");
+    assert_eq!(
+        wants(cx),
+        ([true, true], false),
+        "Escape took the list only"
+    );
 }

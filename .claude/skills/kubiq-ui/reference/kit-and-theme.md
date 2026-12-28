@@ -267,6 +267,9 @@ must always offer a way out — the onboarding dialog is the one caller.
   layer under the list takes the click that closes it. Up and Down move the cursor, Enter picks (or
   toggles in a `MultiPicker`), ⌘⏎ closes a `MultiPicker`. The list takes the focus and gives it back
   when it closes. `MenuKeys` in `ui/kit/menu.rs` holds the state.
+- **`Checklist` is the open `MultiPicker` list with rows the caller draws**, for rows of more than one
+  line. `ChecklistRow::new(row, on_toggle)` can be picked, `ChecklistRow::inert(row)` is a heading or a
+  locked tick. Never hand-build a `deferred` panel of ticks. Callers: `ui/new_agent.rs`.
 - **Row detail**: `Picker::details(opts)`, `ContextItem::detail(text)` and `MenuEntry::detail(text)`
   draw faint secondary text after a row's own, same line, truncated first (`label_cell` in
   `ui/kit/menu.rs`). Specimen: the `context_menu` one on the style reference.

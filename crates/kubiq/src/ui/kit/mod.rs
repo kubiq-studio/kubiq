@@ -72,7 +72,7 @@ pub use files::{
 };
 pub use icons::KubiqIcon;
 pub use menu::{
-    ContextItem, MultiPicker, Picker, PickerStyle, context_menu, context_panel, multi_label,
+    Checklist, ChecklistRow, ContextItem, MultiPicker, Picker, PickerStyle, context_menu, context_panel, multi_label,
     multi_order,
 };
 pub use overlay::{

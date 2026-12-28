@@ -134,9 +134,8 @@ impl OpenList {
     /// Whether this list draws the filter field the form's pickers share.
     ///
     /// Every [`crate::ui::kit::Picker`] here opts into search and takes the keyboard with it while
-    /// it is down. The MCP checklist does not — a handful of built-in servers is shorter than the
-    /// field would be — so opening it must leave the keyboard where it was: focusing a field
-    /// nothing draws is a keyboard nobody owns, and the window's own Escape never arrives at it.
+    /// it is down. The checklists do not: they draw no field, and [`crate::ui::kit::Checklist`]
+    /// takes the keyboard itself. Focusing a field that nothing draws is a keyboard nobody owns.
     pub fn has_filter(self) -> bool {
         !matches!(
             self,

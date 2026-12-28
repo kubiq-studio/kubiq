@@ -577,6 +577,11 @@ cursor in view, and the pointer moves the same cursor. Enter picks the row of a 
 takes these keys before the form below it, so Enter in a list never confirms a dialog. The state is
 `MenuKeys` in `ui/kit/menu.rs`. A caller adds nothing.
 
+**A set whose rows need more than one line is `kit::Checklist`.** The caller draws each row as a
+`ChecklistRow`, and `ChecklistRow::inert` is a heading or a locked tick. `list_panel` is the panel of
+all three controls, so the mouse and the keys are the same. The MCPs, Skills and Policies lists of
+the agent form are its callers.
+
 **A list hangs from the edge of its trigger.** `menu_panel` stands on a box with no size at the bottom
 corner of the trigger, or at the top corner for `MENU_ANCHOR_UP`. The list opens under its trigger
 when there is room, and `anchored` moves it into the window when there is not.

@@ -29,9 +29,8 @@ pub const MENU_LAYER: usize = 1;
 
 /// Where a dropdown inside a modal is painted, over the modal's own overlay.
 ///
-/// Public because a hand-built panel that hangs off a control inside a modal — the start form's
-/// MCP checklist — has to be painted at the same rung as [`Picker::above_modal`] puts one, or it
-/// opens underneath the panel holding it.
+/// Public for a hand-built panel that hangs off a control inside a modal: it has to be painted at
+/// the same rung as [`Picker::above_modal`] puts one, or it opens underneath the panel holding it.
 pub const MODAL_MENU_LAYER: usize = 3;
 
 /// Anchor for a menu that must open upward, clear of the window's bottom edge.
@@ -640,9 +639,9 @@ fn menu_panel(
     let indices: Vec<usize> = rows.iter().map(|r| r.index).collect();
     // A multi-select has many ticked rows, so its cursor starts at the top.
     let selected = rows.iter().position(|r| r.selected).filter(|_| !multi);
-    let (cursor, scroll, own) = keys.update(cx, |keys, _| {
+    let cursor = keys.update(cx, |keys, _| {
         keys.settle(&query, &live, selected);
-        (keys.at, keys.scroll.clone(), keys.own.clone())
+        keys.at
     });
 
     // The caller has already filtered its items — an empty result is said, once, rather than left
@@ -714,22 +713,8 @@ fn menu_panel(
                     });
                 }
                 if !is_disabled {
-                    // The pointer moves the same cursor as the arrow keys, so one row is lit.
-                    let keys = keys.clone();
-                    row = row
+                    row = cursor_row(row, at, cursor, &keys)
                         .debug_selector(move || format!("menu-row-{ix}"))
-                        .cursor_pointer()
-                        .when(cursor == Some(at), |this| {
-                            this.bg(theme::hover()).text_color(theme::text())
-                        })
-                        .on_hover(move |hovered, _, cx| {
-                            if *hovered {
-                                keys.update(cx, |keys, cx| {
-                                    keys.at = Some(at);
-                                    cx.notify();
-                                });
-                            }
-                        })
                         .on_click(move |_, window, cx| {
                             if let Some(pick) = pick.clone() {
                                 pick(ix, window, cx);
@@ -783,7 +768,6 @@ fn menu_panel(
             .collect()
     };
 
-    let has_field = search.is_some();
     let search_field = search.map(|(state, focused)| {
         field(theme::accent(), focused)
             .h(px(28.))
@@ -805,6 +789,100 @@ fn menu_panel(
                     .child(Input::new(&state).appearance(false)),
             )
     });
+
+    let pick: Option<IndexedAction> = on_pick.map(|pick| {
+        Rc::new(move |at: usize, window: &mut Window, cx: &mut App| {
+            if let Some(index) = indices.get(at) {
+                pick(*index, window, cx);
+            }
+        }) as IndexedAction
+    });
+    let frame = ListFrame {
+        anchor,
+        layer,
+        multi,
+        width: None,
+        max_h: MENU_MAX_H,
+    };
+    list_panel(
+        id,
+        frame,
+        search_field.map(IntoElement::into_any_element),
+        rows,
+        live,
+        pick,
+        on_dismiss,
+        keys,
+        window,
+        cx,
+    )
+}
+
+/// A row that can be picked, lit when the cursor is on it. The pointer moves the same cursor as
+/// the arrow keys, so one row is lit.
+fn cursor_row(
+    row: Stateful<Div>,
+    at: usize,
+    cursor: Option<usize>,
+    keys: &Entity<MenuKeys>,
+) -> Stateful<Div> {
+    let place = move |keys: &Entity<MenuKeys>, cx: &mut App| {
+        if keys.read(cx).at != Some(at) {
+            keys.update(cx, |keys, cx| {
+                keys.at = Some(at);
+                cx.notify();
+            });
+        }
+    };
+    let (moved, pressed) = (keys.clone(), keys.clone());
+    row.cursor_pointer()
+        .when(cursor == Some(at), |this| {
+            this.bg(theme::hover()).text_color(theme::text())
+        })
+        // Not `on_hover`: that also fires when a row appears or scrolls under a still pointer, and
+        // would take the cursor away from the arrow keys.
+        .on_mouse_move(move |_, _, cx| place(&moved, cx))
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| place(&pressed, cx))
+}
+
+/// How an open list is placed and sized.
+struct ListFrame {
+    anchor: Anchor,
+    layer: usize,
+    /// Enter leaves the list down, and ⌘⏎ closes it.
+    multi: bool,
+    /// A fixed width, for rows that carry a sentence. `None` is as wide as the rows.
+    width: Option<f32>,
+    max_h: f32,
+}
+
+/// The panel of every open list: it owns the mouse and the list keys, whatever its rows look like.
+/// `live` says which rows can be picked, and `on_pick` takes a place among the drawn rows.
+#[allow(clippy::too_many_arguments)]
+fn list_panel(
+    id: ElementId,
+    frame: ListFrame,
+    search_field: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+    live: Vec<bool>,
+    on_pick: Option<IndexedAction>,
+    on_dismiss: Option<Action>,
+    keys: Entity<MenuKeys>,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement {
+    let ListFrame {
+        anchor,
+        layer,
+        multi,
+        width,
+        max_h,
+    } = frame;
+    let has_field = search_field.is_some();
+    let (scroll, own) = {
+        let keys = keys.read(cx);
+        (keys.scroll.clone(), keys.own.clone())
+    };
 
     // The list hangs from an edge of its trigger. An absolute child with no place of its own is
     // centred by the trigger's own alignment, so the list would cover the trigger. This box has no
@@ -835,9 +913,8 @@ fn menu_panel(
     let press: Action = {
         let keys = keys.clone();
         Rc::new(move |window, cx| {
-            let index = keys.read(cx).at.and_then(|at| indices.get(at).copied());
-            if let (Some(index), Some(pick)) = (index, &on_pick) {
-                pick(index, window, cx);
+            if let (Some(at), Some(pick)) = (keys.read(cx).at, &on_pick) {
+                pick(at, window, cx);
             }
         })
     };
@@ -884,6 +961,7 @@ fn menu_panel(
                                 None => cx.propagate(),
                             })
                             .min_w(px(180.))
+                            .when_some(width, |this, width| this.w(px(width)))
                             .p_1()
                             .flex()
                             .flex_col()
@@ -899,7 +977,7 @@ fn menu_panel(
                                 &scroll,
                                 div()
                                     .id("menu-rows")
-                                    .max_h(px(MENU_MAX_H))
+                                    .max_h(px(max_h))
                                     .overflow_y_scroll()
                                     .children(rows),
                             ))
@@ -921,6 +999,122 @@ fn menu_panel(
         )
         .priority(layer),
     )
+}
+
+/// One row of a [`Checklist`].
+pub struct ChecklistRow {
+    row: Stateful<Div>,
+    on_toggle: Option<Action>,
+}
+
+impl ChecklistRow {
+    /// A row that a click or Enter toggles. The checklist adds the click and the cursor.
+    pub fn new(row: Stateful<Div>, on_toggle: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self {
+            row,
+            on_toggle: Some(Rc::new(on_toggle)),
+        }
+    }
+
+    /// A row that takes no click and that the cursor passes over: a heading, or a locked tick.
+    pub fn inert(row: Stateful<Div>) -> Self {
+        Self {
+            row,
+            on_toggle: None,
+        }
+    }
+}
+
+/// An open multi-select list whose rows the caller draws, for rows that need more than one line.
+/// It has the mouse and the keys of a [`MultiPicker`]. It has no trigger: the caller puts it in the
+/// button that opens it, and that button must be `relative`.
+#[derive(IntoElement)]
+pub struct Checklist {
+    id: ElementId,
+    rows: Vec<ChecklistRow>,
+    frame: ListFrame,
+    on_dismiss: Action,
+}
+
+impl Checklist {
+    pub fn new(
+        id: impl Into<ElementId>,
+        rows: Vec<ChecklistRow>,
+        on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            rows,
+            frame: ListFrame {
+                anchor: Anchor::TopLeft,
+                layer: MENU_LAYER,
+                multi: true,
+                width: None,
+                max_h: MENU_MAX_H,
+            },
+            on_dismiss: Rc::new(on_dismiss),
+        }
+    }
+
+    /// Where the list hangs from the button, as [`Picker::anchor`].
+    pub fn anchor(mut self, anchor: Anchor) -> Self {
+        self.frame.anchor = anchor;
+        self
+    }
+
+    /// A fixed width, and the height the rows scroll at.
+    pub fn size(mut self, width: f32, max_h: f32) -> Self {
+        self.frame.width = Some(width);
+        self.frame.max_h = max_h;
+        self
+    }
+
+    /// Raise the list over a modal, as [`Picker::above_modal`].
+    pub fn above_modal(mut self) -> Self {
+        self.frame.layer = MODAL_MENU_LAYER;
+        self
+    }
+}
+
+impl RenderOnce for Checklist {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let keys = MenuKeys::of(&self.id, None, window, cx);
+        let live: Vec<bool> = self.rows.iter().map(|r| r.on_toggle.is_some()).collect();
+        let cursor = keys.update(cx, |keys, _| {
+            keys.settle("", &live, None);
+            keys.at
+        });
+        let toggles: Vec<Option<Action>> = self.rows.iter().map(|r| r.on_toggle.clone()).collect();
+        let rows = self
+            .rows
+            .into_iter()
+            .enumerate()
+            .map(|(at, ChecklistRow { row, on_toggle })| match on_toggle {
+                None => row.into_any_element(),
+                Some(toggle) => cursor_row(row, at, cursor, &keys)
+                    .debug_selector(move || format!("check-row-{at}"))
+                    .on_click(move |_, window, cx| toggle(window, cx))
+                    .into_any_element(),
+            })
+            .collect();
+        let pick: IndexedAction = Rc::new(move |at, window, cx| {
+            if let Some(Some(toggle)) = toggles.get(at) {
+                toggle(window, cx);
+            }
+        });
+        list_panel(
+            self.id,
+            self.frame,
+            None,
+            rows,
+            live,
+            Some(pick),
+            Some(self.on_dismiss),
+            keys,
+            window,
+            cx,
+        )
+    }
 }
 
 /// The tallest a dropdown's list of rows gets, about twelve of them. A longer list scrolls, so it
