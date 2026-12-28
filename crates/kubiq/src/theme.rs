@@ -1901,6 +1901,11 @@ fn dress_component_library(p: &Palette, cx: &mut App) {
     let theme = gpui_component::Theme::global_mut(cx);
     theme.font_size = px(REM_BASE * ui_scale());
     theme.mono_font_size = px(content_base());
+    // The library names a font of the system for its code blocks, and a page has none.
+    #[cfg(target_family = "wasm")]
+    {
+        theme.mono_font_family = MONO_FONT.into();
+    }
 
     // There are no radii — a corner radius is a defect in the same way a literal colour is, and
     // that has to be true of the widgets we do not draw as well as the ones we do. The library

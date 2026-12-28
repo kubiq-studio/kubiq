@@ -1,9 +1,9 @@
 use anyhow::Result;
 
-/// The stand-in for `arboard` in a browser build: text kept inside the page.
+/// The stand-in for `arboard` in a browser build.
 ///
-/// The clipboard of a browser answers asynchronously and only inside a gesture, which this
-/// synchronous interface cannot wait for. So copy and paste work between the terminals of one page.
+/// A copy reaches the clipboard of the browser. A read of that clipboard is asynchronous, which this
+/// interface cannot wait for, so a read answers the last text that a terminal of the page copied.
 #[cfg(target_family = "wasm")]
 mod arboard {
     use anyhow::Result;
@@ -20,6 +20,9 @@ mod arboard {
 
         pub fn set_text(&mut self, text: &str) -> Result<()> {
             *TEXT.lock() = text.to_string();
+            if let Some(window) = web_sys::window() {
+                drop(window.navigator().clipboard().write_text(text));
+            }
             Ok(())
         }
 

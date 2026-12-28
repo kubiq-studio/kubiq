@@ -945,6 +945,12 @@ impl TerminalView {
             return;
         }
 
+        // A browser follows the chord with a paste event of its own, which reaches
+        // `TerminalInputHandler::paste` with the text.
+        if cfg!(target_family = "wasm") && is_paste_shortcut(&event.keystroke) {
+            return;
+        }
+
         if is_paste_shortcut(&event.keystroke) {
             self.scroll_to_bottom(cx);
             self.paste_from_clipboard();
@@ -958,8 +964,9 @@ impl TerminalView {
             self.write_pty(&bytes);
             // An Option chord types a character on macOS layouts, so the text-input system
             // would insert that on top of the meta sequence just written. Claiming the event
-            // is what keeps the harness from seeing both.
-            if event.keystroke.modifiers.alt {
+            // is what keeps the harness from seeing both. A browser does the same with Enter: it
+            // follows an unclaimed key with a line break, which GPUI reads as a second Enter.
+            if event.keystroke.modifiers.alt || cfg!(target_family = "wasm") {
                 cx.stop_propagation();
             }
         }
@@ -1491,6 +1498,16 @@ impl InputHandler for TerminalInputHandler {
         cx: &mut App,
     ) {
         self.view.update(cx, |view, cx| view.ime_commit(text, cx));
+    }
+
+    /// A paste that the platform delivers as an event, which only a browser does.
+    fn paste(&mut self, item: ClipboardItem, _window: &mut Window, cx: &mut App) {
+        if let Some(text) = item.text().filter(|text| !text.is_empty()) {
+            self.view.update(cx, |view, cx| {
+                view.scroll_to_bottom(cx);
+                view.write_pty(&paste_bytes(&text, view.state.mode()));
+            });
+        }
     }
 
     fn replace_and_mark_text_in_range(

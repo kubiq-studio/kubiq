@@ -7938,8 +7938,7 @@ build has the same dependencies and runs the same code.
 interface for both targets is less work than a second one in a web framework.
 
 **Cost:** each new dependency of the interface can break the target, and `just verify` does not check it. A
-browser build has no syntax colours in the editor, no TLS dialer, no `ssh` and no window capture. The
-terminal clipboard there stays inside the page.
+browser build has no syntax colours in the editor, no TLS dialer, no `ssh` and no window capture.
 
 ## Related docs
 

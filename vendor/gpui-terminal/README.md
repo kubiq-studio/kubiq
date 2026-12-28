@@ -36,8 +36,9 @@ than the one Kubiq names, where some calls differ. The divergence from upstream 
   and the text paste scroll a scrolled-back viewport to the bottom first (`snaps_to_bottom`,
   `TerminalView::scroll_to_bottom`). A platform-modifier chord does not.
 - `Cargo.toml` + `src/clipboard.rs` + `src/view.rs` — the crate compiles for a browser. The clock is
-  `web_time`, `arboard` is a native dependency with a stand-in that keeps the text inside the page, and a
-  task polls the reader in place of the thread, because a page has one thread.
+  `web_time`, `arboard` is a native dependency with a stand-in that writes to the clipboard of the browser,
+  and a task polls the reader in place of the thread, because a page has one thread. The view claims each
+  key that it wrote, and `TerminalInputHandler::paste` takes the paste event of the browser.
 - `src/view.rs` — `Scrollback` and `TerminalView::scrollback`: the history size, the viewport's
   offset and a way to set it, which is what Kubiq draws a scrollbar from.
 

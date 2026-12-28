@@ -36,3 +36,7 @@ tracing = "0.1"
 [target.'cfg(not(target_family = "wasm"))'.dependencies.arboard]
 version = "3"
 features = ["wayland-data-control"]
+
+[target.'cfg(target_family = "wasm")'.dependencies.web-sys]
+version = "0.3"
+features = ["Clipboard", "Navigator", "Window"]
