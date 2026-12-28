@@ -379,12 +379,22 @@ thread_local! {
 /// (`_docs/inbox/completed/settings-ux.md`, D12).
 pub const SETTINGS_DIALOG_MARGIN: f32 = 24.0;
 
-/// A settings dialog's size in a window `viewport` wide and high: the design size, or the window
-/// less [`SETTINGS_DIALOG_MARGIN`] when that is smaller.
-pub fn settings_dialog_size(viewport_width: f32, viewport_height: f32) -> (f32, f32) {
+/// The smallest size a corner drag gives a settings dialog.
+pub const SETTINGS_MIN_WIDTH: f32 = 640.0;
+pub const SETTINGS_MIN_HEIGHT: f32 = 420.0;
+
+/// A settings dialog's size in a window `viewport` wide and high: `chosen`, the size the user
+/// dragged it to (before the UI scale), or the design size. The window less
+/// [`SETTINGS_DIALOG_MARGIN`] is the limit.
+pub fn settings_dialog_size(
+    viewport_width: f32,
+    viewport_height: f32,
+    chosen: Option<(f32, f32)>,
+) -> (f32, f32) {
+    let (width, height) = chosen.unwrap_or((SETTINGS_WIDTH, SETTINGS_HEIGHT));
     (
-        settings_width().min(viewport_width - SETTINGS_DIALOG_MARGIN),
-        settings_height().min(viewport_height - SETTINGS_DIALOG_MARGIN),
+        scaled(width.max(SETTINGS_MIN_WIDTH)).min(viewport_width - SETTINGS_DIALOG_MARGIN),
+        scaled(height.max(SETTINGS_MIN_HEIGHT)).min(viewport_height - SETTINGS_DIALOG_MARGIN),
     )
 }
 
@@ -392,10 +402,12 @@ pub fn settings_dialog_size(viewport_width: f32, viewport_height: f32) -> (f32, 
 /// header, the body's padding and `footer` (a dialog-wide footer, if a caller has one; `0.` for
 /// the settings dialogs).
 pub fn dialog_detail_height(viewport_height: f32, footer: f32) -> f32 {
-    settings_dialog_size(f32::MAX, viewport_height).1
-        - scaled(SETTINGS_HEADER_HEIGHT)
-        - scaled(SETTINGS_DETAIL_INSET)
-        - footer
+    detail_height_in(settings_dialog_size(f32::MAX, viewport_height, None).1) - footer
+}
+
+/// The settings body's height in a dialog `height` high.
+pub fn detail_height_in(height: f32) -> f32 {
+    height - scaled(SETTINGS_HEADER_HEIGHT) - scaled(SETTINGS_DETAIL_INSET)
 }
 
 /// A dialog that hosts `ui::kit::detail_page` calls this each frame, before it builds its body,

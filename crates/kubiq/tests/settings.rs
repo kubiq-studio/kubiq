@@ -71,6 +71,7 @@ fn a_blob_survives_the_round_trip() {
         archify: Default::default(),
         cells: Default::default(),
         devtools_clipboard: false,
+        settings_size: Some((1000.0, 700.0)),
         experimental: true,
         dev_settings: true,
     };

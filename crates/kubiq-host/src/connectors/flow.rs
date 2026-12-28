@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kubiq_proto::bus::Mailbox;
 use kubiq_proto::connectors::{
-    AuthKind, CertInfo, ConnectError, ConnectStage, Connection, ProviderId, TrustedCert,
+    AuthKind, CertInfo, ConnectError, ConnectStage, Connection, OauthApp, ProviderId, TrustedCert,
 };
 use kubiq_proto::ids::{ConnectId, ConnectionId, OauthAppId};
 use kubiq_proto::messages::{Message, Secret};
@@ -117,6 +117,29 @@ fn run(job: Job) {
         }
         Err(Failure::Connect(error)) => fail(&job, error),
     }
+}
+
+/// What an OAuth endpoint said in place of the answer that was asked for (RFC 6749, 5.2).
+///
+/// The sentence of the provider is what the user can act on, such as "Device Flow must be
+/// explicitly enabled for this App". Only `access_denied` is the user's own refusal.
+fn refusal(code: Option<&str>, description: Option<&str>) -> ConnectError {
+    let description = description.map(str::trim).filter(|text| !text.is_empty());
+    match (code, description) {
+        (Some("access_denied"), _) => ConnectError::Denied,
+        (Some("expired_token"), _) => ConnectError::Expired,
+        (Some(code), Some(text)) => ConnectError::Http(format!("{text} ({code})")),
+        (Some(code), None) => ConnectError::Http(code.to_string()),
+        (None, _) => ConnectError::Http("the answer is not a sign-in answer".to_string()),
+    }
+}
+
+/// [`refusal`], read out of a JSON body.
+fn refused(body: &Value) -> ConnectError {
+    refusal(
+        string(body, "error").as_deref(),
+        string(body, "error_description").as_deref(),
+    )
 }
 
 // ── the three helpers ────────────────────────────────────────────────
@@ -284,12 +307,12 @@ fn device(job: &Job) -> Result<(), Failure> {
             &[("client_id", client_id.as_str()), ("scope", row.scopes)],
         )
     })?;
-    let device_code = string(&opened, "device_code").ok_or(ConnectError::Denied)?;
-    let user_code = string(&opened, "user_code").ok_or(ConnectError::Denied)?;
+    let device_code = string(&opened, "device_code").ok_or_else(|| refused(&opened))?;
+    let user_code = string(&opened, "user_code").ok_or_else(|| refused(&opened))?;
     // Providers disagree on the spelling; the specification says `verification_uri`.
     let verification_url = string(&opened, "verification_uri")
         .or_else(|| string(&opened, "verification_url"))
-        .ok_or(ConnectError::Denied)?;
+        .ok_or_else(|| refused(&opened))?;
     let expires_in = opened
         .get("expires_in")
         .and_then(Value::as_u64)
@@ -330,7 +353,7 @@ fn device(job: &Job) -> Result<(), Failure> {
         })?;
         match string(&answer, "error").as_deref() {
             None => {
-                let token = token_from(&answer).ok_or(ConnectError::Denied)?;
+                let token = token_from(&answer).ok_or_else(|| refused(&answer))?;
                 let account = whoami(job, &token.access_token, job.auth)?;
                 let scopes = scopes(&token);
                 return capture(job, token, account, scopes);
@@ -339,9 +362,7 @@ fn device(job: &Job) -> Result<(), Failure> {
             // The provider is telling us the interval it wants; taking it is what keeps a flow
             // from being throttled off entirely.
             Some("slow_down") => interval += Duration::from_secs(5),
-            Some("access_denied") => return Err(ConnectError::Denied.into()),
-            Some("expired_token") => return Err(ConnectError::Expired.into()),
-            Some(other) => return Err(ConnectError::Http(other.to_string()).into()),
+            Some(_) => return Err(refused(&answer).into()),
         }
     }
     Err(Failure::Cancelled)
@@ -382,18 +403,25 @@ fn pkce(job: &Job) -> Result<(), Failure> {
     if returned.get("state").map(String::as_str) != Some(state.as_str()) {
         return Err(ConnectError::StateMismatch.into());
     }
-    if returned.contains_key("error") {
-        return Err(ConnectError::Denied.into());
+    if let Some(code) = returned.get("error") {
+        let description = returned.get("error_description").map(String::as_str);
+        return Err(refusal(Some(code), description).into());
     }
-    let code = returned.get("code").ok_or(ConnectError::Denied)?.clone();
+    let code = returned
+        .get("code")
+        .ok_or_else(|| refusal(None, None))?
+        .clone();
 
     pending(job, ConnectStage::Exchanging);
     let exchange = providers::web_url(job.provider, job.instance.as_deref(), row.token)?;
-    let secret = resolve(job)
-        .1
-        .registration()
+    let registration = resolve(job).1.registration();
+    let secret = registration
         .and_then(|app| job.store.app_secret(app))
         .unwrap_or_default();
+    let filed = |app: &&OauthApp| Some(app.id) == registration && app.has_secret;
+    if secret.is_empty() && job.settings.host().oauth_apps.iter().any(|app| filed(&app)) {
+        tracing::warn!("the client secret cannot be read from the credential store");
+    }
     let answer = with_trust(job, &origin, |pin| {
         let mut fields = vec![
             ("grant_type", "authorization_code"),
@@ -408,10 +436,10 @@ fn pkce(job: &Job) -> Result<(), Failure> {
         }
         http::post_form(pin, &exchange, &fields)
     })?;
-    if let Some(error) = string(&answer, "error") {
-        return Err(ConnectError::Http(error).into());
+    if answer.get("error").is_some() {
+        return Err(refused(&answer).into());
     }
-    let token = token_from(&answer).ok_or(ConnectError::Denied)?;
+    let token = token_from(&answer).ok_or_else(|| refused(&answer))?;
     let account = whoami(job, &token.access_token, job.auth)?;
     let scopes = scopes(&token);
     capture(job, token, account, scopes)
@@ -541,6 +569,111 @@ pub fn reach(settings: &Settings, store: &Store, id: ConnectionId) -> Vec<Reach>
             },
         },
     }]
+}
+
+/// Whether the provider knows an application: one row for each of its browser flows.
+///
+/// The code flow is tried with a code that cannot exist. RFC 6749 (5.2) keeps a refused client
+/// apart from a refused code, so a refusal of the code is a client that is accepted. The device
+/// flow is started and abandoned. Entra gets the device row only: it can refuse a malformed code
+/// before it looks at the client.
+pub fn check_app(
+    host: &HostSettings,
+    provider: ProviderId,
+    origin: Option<&str>,
+    client_id: &str,
+    secret: Option<&Secret>,
+) -> Vec<Reach> {
+    let row = providers::of(provider);
+    let post = |path: &str, fields: &[(&str, &str)]| -> Result<Value, String> {
+        let said = |error: ConnectError| match error {
+            ConnectError::Http(note) | ConnectError::Tls(note) => note,
+            _ => "The URL is not a server of this provider.".to_string(),
+        };
+        let at = providers::instance_origin(provider, origin).map_err(said)?;
+        let url = providers::web_url(provider, origin, path).map_err(said)?;
+        let pin = host.trusted_certs.iter().find(|held| held.origin == at);
+        http::post_form(pin.map(|held| held.sha256.as_str()), &url, fields).map_err(|failure| {
+            match failure {
+                Failure::Connect(error) => said(error),
+                Failure::Certificate(_) | Failure::Cancelled => {
+                    "The certificate of the server is not trusted. Sign in once to accept it."
+                        .to_string()
+                }
+            }
+        })
+    };
+    let refused_note = |body: &Value| match string(body, "error").as_deref() {
+        Some("invalid_client" | "incorrect_client_credentials" | "Not Found") => {
+            "The provider refused the client id or the secret.".to_string()
+        }
+        Some("redirect_uri_mismatch") => {
+            "The callback URL is not registered at the provider.".to_string()
+        }
+        _ => match refused(body) {
+            ConnectError::Http(note) => format!("The provider answered: {note}"),
+            _ => "The provider refused the application.".to_string(),
+        },
+    };
+    let mut rows = Vec::new();
+    for (way, blocked) in provider.ways_in(origin) {
+        if blocked.is_some() {
+            continue;
+        }
+        let (label, found) = match way {
+            AuthKind::Oauth if provider.needs_secret(way) && secret.is_none() => (
+                "Browser login",
+                Err("It needs a client secret.".to_string()),
+            ),
+            AuthKind::Oauth if provider != ProviderId::Entra => {
+                let mut fields = vec![
+                    ("grant_type", "authorization_code"),
+                    ("client_id", client_id),
+                    ("code", "kubiq-check"),
+                    ("redirect_uri", REDIRECT),
+                    (
+                        "code_verifier",
+                        "kubiq-check-kubiq-check-kubiq-check-kubiq-check",
+                    ),
+                ];
+                fields.extend(secret.map(|secret| ("client_secret", secret.expose())));
+                let found = post(row.token, &fields).and_then(|body| {
+                    match string(&body, "error").as_deref() {
+                        Some("invalid_grant" | "bad_verification_code") => Ok(match secret {
+                            Some(_) => "The provider accepts the client id and the secret.",
+                            None => "The provider accepts the client id.",
+                        }),
+                        _ => Err(refused_note(&body)),
+                    }
+                });
+                ("Browser login", found)
+            }
+            AuthKind::Device => {
+                let fields = [("client_id", client_id), ("scope", row.scopes)];
+                let found = post(row.device, &fields).and_then(|body| {
+                    match body.get("device_code").is_some() {
+                        true => Ok("The provider accepts the client id."),
+                        false => Err(refused_note(&body)),
+                    }
+                });
+                ("Device code", found)
+            }
+            _ => continue,
+        };
+        rows.push(Reach {
+            label: label.into(),
+            ok: found.is_ok(),
+            note: found.map_or_else(|why| why, str::to_string),
+        });
+    }
+    if rows.is_empty() {
+        rows.push(Reach {
+            label: "Check".into(),
+            ok: false,
+            note: "This provider has no sign-in that uses an application.".into(),
+        });
+    }
+    rows
 }
 
 /// An existing connection, checked against its instance.
@@ -706,6 +839,7 @@ fn capture(job: &Job, token: Token, account: String, scopes: Vec<String>) -> Res
         }
     }
     drop(gate);
+    tracing::info!(provider = job.provider.label(), way = ?job.auth, "a connection is made");
     let infos = super::infos(&settings, Some(&job.store), now_ms());
     let captured = infos
         .iter()
@@ -793,6 +927,11 @@ fn pending(job: &Job, stage: ConnectStage) {
 }
 
 fn fail(job: &Job, error: ConnectError) {
+    tracing::warn!(
+        provider = job.provider.label(),
+        way = ?job.auth,
+        "a connection was not made: {error:?}"
+    );
     job.asker.send(Message::ConnectFailed {
         connect_id: job.connect_id,
         error,
@@ -941,6 +1080,22 @@ pub(crate) fn decode(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GitHub answers the start of a device flow this way when the application has it off. The
+    /// user must read that, and not that the sign-in was declined.
+    #[test]
+    fn a_refusal_says_what_the_provider_said() {
+        let body = serde_json::json!({
+            "error": "device_flow_disabled",
+            "error_description": "Device Flow must be explicitly enabled for this App",
+        });
+        assert!(matches!(
+            refused(&body),
+            ConnectError::Http(text) if text.contains("must be explicitly enabled")
+        ));
+        let declined = serde_json::json!({ "error": "access_denied" });
+        assert_eq!(refused(&declined), ConnectError::Denied);
+    }
 
     /// A pasted redirect gives the same query a loopback callback gives, so the `state` check reads
     /// both the same way.

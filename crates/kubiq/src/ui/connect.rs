@@ -43,8 +43,8 @@ fn way_label(kind: AuthKind, provider: ProviderId) -> &'static str {
         AuthKind::Token => provider
             .token_words()
             .map_or("Access token", |words| words.label),
-        AuthKind::Device => "Code in browser",
-        AuthKind::Oauth => "Open a browser",
+        AuthKind::Device => "Device code",
+        AuthKind::Oauth => "Browser login",
         AuthKind::Probe => "Check",
         AuthKind::Cli => "Signed-in command line",
         AuthKind::Entra => "Microsoft (Entra)",
@@ -157,7 +157,7 @@ pub(super) fn connection_row(
             "Its Microsoft connection was deleted. Reconnect it.",
         )
     } else if checked.is_some_and(Option::is_none) {
-        status_line(Status::Pending, "Checking what it can reach\u{2026}")
+        status_line(Status::Pending, "Checking permissions\u{2026}")
     } else if let Some(refused) = reach.filter(|found| sign_in_refused(found)) {
         status_line(
             Status::Error,
@@ -365,8 +365,8 @@ pub(super) fn page(app: &AppState, window: &Window, cx: &mut Context<AppState>) 
             vec![
                 note(
                     &format!(
-                        "Finish the sign-in in your browser. Kubiq listens on port {port} for \
-                         the answer. Open the link if the browser did not open."
+                        "Finish the sign-in in your browser. If it did not open, use the link. \
+                         Kubiq waits for the answer on port {port}."
                     ),
                     theme::text_muted(),
                 ),
@@ -777,16 +777,7 @@ fn form_footer(
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let token = form.way() == Some(AuthKind::Token);
-    let mut buttons = vec![
-        div()
-            .flex_1()
-            .min_w(px(0.))
-            .child(faint(&format!(
-                "Signs in to {}, then checks what this account can reach.",
-                form.place()
-            )))
-            .into_any_element(),
-    ];
+    let mut buttons = Vec::new();
     if !again && !waiting {
         buttons.push(
             ghost_button(
@@ -834,7 +825,7 @@ fn result(app: &AppState, id: ConnectionId, again: bool) -> Vec<AnyElement> {
         None | Some(None) => body.push(
             loading(
                 "app-settings-connect-reach",
-                Some("Checking what this account can reach\u{2026}"),
+                Some("Checking permissions\u{2026}"),
             )
             .into_any_element(),
         ),
@@ -852,13 +843,10 @@ fn result(app: &AppState, id: ConnectionId, again: bool) -> Vec<AnyElement> {
                 })
                 .collect();
             if !rows.is_empty() {
-                body.push(form_group("What this account can reach", rows));
+                body.push(form_group("Permissions", rows));
             }
         }
     }
-    body.push(faint(
-        "Project providers on this connection may do what this check allows.",
-    ));
     if again {
         body.push(note(
             "Everything that uses this connection goes on with the new sign-in, in every project.",

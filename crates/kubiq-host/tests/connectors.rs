@@ -8,9 +8,6 @@ use std::time::Duration;
 use agent_manager::credentials::{
     CredentialBlob, CredentialId, CredentialMeta, MemorySecretStore, SecretStore,
 };
-use rustls::client::danger::ServerCertVerifier;
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use tempfile::TempDir;
 use kubiq_host::connectors::flow::Answer;
 use kubiq_host::connectors::providers::{self, api_url};
 use kubiq_host::connectors::{Connectors, app, store, tls};
@@ -23,6 +20,9 @@ use kubiq_proto::connectors::{AuthKind, ConnectError, Connection, OauthApp, Prov
 use kubiq_proto::ids::{ConnectId, ConnectionId, OauthAppId, SshProfileId};
 use kubiq_proto::messages::{LoginStatus, Message, Secret};
 use kubiq_proto::settings::{HostSettings, SettingsLayer};
+use rustls::client::danger::ServerCertVerifier;
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use tempfile::TempDir;
 
 /// A leaf nothing on any machine trusts, generated once and committed:
 ///
@@ -246,6 +246,18 @@ fn a_named_registration_answers_before_one_that_merely_matches() {
     );
     assert_eq!(id.as_deref(), Some("its own"));
     assert_eq!(source, app::ClientIdSource::Connection);
+
+    // The interface sends the id of the picked registration too. The registration still answers,
+    // because its client secret is filed under it.
+    let (id, source) = app::resolve(
+        &settings,
+        ProviderId::Gitlab,
+        Some("https://git.example.com"),
+        Some("named"),
+        Some(named.id),
+    );
+    assert_eq!(id.as_deref(), Some("named"));
+    assert_eq!(source, app::ClientIdSource::Registration(named.id));
 }
 
 #[test]
@@ -731,4 +743,70 @@ fn a_renewal_for_another_server_or_provider_is_refused() {
     }
     assert!(!desk.asked.load(Ordering::SeqCst));
     desk.assert_untouched();
+}
+
+// ── the check of a registration ──────────────────────────────────────
+
+/// A GitLab that knows the client `known` with the secret `right`, and refuses every code.
+#[test]
+fn a_check_tells_a_refused_client_from_a_refused_code() {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+    std::thread::spawn(move || {
+        for mut request in server.incoming_requests() {
+            let mut body = String::new();
+            request.as_reader().read_to_string(&mut body).unwrap();
+            let known = body.contains("client_id=known") && body.contains("client_secret=right");
+            let answer = match known {
+                true => r#"{"error":"invalid_grant"}"#,
+                false => r#"{"error":"invalid_client"}"#,
+            };
+            let answer = tiny_http::Response::from_string(answer).with_status_code(400);
+            let _ = request.respond(answer);
+        }
+    });
+    let settings = Arc::new(Settings::open(Box::new(MemorySettingsStore::default())));
+    let connectors = Connectors::with_store(
+        settings.clone(),
+        store::Store::with_secrets(Box::new(MemorySecretStore::new())),
+    );
+    let save = |id, name: &str| {
+        connectors.save_app(
+            id,
+            ProviderId::Gitlab,
+            name.to_string(),
+            Some(base.clone()),
+            "known".to_string(),
+        )
+    };
+    save(None, "team");
+    let id = settings.host().oauth_apps[0].id;
+    connectors.set_app_secret(id, Secret::new("right"));
+    // A rename keeps the secret.
+    save(Some(id), "renamed");
+    let held = settings.host().oauth_apps[0].clone();
+    assert_eq!((held.name.as_str(), held.has_secret), ("renamed", true));
+
+    let (hub, host) = bus::hub();
+    let ui = hub.connect();
+    let check = |client: &str, secret: Option<&str>| {
+        connectors.check_app(
+            ConnectId::generate(),
+            Some(id),
+            ProviderId::Gitlab,
+            Some(base.clone()),
+            client.to_string(),
+            secret.map(Secret::new),
+            host.mailbox(To::Everyone),
+        );
+        match ui.from_host().recv_timeout(Duration::from_secs(20)) {
+            Ok(Message::OauthAppChecked { rows, .. }) => rows[0].clone(),
+            other => panic!("no answer: {other:?}"),
+        }
+    };
+    assert!(check("known", None).ok, "the stored secret is used");
+    assert!(!check("known", Some("wrong")).ok, "the typed secret wins");
+    // The stored secret does not go out with another client id.
+    let moved = check("other", None);
+    assert!(!moved.ok && moved.note.contains("Type the secret again"));
 }

@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-27
+updated: 2026-12-28
 verified: 2026-12-27
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -1223,7 +1223,7 @@ learn it.
 A secret embedded in a distributed binary is not a secret. So every built-in application is a
 **public client**: PKCE for Google, GitLab, Gitea, Atlassian Cloud and Azure DevOps Services, and
 the device flow for GitHub, which is precisely why the device flow was chosen there rather than an
-OAuth-app redirect. What a build embeds is only ever a client *id*, read at compile time through
+OAuth-app redirect. A registration of the user's own can hold a secret, and `D324` adds the redirect for it. What a build embeds is only ever a client *id*, read at compile time through
 `option_env!` and never from the environment at run time, so a variable in a user's shell cannot
 change which application a flow authenticates as. Where a browser flow needs an id the build does
 not have — every self-hosted install, since applications are registered on the instance — the user
@@ -7531,6 +7531,17 @@ document still runs.
 **Cost:** a screenshot is refused, because no script can check the frames and images in a picture. A page with
 a strict content policy can block the script of `browser_eval`. A page can forge the answer that names a site,
 which only causes one more dialog.
+
+### D324 — GitHub signs in by redirect when the registration has a client secret
+
+GitHub offers **Browser login** (an authorization code with PKCE) beside **Device code**. The redirect works
+only for a registration of the user's own that has a client secret. The form checks this before the flow
+starts.
+
+**Why:** GitHub Apps have the device flow off by default. A user who registers an application with an id and
+a secret expects the browser to open. `D71` holds: Kubiq ships no secret.
+
+**Cost:** GitHub has two browser flows, and the user must know which one the application supports.
 
 ## Related docs
 
