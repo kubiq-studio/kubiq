@@ -48,7 +48,7 @@ gpui::actions!(
 /// The keys of an open list. Each is bound twice, for the reason `ui::navigator::key_bindings`
 /// gives: the caret is in a field that the component library already bound these keys for.
 pub fn key_bindings() -> Vec<KeyBinding> {
-    fn both<A: gpui::Action + Clone>(key: &str, action: A) -> [KeyBinding; 2] {
+    fn both<A: gpui::Action + Clone>(key: &'static str, action: A) -> [KeyBinding; 2] {
         [
             KeyBinding::new(key, action.clone(), Some(CONTEXT)),
             KeyBinding::new(key, action, Some(FIELD_CONTEXT)),
