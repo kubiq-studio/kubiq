@@ -122,6 +122,10 @@ fn tiles(
         .iter()
         .filter(|row| row.state == AgentState::Waiting)
         .count();
+    let asking = rows
+        .iter()
+        .filter(|row| row.state == AgentState::Asking)
+        .count();
     let failed = rows
         .iter()
         .filter(|row| row.state == AgentState::Error)
@@ -169,8 +173,9 @@ fn tiles(
         true => needs
             .child(top_edge(theme::warning()))
             .child(meta_line(format!(
-                "{waiting} {} \u{b7} {failed} failed",
-                plural(waiting, "permission", "permissions")
+                "{waiting} {} \u{b7} {asking} {} \u{b7} {failed} failed",
+                plural(waiting, "permission", "permissions"),
+                plural(asking, "question", "questions")
             )))
             .child(link("control-show-needs", "Show them", move |_, _, cx| {
                 view.update(cx, |this, cx| {
@@ -815,7 +820,7 @@ fn agent_row(
         .border_color(theme::border())
         .hover(|this| this.bg(theme::hover()));
     root = match state {
-        AgentState::Waiting => root
+        AgentState::Waiting | AgentState::Asking => root
             .bg(theme::warning_soft())
             .child(left_edge(theme::warning())),
         AgentState::Error => root.child(left_edge(theme::danger())),

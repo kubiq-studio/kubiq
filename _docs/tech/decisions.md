@@ -7492,6 +7492,8 @@ in `crates/kubiq-host/src/crew.rs` and the acts are in `crates/kubiq-host/src/co
   15 minutes, 2 hours, 1 day and **Don't accept**. A time makes a lease for one agent and one scope: a definition in a
   project, or one reader. A lease is in memory only.
 - **`AgentDefinition::delegates` names what a run may ask to start.** Empty is nothing.
+- **A child gets the prompt of its definition**, as the *New agent* form gives it: in the system prompt, or after the
+  first message where the harness takes none. A mission's agents (`D320`) and the Kubiq agent (`D322`) get it too.
 - **A background child reports without a request.** When its turn ends with no `agent_report`, the host sends its last
   message to the parent. **Take over** ends this.
 - **Limits:** 3 loaded children for each agent, 8 for the host, 2 levels, and 20 deliveries in a row with no word from the

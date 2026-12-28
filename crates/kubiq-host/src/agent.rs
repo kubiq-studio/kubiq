@@ -36,8 +36,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use kubiq_proto::conversation::ConfigChoice;
 use kubiq_proto::ids::{PaneId, ProjectId};
 use kubiq_proto::messages::{
-    AccountInfo, AgentDefinition, AgentReach, AgentTypeInfo, LoginStatus, TAG_COORDINATOR, TAG_DOC,
-    TAG_PLANNER, TAG_WORKER,
+    AccountInfo, AgentDefinition, AgentReach, AgentTypeInfo, LoginStatus, SystemPromptSupportInfo,
+    TAG_COORDINATOR, TAG_DOC, TAG_PLANNER, TAG_WORKER,
 };
 use kubiq_proto::projects::{TrustKind, UntrustedItem};
 use kubiq_proto::settings::{AgentHome, DefaultAgent, Grant};
@@ -69,6 +69,14 @@ as your next message. Do not poll.
 - Only open projects answer. project_list also names the closed ones. Propose to open one with \
 project_open, or to make one with project_create.
 - Say which project and which agent you talk about. Be brief.";
+
+fn prompt_support(harness: &dyn agent_manager::harness::Harness) -> SystemPromptSupportInfo {
+    let support = harness.system_prompt_support(&agent_manager::spec::IoModes::Structured);
+    SystemPromptSupportInfo {
+        replace: support.replace,
+        append: support.append,
+    }
+}
 
 /// Where agent definitions live, under the config root and under a project's own folder.
 pub const DEFINITIONS_DIR: &str = "agent-definitions";
@@ -749,14 +757,7 @@ impl Agents {
                     steers: harness.io_support().multi_turn && harness.io_support().steer,
                     device_login: harness.shares_home() && harness.device_login(),
                     native_logout: harness.native_logout().is_some(),
-                    system_prompt: {
-                        let support = harness
-                            .system_prompt_support(&agent_manager::spec::IoModes::Structured);
-                        kubiq_proto::messages::SystemPromptSupportInfo {
-                            replace: support.replace,
-                            append: support.append,
-                        }
-                    },
+                    system_prompt: prompt_support(&*harness),
                 }
             })
             .collect()
@@ -797,6 +798,13 @@ impl Agents {
     /// question does not arise.
     pub fn multi_turn(&self, agent_type: &str) -> bool {
         harness::resolve(agent_type).is_some_and(|harness| harness.io_support().multi_turn)
+    }
+
+    /// Which system prompts `agent_type` takes on its structured launch.
+    pub fn system_prompt_support(&self, agent_type: &str) -> SystemPromptSupportInfo {
+        harness::resolve(agent_type)
+            .map(|harness| prompt_support(&*harness))
+            .unwrap_or_default()
     }
 
     /// The binary `agent_type` launches as — `claude`, `codex` — which is what a conversation is

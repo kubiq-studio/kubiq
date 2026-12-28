@@ -211,7 +211,7 @@ in the run and `conversation.pending.len()`: a permission ask is not a block, so
 under an unchanged last block would land below the fold. **Being on the tail is sticky; only the reader
 leaves it.** Content cannot make the offset *rise* between frames, so a rise by more than `TAIL_SLACK`,
 while something is below the viewport, means the reader left; the follow resumes within the slack. Growth
-alone never ends it (a taller-than- measured row raises the maximum while the pinned offset stays), and the
+alone never ends it (a taller-than-measured row raises the maximum, and the next frame pins the reader to the new bottom), and the
 frame after the pin is discounted (`own_move`), since the paint clamp reads back as a large move nobody
 made.
 

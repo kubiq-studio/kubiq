@@ -9,7 +9,7 @@ use crate::crew::{self, Action, Choice, Crew, Start};
 use crate::mcp::agents::Act;
 use crate::mission::{Launch, LaunchOutcome, Notice, Origin};
 use kubiq_proto::ids::TaskId;
-use kubiq_proto::messages::{AgentDefinition, AgentReach};
+use kubiq_proto::messages::{AgentDefinition, AgentReach, SystemPromptPick, agent_preamble};
 use kubiq_proto::mission::LaunchRole;
 use kubiq_proto::work::{AgentControl, MISSION_PREFIX, mail_sender};
 
@@ -704,6 +704,18 @@ impl Coordinator {
         });
         let remote = self.remote_of(new.owner, new.project);
         let definition = new.definition;
+        let prompt = definition.prompt.as_deref().unwrap_or_default();
+        let system_prompt = SystemPromptPick::of(
+            definition.max_subagents,
+            prompt,
+            definition.override_system_prompt,
+            self.agents.system_prompt_support(&definition.agent_type),
+        );
+        // A harness that takes no system prompt gets the text with its first message.
+        let opening = match system_prompt {
+            Some(_) => None,
+            None => agent_preamble(definition.max_subagents, prompt),
+        };
         self.dispatch(
             new.owner,
             Message::StartConversation {
@@ -724,13 +736,14 @@ impl Coordinator {
                 policies: definition.policies,
                 remote,
                 workspace: None,
-                system_prompt: None,
+                system_prompt,
             },
         );
-        if !self.pending_conversations.contains_key(&agent) {
+        let Some(pending) = self.pending_conversations.get_mut(&agent) else {
             self.crew.deleted(agent);
             return Err("the harness refused the start, and the window shows why".to_string());
-        }
+        };
+        pending.opening = opening;
         if let Some(task) = new.task {
             self.assign(new.owner, new.project, agent, task);
         }

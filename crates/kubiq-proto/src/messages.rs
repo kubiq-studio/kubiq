@@ -6334,6 +6334,48 @@ pub struct SystemPromptPick {
     pub mode: SystemPromptMode,
 }
 
+impl SystemPromptPick {
+    /// The [`agent_preamble`] of a run as a harness system prompt, when the harness takes one.
+    /// Override on picks Replace, and only with an agent prompt: Replace wipes the harness prompt,
+    /// and the subagent directive alone would leave the harness with nothing else. `None` means
+    /// that the text goes with the first turn.
+    pub fn of(
+        max_subagents: Option<u8>,
+        prompt: &str,
+        replace: bool,
+        support: SystemPromptSupportInfo,
+    ) -> Option<Self> {
+        let mode = if replace && support.replace && !prompt.trim().is_empty() {
+            SystemPromptMode::Replace
+        } else if support.append {
+            SystemPromptMode::Append
+        } else {
+            return None;
+        };
+        Some(Self {
+            text: agent_preamble(max_subagents, prompt)?,
+            mode,
+        })
+    }
+}
+
+/// What a run has to say to the harness before anybody speaks: the subagent ceiling as a directive,
+/// and then the agent prompt. `None` when there is neither.
+pub fn agent_preamble(max_subagents: Option<u8>, prompt: &str) -> Option<String> {
+    let directive = max_subagents.map(subagent_directive);
+    let prompt = Some(prompt.trim().to_string()).filter(|it| !it.is_empty());
+    let parts: Vec<String> = directive.into_iter().chain(prompt).collect();
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
+}
+
+pub const DIRECTIVE_HEAD: &str = "**IMPORTANT: RUN AT MOST ";
+pub const DIRECTIVE_TAIL: &str = " SUBAGENTS AT THE SAME TIME.**";
+
+/// The subagent ceiling as the directive that [`agent_preamble`] opens on.
+pub fn subagent_directive(max: u8) -> String {
+    format!("{DIRECTIVE_HEAD}{max}{DIRECTIVE_TAIL}")
+}
+
 /// Which system-prompt modes a harness accepts on its structured (chat) launch.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SystemPromptSupportInfo {

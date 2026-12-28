@@ -2335,9 +2335,10 @@ rather than translated.
 **`StartConversation.system_prompt` places composed text in the harness system prompt.** It is a
 `SystemPromptPick { text, mode }` where `mode` is `Replace` or `Append`, the proto twin of the
 library's `SystemPromptMode`. The interface composes the text (agent prompt and subagent
-directive). The host keeps the pick on the pending conversation, maps it to
+directive), and the host does for an agent that it starts itself. Both use `SystemPromptPick::of`. The host keeps the pick on the pending conversation, maps it to
 `RunSpec::system_prompt` after `resolve`, and the library drops a mode the harness cannot take
-with a warning. `None` places nothing: the interface folds the text into the first turn instead.
+with a warning. `None` places nothing: the interface folds the text into the first turn instead, and the host puts it after the first
+message.
 `AgentTypeInfo::system_prompt` (`replace`, `append`) says before the start which modes the
 harness's structured launch takes. `AgentDefinition::override_system_prompt` is the saved choice
 of `Replace` over `Append`. The host stores the pick on the conversation row and on the

@@ -268,6 +268,8 @@ pub fn now_ms() -> i64 {
 pub enum AgentState {
     /// It waits for a permission answer.
     Waiting,
+    /// It asked something, and the answer is in its chat: a question or an approval.
+    Asking,
     /// Its last turn or its start failed.
     Error,
     /// Its harness has not reported `Started` yet.
@@ -291,6 +293,9 @@ impl AgentState {
         }
         if !conversation.pending.is_empty() {
             return Some(AgentState::Waiting);
+        }
+        if conversation.needs_you() {
+            return Some(AgentState::Asking);
         }
         if conversation.run == Run::Working {
             return Some(AgentState::Running);
@@ -322,7 +327,7 @@ impl AgentState {
     /// over.
     pub fn status(self) -> Status {
         match self {
-            AgentState::Waiting => Status::new(Lifecycle::Waiting, Doing::NeedsYou),
+            AgentState::Waiting | AgentState::Asking => Status::new(Lifecycle::Waiting, Doing::NeedsYou),
             AgentState::Error => Status::new(Lifecycle::Ended, Doing::Failed),
             AgentState::Starting => Status::new(Lifecycle::Starting, Doing::Unknown),
             // The three ways of working have one colour, so any of them is the mark.
@@ -335,7 +340,7 @@ impl AgentState {
     /// The text beside the state mark. Always drawn, so colour is never the only cue.
     pub fn label(self) -> &'static str {
         match self {
-            AgentState::Waiting => "Needs you",
+            AgentState::Waiting | AgentState::Asking => "Needs you",
             AgentState::Error => "Failed",
             AgentState::Starting => "Starting\u{2026}",
             AgentState::Running => "Working",
@@ -354,7 +359,10 @@ impl AgentState {
 
     /// Whether the agent needs the user: a permission to answer, or a failure to look at.
     pub fn needs(self) -> bool {
-        matches!(self, AgentState::Waiting | AgentState::Error)
+        matches!(
+            self,
+            AgentState::Waiting | AgentState::Asking | AgentState::Error
+        )
     }
 
     /// Whether the filter shows an agent in this state.

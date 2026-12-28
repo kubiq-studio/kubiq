@@ -775,6 +775,9 @@ struct PendingConversation {
     /// [`ConverseOptions::system_prompt`] on every launch. Persisted on the conversation row and
     /// the history track, so a revive or a resume places it again.
     system_prompt: Option<kubiq_proto::messages::SystemPromptPick>,
+    /// What goes after the first message, once: the prompt of a definition whose harness takes no
+    /// system prompt. Only an agent that the host started has one.
+    opening: Option<String>,
 }
 
 /// The library's form of a system prompt pick.
@@ -1799,6 +1802,7 @@ impl Coordinator {
                         // Not persisted: a revived remote agent comes back unbound (`G461`).
                         remote: None,
                         system_prompt: row.system_prompt,
+                        opening: None,
                     },
                 )
             })
@@ -6611,6 +6615,7 @@ impl Coordinator {
                 policies,
                 remote,
                 system_prompt,
+                opening: None,
             },
         );
         self.remember_conversation(agent_id);
@@ -7308,10 +7313,17 @@ impl Coordinator {
         let Some(pending) = self.pending_conversations.get(&agent_id).cloned() else {
             return;
         };
+        let text = match &pending.opening {
+            Some(opening) => format!("{text}\n\n{opening}"),
+            None => text,
+        };
         let one_shot = !self.agents.multi_turn(&pending.agent_type);
         let argv_prompt = one_shot.then(|| text.clone());
         if !self.launch(client, agent_id, pending, argv_prompt) {
             return;
+        }
+        if let Some(pending) = self.pending_conversations.get_mut(&agent_id) {
+            pending.opening = None;
         }
         if !one_shot {
             self.drive(client, agent_id, |conversation| conversation.prompt(text));
@@ -13677,6 +13689,7 @@ mod tests {
                 policies: Vec::new(),
                 remote: None,
                 system_prompt: None,
+                opening: None,
             },
         );
         let mailbox = coordinator.host.mailbox(To::Client(client.id()));
@@ -16189,9 +16202,15 @@ done
             delegates: delegates.iter().map(|it| it.to_string()).collect(),
             ..a_blank_definition(id)
         };
+        let mut worker = define("worker", AgentReach::Kubiq, &[]);
+        worker.prompt = Some("Test each fix.".to_string());
+        let mut plain = define("plain", AgentReach::Kubiq, &[]);
+        plain.agent_type = "opencode".to_string();
+        plain.prompt = worker.prompt.clone();
         for definition in [
-            define("boss", AgentReach::Project, &["worker"]),
-            define("worker", AgentReach::Kubiq, &[]),
+            define("boss", AgentReach::Project, &["worker", "plain"]),
+            worker,
+            plain,
         ] {
             coordinator.agents.save_definition(definition).unwrap();
         }
@@ -16234,12 +16253,33 @@ done
         assert!(agent.control.background);
         assert_eq!(agent.control.waiting, 1);
         assert_eq!(agent.control.reach, AgentReach::Project, "never wider than its parent");
+        let pending = &coordinator.pending_conversations[&child];
+        assert_eq!(
+            pending.system_prompt.as_ref().map(|it| it.text.as_str()),
+            Some("Test each fix."),
+            "the prompt of its definition"
+        );
+        assert_eq!(pending.opening, None);
         let first = coordinator.crew.member(child).inbox[0].text.clone();
         assert!(first.contains("fix the parser") && first.contains("agent_report"));
         assert_eq!(
             coordinator.family_mcps(child, &[]),
             vec!["kubiq-agents".to_string()]
         );
+        act(&mut coordinator, boss, start("plain")).unwrap();
+        pick(&mut coordinator, client.id(), boss, "Accept once");
+        let plain = coordinator
+            .pending_conversations
+            .values()
+            .find(|it| it.agent_type == "opencode")
+            .expect("the third agent");
+        assert_eq!(plain.system_prompt, None);
+        assert_eq!(
+            plain.opening.as_deref(),
+            Some("Test each fix."),
+            "a harness with no system prompt gets it with the first message"
+        );
+
         let once = act(&mut coordinator, boss, start("worker")).unwrap();
         assert_eq!(once["status"], "waiting_for_the_user", "once is once");
 
@@ -16591,6 +16631,8 @@ done
             agent.control.reach,
             kubiq_proto::messages::AgentReach::Kubiq
         );
+        let prompt = coordinator.pending_conversations[&agent.id].system_prompt.clone();
+        assert!(prompt.unwrap().text.starts_with("You are the Kubiq agent."));
         let definitions = coordinator.agents.definitions().unwrap();
         let kubiq = definitions.iter().find(|it| it.id == "Kubiq").unwrap();
         assert_eq!(

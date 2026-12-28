@@ -1963,6 +1963,9 @@ pub struct TranscriptScroll {
     /// The tail signature the handle was last followed to the bottom for. What keeps the follow
     /// from fighting the reader: the transcript follows only when the tail actually moved.
     followed: Cell<u64>,
+    /// Whether a row of the last frame laid out to another height than it was drawn at. A reader on
+    /// the tail was then put at the bottom of a guess, so the next frame puts them there again.
+    remeasured: Cell<bool>,
     /// Which transcript the handle currently holds a position for.
     showing: RefCell<Option<TranscriptKey>>,
     /// Where the reader was in each transcript this slot has shown.
@@ -2062,6 +2065,7 @@ impl Default for TranscriptScroll {
         Self {
             handle: VirtualListScrollHandle::new(),
             followed: Cell::default(),
+            remeasured: Cell::default(),
             showing: RefCell::default(),
             saved: RefCell::default(),
             target: Cell::default(),
@@ -2131,8 +2135,7 @@ impl TranscriptScroll {
             return;
         }
         self.settled.set(true);
-        if self.followed.get() != signature {
-            self.followed.set(signature);
+        if self.followed.replace(signature) != signature || self.remeasured.take() {
             if !self.away.get() && self.target.get().is_none() {
                 self.to_bottom();
             }
@@ -2176,6 +2179,11 @@ impl TranscriptScroll {
     /// cannot answer one, so it has to ask for the frame that can.
     pub fn request_held(&self) -> bool {
         self.target.get().is_some()
+    }
+
+    /// A row turned out to have another height than the one it was drawn at.
+    pub fn note_remeasured(&self) {
+        self.remeasured.set(true);
     }
 
     /// Put the reader back on the tail, and follow it again from here.
@@ -2779,6 +2787,25 @@ mod tests {
     /// Driven through [`away_reading`] rather than through a `TranscriptScroll`, because
     /// `max_offset` is written by the virtual list at paint and there is no way to put a value
     /// there from a test — a test over the type would only ever see a slot that never painted.
+    /// The bottom of a frame is the bottom of its estimates. A row that lays out taller moves it,
+    /// and a reader on the tail goes with it.
+    #[test]
+    fn a_row_that_lays_out_taller_puts_the_reader_on_the_tail_again() {
+        let scroll = TranscriptScroll::default();
+        let key: TranscriptKey = (AgentId::generate(), None);
+        let y = || scroll.handle.offset().y;
+        scroll.sync(key.clone(), 1);
+        scroll.handle.set_offset(gpui::point(px(0.), px(-500.)));
+        scroll.sync(key.clone(), 1);
+        assert_eq!(y(), px(-500.), "nothing moved");
+        scroll.note_remeasured();
+        scroll.sync(key.clone(), 1);
+        assert_eq!(y(), px(-1.0e9));
+        scroll.handle.set_offset(gpui::point(px(0.), px(-500.)));
+        scroll.sync(key, 1);
+        assert_eq!(y(), px(-500.), "once for each measurement");
+    }
+
     #[test]
     fn growing_content_does_not_end_the_follow_but_scrolling_up_does() {
         // Pinned to the bottom of a 500px-tall transcript, then the tail's block grows by 80px:

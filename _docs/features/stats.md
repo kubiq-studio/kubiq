@@ -51,9 +51,10 @@ project in the window, in rail order. The pulse line, the tiles, the list and th
 all count from it, so they agree. A conversation that ended cleanly or was stopped is not listed. A
 terminal agent pane is not listed, because a pane carries no state, model or spend.
 
-**The state of an agent is one of six, and each has a hexagon and a word.** The hexagon is the mark
+**The state of an agent is one of seven, and each has a hexagon and a word.** The hexagon is the mark
 of the Teams cards and the agent tabs: the outline is the lifecycle and the core is the activity.
-Waiting (an open permission request) is amber, "Needs you". Error (a failed run or an error) has a
+Waiting (an open permission request) is amber, "Needs you". Asking (a question or an approval card with
+no answer) looks the same, and its row has no **Allow** and **Deny**: the answer is in the chat. Error (a failed run or an error) has a
 red core, "Failed". Starting (a first prompt is on its way and the harness has not launched) reads
 "Starting…". Running (in a turn) is blue with a core that pulses, "Working". Delegating is a blue
 outline with no core, "Delegating". Idle is a green outline, "Idle". A new agent with no first prompt is
@@ -69,7 +70,7 @@ proves nothing, so the agent is Idle.
 
 **Overview has four tiles.** *Agents live* shows the live count, "of N this run", the working and
 idle split, the count of working subagents when there is one, and a sparkline of the working count over the last twenty polls. *Needs attention*
-counts permissions and failures, gets a warning top edge when it is above zero, and its **Show
+counts permissions, questions and failures, gets a warning top edge when it is above zero, and its **Show
 them** link sets the filter to *Needs you*. At zero it reads "All clear". *Open projects* shows the
 count, the colour dots and the names. *Host* shows memory, uptime and the agents spawned this run.
 

@@ -8,8 +8,8 @@
 use kubiq_proto::conversation::ConfigChoice;
 use kubiq_proto::ids::{ProjectId, TaskId};
 use kubiq_proto::messages::{
-    AgentDefinition, AgentReach, AgentTypeInfo, CatalogueModel, SystemPromptMode,
-    SystemPromptPick, SystemPromptSupportInfo, TAG_COORDINATOR, TAG_DOC, TAG_WORKER,
+    AgentDefinition, AgentReach, AgentTypeInfo, CatalogueModel, DIRECTIVE_HEAD, DIRECTIVE_TAIL,
+    SystemPromptPick, SystemPromptSupportInfo, TAG_COORDINATOR, TAG_DOC, TAG_WORKER, agent_preamble,
 };
 use kubiq_proto::settings::Grant;
 use kubiq_proto::work::AgentId;
@@ -822,51 +822,23 @@ impl NewAgentForm {
     /// there. Otherwise it is held, and [`fold_preamble`] puts it in front of the first thing
     /// the user actually sends — the harness reads it, the transcript does not show it.
     pub fn preamble(&self) -> Option<String> {
-        let mut turn = String::new();
-        if let Some(max) = self.max_subagents {
-            turn.push_str(&subagent_directive(max));
-        }
-        let prompt = self.prompt.trim();
-        if !prompt.is_empty() {
-            if !turn.is_empty() {
-                turn.push_str("\n\n");
-            }
-            turn.push_str(prompt);
-        }
-        (!turn.is_empty()).then_some(turn)
+        agent_preamble(self.max_subagents, &self.prompt)
     }
 
     /// The [`preamble`](Self::preamble) text as a harness system prompt, when the harness takes
-    /// one. Override on picks Replace when the agent prompt is not empty, then Append. Override off picks Append only. `None` means
-    /// the text stays a first-turn preamble.
+    /// one ([`SystemPromptPick::of`]). `None` means the text stays a first-turn preamble.
     pub fn system_prompt_pick(&self, support: SystemPromptSupportInfo) -> Option<SystemPromptPick> {
-        // Replace wipes the harness prompt, so it needs an agent prompt to put there: with only the
-        // subagent directive the text would leave the harness with nothing else.
-        let has_prompt = !self.prompt.trim().is_empty();
-        let mode = if self.override_system_prompt && support.replace && has_prompt {
-            SystemPromptMode::Replace
-        } else if support.append {
-            SystemPromptMode::Append
-        } else {
-            return None;
-        };
-        Some(SystemPromptPick {
-            text: self.preamble()?,
-            mode,
-        })
+        SystemPromptPick::of(
+            self.max_subagents,
+            &self.prompt,
+            self.override_system_prompt,
+            support,
+        )
     }
 }
 
 /// What the subagent picker opens on. Three is the working default the directive is written for.
 pub const DEFAULT_SUBAGENTS: u8 = 3;
-
-const DIRECTIVE_HEAD: &str = "**IMPORTANT: RUN AT MOST ";
-const DIRECTIVE_TAIL: &str = " SUBAGENTS AT THE SAME TIME.**";
-
-/// The subagent ceiling as the directive [`NewAgentForm::preamble`] opens a run's first turn on.
-pub fn subagent_directive(max: u8) -> String {
-    format!("{DIRECTIVE_HEAD}{max}{DIRECTIVE_TAIL}")
-}
 
 /// `text` without a leading [`subagent_directive`], for any ceiling — what lets a turn the
 /// harness hands back with the directive still on it (a `session/load` replay, where no send of
@@ -897,6 +869,7 @@ pub fn fold_preamble(preamble: &str, typed: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kubiq_proto::messages::{SystemPromptMode, subagent_directive};
     use kubiq_proto::quota::QuotaSource;
 
     fn choice(value: &str) -> ConfigChoice {

@@ -1770,6 +1770,9 @@ fn transcript(
             if forced && let Some(scroll) = scroll {
                 scroll.report_force_result(again);
             }
+            if again && let Some(scroll) = scroll {
+                scroll.note_remeasured();
+            }
             // The window starts the renders a frame asks for before this list is laid out, so a
             // picture first asked for here waits for one more frame.
             again |= app.diagrams_wanted();
