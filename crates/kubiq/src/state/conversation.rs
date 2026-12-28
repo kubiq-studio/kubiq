@@ -2135,10 +2135,10 @@ impl TranscriptScroll {
             return;
         }
         self.settled.set(true);
-        if self.followed.replace(signature) != signature || self.remeasured.take() {
-            if !self.away.get() && self.target.get().is_none() {
-                self.to_bottom();
-            }
+        let moved = self.followed.replace(signature) != signature;
+        let remeasured = self.remeasured.take();
+        if (moved || remeasured) && !self.away.get() && self.target.get().is_none() {
+            self.to_bottom();
         }
     }
 
