@@ -281,18 +281,22 @@ in memory.
 ## 12. The WebAssembly option and the long-term path
 
 Sections 1 to 11 propose a second interface in TypeScript. GPUI also has a browser backend, so
-`crates/kubiq` itself can be the web interface. A spike measures that option before a choice is made.
+`crates/kubiq` itself can be the web interface. A spike measured that option before a choice is made.
 Both options need the same host work: `/ws`, a session that survives a reload, and replay.
 
 ### What a test on 2026-12-28 showed
 
 - The vendored GPUI and `gpui-component` draw in Chromium and take clicks. The fallback was WebGL2,
   because the test browser had no WebGPU adapter. The optimised module was 15.5 MB, 5.1 MB with gzip.
-- `kubiq-proto` builds for `wasm32-unknown-unknown`. The compiler used 7.1 GB of memory for a debug
-  build, and 4.6 GB for the native one.
-- A type check of `crates/kubiq` gave 60 errors in 13 files. The check used stubs for native
-  dependencies, so more errors can follow.
-- `std::time::Instant::now()` compiles for that target and panics when it runs.
+- `crates/kubiq` compiles for `wasm32-unknown-unknown` (`D343`). It ran in Chromium against an unmodified
+  `kubiq --serve`, through a small loopback server that carries a websocket.
+- One page held a project, its files, a terminal and a chat that streamed. The chat used a scripted
+  stand-in for the harness. The terminal took accents, an IME composition and a paste of two lines.
+- The connection stayed open for 83 seconds, which is more than the three heartbeats of the host.
+- The module is 114 MB, 24 MB with gzip and 17 MB with Brotli. **This is the main cost of the option.**
+- The page works for 10 to 15 ms on a key press. The time to the screen has no useful value, because the
+  test machine has no GPU and its software renderer needed about 0.3 s for each full window.
+- A reload stops the terminal and the chat. Step 2 corrects this.
 
 ### Two exposures
 
@@ -309,6 +313,8 @@ Phase A keeps three rules:
 - On a machine that several people share, the token stays on. Loopback is open to each user there.
 
 ### Steps
+
+Step 0 works, as the test shows. The other steps are open.
 
 | Step | Phase | Delivers |
 |---|---|---|
