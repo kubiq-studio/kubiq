@@ -1842,6 +1842,10 @@ the opened definition, so a save never clears it.
 **An `Agents it can see` row sits under it** (`D318`): `Family`, `Project` or `Open projects`. It
 writes `AgentDefinition::reach`, which says what a run reads through the `kubiq-agents` MCP server.
 The server itself is a tick in the MCPs panel. A project definition is not offered `Open projects`.
+`Open projects` also gives the run `kubiq-projects`, and a `project` argument on the tasks, wiki, documents,
+`project-info` and tests servers that it has (`D321`). It reads each open project at once. The user approves each write
+there, and each proposal to open or to create a project. An accepted project opens behind the one on
+screen (`AppState::open_project_behind`, `app/projects.rs`).
 
 **An `Agents it can start` row sits under it** (`D319`). It is a checklist of the other definitions in
 scope, and it writes `AgentDefinition::delegates`. A run may ask to start an agent of a ticked

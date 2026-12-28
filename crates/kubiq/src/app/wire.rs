@@ -2125,6 +2125,8 @@ impl AppState {
                 cx.notify();
             }
 
+            Message::OpenProjectBehind { project_id } => self.open_project_behind(project_id, cx),
+
             // The host started a mission's planner for this window (addressed to one client).
             Message::MissionPlannerStarted {
                 project_id,

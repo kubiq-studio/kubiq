@@ -7530,6 +7530,30 @@ its coordinator a question.
 **Cost:** an update in a `coordinator_inbox` of an older version is dropped. The coordinator reads the state of the
 mission when it starts, so it loses only the wording. The reach of a worker is never wider than its coordinator's.
 
+### D321 — An agent over every project uses the servers that exist, with a `project` argument
+
+An agent whose definition has the reach `kubiq` works in each open project. No server got a second version.
+
+- **The listener adds the argument and takes it off.** `tools/list` offers `project` to that reach only, for the tasks,
+  wiki, documents, `project-info` and tests servers. The run loop resolves the name, and the handler runs with the
+  `ProjectFacts` of that project. `crates/kubiq-host/src/mcp/cross.rs` has the one table: read, write or refused.
+- **A tool that the table does not name is refused**, and so is each delete. A narrower reach that gives `project`
+  gets an error, because a call that silently used another board is worse.
+- **Only an open project answers.** The host checks this for each call. A project on a drone is refused.
+- **A write needs the card of `D319`.** A lease covers one agent, one server and one project. It ends when the project
+  closes. An accepted call runs on the thread that settles the batch, and its result is the agent's next turn.
+- **`kubiq-projects` lists and proposes.** Each run with that reach gets it. A project in history answers its name,
+  folder and last opening only. `project_open` and `project_create` ask every time, and no lease covers them.
+- **The window opens the project behind the one on screen** (`OpenProjectBehind`), and answers after its
+  `ProjectsHeld`. The agent hears of the result only then. A project never moves from another window.
+- **`project_create` overwrites nothing.** The folder of a clone or of a new project must be absent or empty, checked at
+  the proposal and again at the user's **Create**.
+
+**Why:** a second set of tools for the same boards is a second set of rules. One table shows what crosses.
+
+**Cost:** the card shows the arguments of a tool as JSON. The user cannot edit a proposal: the agent must propose
+again. A clone over https has no account, so a private repository needs ssh or the user's own clone.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

@@ -574,6 +574,8 @@ change what Kubiq does (here), or where a document lives (there)?
 | G664 | `ProjectsHeld` goes to the local host only, so an agent on a remote host sees no other project there, whatever its reach | [`tech/transport-contract.md`](./tech/transport-contract.md) |
 | G665 | No notification says that an action ran under a lease, and no command stops a whole family of agents (`D319`) | [`features/workbench-agents.md`](./features/workbench-agents.md) |
 | G666 | A background agent keeps `ask_user_question`, so its question goes to the user and not to its parent (`D319`) | [`features/workbench-agents.md`](./features/workbench-agents.md) |
+| G667 | The card of `project_create` shows the proposal and cannot edit its name or its folder. The user must refuse it and tell the agent (`D321`) | [`features/workbench.md`](./features/workbench.md) |
+| G668 | `project_create` clones an https address with no account, so a private repository needs an ssh address or the clone dialog (`D321`) | [`features/workbench.md`](./features/workbench.md) |
 
 ## Related docs
 

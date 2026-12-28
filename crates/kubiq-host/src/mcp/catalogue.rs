@@ -24,6 +24,7 @@ pub const PROJECT_INFO: &str = "project-info";
 /// The slug of the server that shows an agent the other agents (`super::agents`). Not in a default
 /// set — a definition names it, and its `reach` says which agents it covers.
 pub const KUBIQ_AGENTS: &str = "kubiq-agents";
+pub const KUBIQ_PROJECTS: &str = "kubiq-projects";
 
 /// The slug of the server that reads and writes this project's tasks.
 pub const MANAGE_KUBIQ_TASKS: &str = "manage-kubiq-tasks";
@@ -1192,6 +1193,58 @@ pub const SERVERS: &[ServerSpec] = &[
                         "unload": {"type": "boolean", "default": false}
                     },
                     "required": ["agent"]
+                }"#,
+            },
+        ],
+    },
+    ServerSpec {
+        name: KUBIQ_PROJECTS,
+        title: "Projects",
+        description: "The projects of Kubiq, for an agent whose definition reaches every open project. It lists the open projects and the projects in history, and it can propose to open one or to create a new one. The user decides on each proposal. A run with that reach always has this server.",
+        tools: &[
+            ToolSpec {
+                name: "project_list",
+                description: "The open projects, with the number of tasks for each status, the agents and the agents that need the user. The projects in history, with the folder and the last opening only. To work in an open project, give its name or id as 'project' to the tools of the tasks, wiki, documents, project-info and tests servers.",
+                schema: r#"{"type": "object", "properties": {}}"#,
+            },
+            ToolSpec {
+                name: "project_overview",
+                description: "One open project: its folder, branch and uncommitted files, the tasks for each status, the missions with their phase, the wiki sources, and the agents with their state.",
+                schema: r#"{
+                    "type": "object",
+                    "properties": {
+                        "project": {"type": "string", "description": "An open project, by name or id."}
+                    },
+                    "required": ["project"]
+                }"#,
+            },
+            ToolSpec {
+                name: "project_open",
+                description: "Propose to open a project from history, behind the project on screen. The user decides. The call does not wait: end your turn, and the answer arrives as your next message.",
+                schema: r#"{
+                    "type": "object",
+                    "properties": {
+                        "project": {"type": "string", "description": "A project of project_list, by name or id."},
+                        "reason": {"type": "string", "description": "Why, for the user."}
+                    },
+                    "required": ["project", "reason"]
+                }"#,
+            },
+            ToolSpec {
+                name: "project_create",
+                description: "Propose a new project: from a folder that is there, from a repository to clone, or in a new folder. The user decides. The call does not wait: end your turn, and the answer arrives as your next message, for a clone when it ends. Nothing is overwritten and no agent starts.",
+                schema: r#"{
+                    "type": "object",
+                    "properties": {
+                        "source": {"type": "string", "enum": ["folder", "clone", "new"], "description": "folder: a folder that is there. clone: a repository. new: a folder that Kubiq makes."},
+                        "folder": {"type": "string", "description": "The absolute path of the project. For clone and new it must not be there, or it must be empty."},
+                        "url": {"type": "string", "description": "The https or ssh address, for clone. An https address is read with no account."},
+                        "git": {"type": "boolean", "default": true, "description": "For new: also run git init."},
+                        "name": {"type": "string", "description": "Default: the name of the folder."},
+                        "reason": {"type": "string", "description": "Why, for the user."},
+                        "tasks": {"type": "array", "items": {"type": "string"}, "maxItems": 20, "description": "The titles of its first tasks."}
+                    },
+                    "required": ["source", "folder", "reason"]
                 }"#,
             },
         ],

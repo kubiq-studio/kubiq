@@ -11,11 +11,11 @@ depends_on: [inbox-agent-graph-final, inbox-agents-definitions, inbox-agent-port
 
 # Proposal — cross-agent operations, and one Kubiq agent over every project
 
-> **Implementation status, 2026-12-28: partially implemented.** Phases 1 to 3 are built. Phases 4
-> to 6 are not, except where the list says so. Where the text below states another status, this block is
+> **Implementation status, 2026-12-28: partially implemented.** Phases 1 to 4 are built. Phases 5
+> and 6 are not. Where the text below states another status, this block is
 > correct.
 >
-> **Done** (`D318`, `D319`, `D320`)
+> **Done** (`D318`, `D319`, `D320`, `D321`)
 > - `agent_list`, `agent_inspect`, the digest, the process tree and `AgentDefinition::reach`.
 > - `agent_start`, `agent_send`, `agent_report` and `agent_stop`. The inbox on disk, the automatic report, the
 >   limits and the lineage (`crew.rs`).
@@ -23,7 +23,7 @@ depends_on: [inbox-agent-graph-final, inbox-agents-definitions, inbox-agent-port
 > - `AgentDefinition::delegates`, and **Take over**.
 > - A mission starts its agents and speaks to them with the same start and the same inbox (`D320`).
 > - The marks of §5.1 in the chat, the sidebar and Teams. The agent over all projects on top of All Teams.
-> - From phase 4: `agent_start` takes a `project`, for the reach `kubiq` and an open project.
+> - The `project` argument, and `kubiq-projects` with its four tools.
 >
 > **Different from the text**
 > - The tool is `agent_start` and not `agent_spawn`. An interactive child opens no tab by itself.
@@ -41,8 +41,8 @@ depends_on: [inbox-agent-graph-final, inbox-agents-definitions, inbox-agent-port
 >
 > **Missing**
 >
-> - The `project` argument of the task, wiki and other servers, `kubiq-projects`, the system project and the
->   shipped definition.
+> - The system project and the shipped definition.
+> - The card of `project_create` cannot edit the proposal, and a clone uses no connection.
 > - **Stop family**, and the notification for each action that ran under a lease.
 > - The inspector in the interface.
 

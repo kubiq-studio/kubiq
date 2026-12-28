@@ -1563,6 +1563,18 @@ pub enum Message {
     OpenedProject {
         project_id: ProjectId,
     },
+    /// Host → UI: open this project in the window, behind the project on screen (`D321`). The user
+    /// accepted the proposal of an agent of this window. `To::Client`, never broadcast. A project
+    /// that some window holds stays where it is. Answered with [`Message::ProjectOpenedBehind`].
+    OpenProjectBehind {
+        project_id: ProjectId,
+    },
+    /// UI → host: the answer to [`Message::OpenProjectBehind`], after the
+    /// [`Message::ProjectsHeld`] that names the project. `error` says why it is not open.
+    ProjectOpenedBehind {
+        project_id: ProjectId,
+        error: Option<String>,
+    },
     /// Take over every pane and every conversation running in a project, from whichever window
     /// owned them until now.
     ///
@@ -5301,6 +5313,8 @@ impl Message {
             | Message::ProjectStorageMoved { project_id, .. }
             | Message::ProjectStorageError { project_id, .. }
             | Message::OpenedProject { project_id, .. }
+            | Message::OpenProjectBehind { project_id }
+            | Message::ProjectOpenedBehind { project_id, .. }
             | Message::AdoptProject { project_id, .. }
             | Message::RefreshProject { project_id, .. }
             | Message::ServeProject { project_id, .. }

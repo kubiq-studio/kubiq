@@ -46,6 +46,10 @@ pub struct Repos {
     running: HashMap<CloneId, Running>,
     finished: flume::Sender<Registered>,
     done: flume::Receiver<Registered>,
+    /// The clones that failed. The window that asked has the message too, and this is for a clone
+    /// that an agent proposed.
+    fail: flume::Sender<(CloneId, CloneError)>,
+    failures: flume::Receiver<(CloneId, CloneError)>,
 }
 
 /// One running clone, from the coordinator's side: who is watching it, and the one way to stop it.
@@ -70,12 +74,15 @@ pub struct Registered {
 impl Repos {
     pub fn new(settings: Arc<Settings>, store: Arc<Store>) -> Self {
         let (finished, done) = flume::unbounded();
+        let (fail, failures) = flume::unbounded();
         Self {
             settings,
             store,
             running: HashMap::new(),
             finished,
             done,
+            fail,
+            failures,
         }
     }
 
@@ -152,6 +159,7 @@ impl Repos {
             store: self.store.clone(),
             asker,
             done: self.finished.clone(),
+            failed: self.fail.clone(),
         });
     }
 
@@ -171,6 +179,15 @@ impl Repos {
         let found: Vec<Registered> = self.done.try_iter().collect();
         for done in &found {
             self.running.remove(&done.clone_id);
+        }
+        found
+    }
+
+    /// The clones that failed since this was last asked.
+    pub fn failed(&mut self) -> Vec<(CloneId, CloneError)> {
+        let found: Vec<_> = self.failures.try_iter().collect();
+        for (clone_id, _) in &found {
+            self.running.remove(clone_id);
         }
         found
     }

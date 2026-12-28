@@ -25,6 +25,9 @@ use kubiq_proto::messages::AgentReach;
 use kubiq_proto::work::{AgentId, AgentLease, MAIL_PREFIX, MISSION_PREFIX};
 use serde::{Deserialize, Serialize};
 
+use crate::mcp::cross::Call;
+use crate::mcp::projects::Proposal;
+
 /// The most deliveries in a row with no word from the user.
 pub const MAX_HOPS: u32 = 20;
 /// The most working children of one agent.
@@ -88,6 +91,11 @@ pub enum Scope {
     Message {
         to: AgentId,
     },
+    /// The writes of one server in one project that is not the agent's own.
+    Server {
+        server: &'static str,
+        project: ProjectId,
+    },
 }
 
 /// A start that was asked for and checked.
@@ -108,16 +116,26 @@ pub struct Start {
 pub enum Action {
     Start(Start),
     Message { to: AgentId, text: String },
+    /// A write in another open project.
+    Call(Call),
+    Open { project: ProjectId, reason: String },
+    Create(Proposal),
 }
 
 impl Action {
-    pub fn scope(&self) -> Scope {
+    /// What a lease of it covers. `None` for a proposal, which asks every time.
+    pub fn scope(&self) -> Option<Scope> {
         match self {
-            Self::Start(start) => Scope::Start {
+            Self::Start(start) => Some(Scope::Start {
                 definition: start.definition.clone(),
                 project: start.project,
-            },
-            Self::Message { to, .. } => Scope::Message { to: *to },
+            }),
+            Self::Message { to, .. } => Some(Scope::Message { to: *to }),
+            Self::Call(call) => Some(Scope::Server {
+                server: call.server,
+                project: call.project,
+            }),
+            Self::Open { .. } | Self::Create(_) => None,
         }
     }
 }
@@ -133,6 +151,9 @@ pub enum Choice {
 
 const ONCE: &str = "Accept once";
 const REFUSE: &str = "Don't accept";
+/// The two choices of a proposal: [`Choice::Once`], and a refusal.
+pub const OPEN: [&str; 2] = ["Open", "Don't open"];
+pub const CREATE: [&str; 2] = ["Create", "Don't create"];
 /// The choices that make a lease, in minutes.
 const LEASES: [(&str, i64); 3] = [
     ("Accept for 15 minutes", 15),
@@ -166,6 +187,24 @@ pub fn card(what: String, again: &str, body: &str) -> AskQuestion {
     }
 }
 
+/// The card of a proposal. It has no choice with a time.
+pub fn proposal(what: String, choices: [&str; 2], body: &str) -> AskQuestion {
+    let option = |label: &str, description: &str| AskOption {
+        label: label.to_string(),
+        description: description.to_string(),
+        preview: Some(body.to_string()),
+    };
+    AskQuestion {
+        question: what,
+        header: "Projects".to_string(),
+        options: vec![
+            option(choices[0], "The agent gets the result."),
+            option(choices[1], "Nothing happens."),
+        ],
+        multi_select: false,
+    }
+}
+
 pub fn choice(outcome: &AskOutcome) -> Choice {
     let AskOutcome::Answered(answers) = outcome else {
         return Choice::No { said: None };
@@ -176,7 +215,7 @@ pub fn choice(outcome: &AskOutcome) -> Choice {
     let written = |text: &Option<String>| text.clone().filter(|it| !it.trim().is_empty());
     let other = written(&answer.other);
     if other.is_none() && let [chosen] = answer.chosen.as_slice() {
-        if chosen == ONCE {
+        if [ONCE, OPEN[0], CREATE[0]].contains(&chosen.as_str()) {
             return Choice::Once;
         }
         if let Some((_, minutes)) = LEASES.iter().find(|(label, _)| label == chosen) {
@@ -439,7 +478,7 @@ impl Crew {
         held.retain(|lease| lease.scope != scope);
         let to = match scope {
             Scope::Message { to } => Some(to),
-            Scope::Start { .. } => None,
+            Scope::Start { .. } | Scope::Server { .. } => None,
         };
         held.push(Lease {
             scope,
@@ -468,6 +507,22 @@ impl Crew {
     pub fn revoke(&mut self, agent: AgentId) {
         self.leases.remove(&agent);
     }
+
+    /// End the leases for the projects that closed. Answers the agents that lost one.
+    pub fn end_leases(&mut self, is_open: impl Fn(ProjectId) -> bool) -> Vec<AgentId> {
+        let mut lost = Vec::new();
+        for (agent, held) in &mut self.leases {
+            let before = held.len();
+            held.retain(|lease| match &lease.scope {
+                Scope::Start { project, .. } | Scope::Server { project, .. } => is_open(*project),
+                Scope::Message { .. } => true,
+            });
+            if held.len() != before {
+                lost.push(*agent);
+            }
+        }
+        lost
+    }
 }
 
 fn read(path: &Path) -> Option<Member> {
@@ -475,7 +530,7 @@ fn read(path: &Path) -> Option<Member> {
 }
 
 /// `text` cut at `max` characters.
-fn cut(text: &str, max: usize) -> String {
+pub fn cut(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         Some((at, _)) => format!("{}…", &text[..at]),
         None => text.to_string(),

@@ -1283,7 +1283,8 @@ pub fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
                 "new-agent-reach-hint",
                 "Agents it can see",
                 "What its runs read through the kubiq-agents MCP server: state, process, context \
-                 and tasks. Tick that server below to use it.",
+                 and tasks. Tick that server below to use it. Open projects also lets its runs use \
+                 their servers in each open project. You approve each write there.",
                 div()
                     .flex()
                     .flex_none()

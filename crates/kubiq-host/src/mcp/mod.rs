@@ -105,6 +105,7 @@ mod canvas;
 pub mod catalogue;
 #[cfg(feature = "index")]
 pub mod code_nav;
+pub mod cross;
 mod discovery;
 pub mod ext;
 mod figure;
@@ -113,6 +114,7 @@ mod kb;
 mod mission;
 mod notebook;
 mod plan;
+pub mod projects;
 pub mod proxy;
 pub mod registry;
 pub mod relay;
@@ -165,6 +167,8 @@ pub use runbook::reach as runbook_reach;
 pub use spaces::reach as spaces_reach;
 pub(crate) use tasks::mutate;
 pub use testing::reach as tests_reach;
+pub use cross::CrossReach;
+pub use projects::reach as projects_reach;
 pub use server::{Serving, start};
 pub use workspaces::{WorkspaceAsk, reach as workspaces_reach};
 
@@ -172,6 +176,7 @@ pub use workspaces::{WorkspaceAsk, reach as workspaces_reach};
 ///
 /// Held by the listener for the life of the process. The handle is the same [`work::Handle`] the
 /// coordinator uses, so an agent and a window never disagree about what the file holds.
+#[derive(Clone)]
 pub struct WorkAccess {
     pub work: work::Handle,
     pub everyone: Mailbox,
@@ -209,6 +214,7 @@ impl WorkAccess {
 /// [`crate::plan::Plans::load`] / [`crate::plan::Plans::save`] and read the refusal, if any, back
 /// out of the [`crate::reply::Reply`] list those already return. On the decision recorded in
 /// `_docs/wip/planning-system.md` — `PlanReach` holds the plan store, not the work handle.
+#[derive(Clone)]
 pub struct PlanReach {
     pub plans: crate::plan::Handle,
     pub everyone: Mailbox,
@@ -241,6 +247,7 @@ pub struct MissionReach {
 /// overrides a fetch writes, so a listener holding its own would answer a state the coordinator
 /// has never heard of. Mutations go through [`crate::kb::ops`], which needs no handle at all —
 /// only the source and the base path [`crate::kb::Kb`] resolves.
+#[derive(Clone)]
 pub struct KbReach {
     pub kb: Arc<crate::kb::Kb>,
     pub everyone: Mailbox,

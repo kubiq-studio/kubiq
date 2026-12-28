@@ -63,6 +63,16 @@ pub enum AgentsAsk {
         act: Act,
         answer: flume::Sender<Result<Value, String>>,
     },
+    /// A call in another open project ([`super::cross`]).
+    Enter {
+        caller: AgentId,
+        named: super::cross::Named,
+        answer: flume::Sender<Result<super::cross::Entry, String>>,
+    },
+    /// Every project of the catalogue ([`super::projects`]).
+    Projects {
+        answer: flume::Sender<Vec<super::projects::ProjectRow>>,
+    },
 }
 
 pub struct Listing {
@@ -95,6 +105,13 @@ pub enum Act {
         background: bool,
         task: Option<TaskId>,
     },
+    /// Propose to open a project from history.
+    Open {
+        project: ProjectId,
+        reason: String,
+    },
+    /// Propose a new project.
+    Create(super::projects::Proposal),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -237,7 +254,7 @@ fn start(arguments: &Value) -> Result<Act, String> {
 }
 
 /// Hand an act to the run loop and wait for what became of it. It never waits for the user.
-fn act(
+pub(super) fn act(
     facts: &AgentFacts,
     asks: &flume::Sender<AgentsAsk>,
     wake: &Voice,
@@ -261,7 +278,7 @@ fn act(
 }
 
 /// Ask the run loop for the rows of the caller's scope.
-fn rows(
+pub(super) fn rows(
     facts: &AgentFacts,
     asks: &flume::Sender<AgentsAsk>,
     wake: &Voice,
@@ -330,7 +347,7 @@ fn reads_transcript(facts: &AgentFacts, row: &AgentRow, rows: &[AgentRow]) -> bo
         || ancestors(&row.id, rows).contains(&facts.key)
 }
 
-fn state(row: &AgentRow, digest: Option<&Digest>) -> &'static str {
+pub(super) fn state(row: &AgentRow, digest: Option<&Digest>) -> &'static str {
     if row.kind == Kind::Terminal {
         return "terminal";
     }
@@ -382,7 +399,7 @@ fn seconds_since(at: i64) -> i64 {
     (crate::coordinator::now_ms() - at).max(0) / 1000
 }
 
-fn text<'a>(arguments: &'a Value, name: &str) -> Option<&'a str> {
+pub(super) fn text<'a>(arguments: &'a Value, name: &str) -> Option<&'a str> {
     arguments
         .get(name)
         .and_then(Value::as_str)

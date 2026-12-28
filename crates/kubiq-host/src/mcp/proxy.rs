@@ -914,6 +914,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             Vec::new(),
         )
         .expect("the listener binds");

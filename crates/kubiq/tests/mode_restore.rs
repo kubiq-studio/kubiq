@@ -1907,6 +1907,49 @@ fn a_closed_project_closes_its_extension_panels(cx: &mut TestAppContext) {
     assert_eq!(CLOSED.load(SeqCst), 1);
 }
 
+/// The user accepted the proposal of an agent: the project opens behind the one on screen, and the
+/// host hears that it is held before it hears the answer (`D321`).
+#[gpui::test]
+fn a_project_opens_behind_the_one_on_screen(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let first = fixture.project;
+    let second = fixture.also_holding(cx);
+    fixture.gesture(cx, move |state, _, cx| state.close_project(second, true, cx));
+    fixture.activate(first, cx);
+    let said = |fixture: &Fixture| -> Vec<Message> {
+        std::iter::from_fn(|| {
+            let wait = std::time::Duration::from_millis(50);
+            fixture.host.recv_timeout(wait).ok()
+        })
+        .filter_map(|event| match event {
+            bus::FromClient::Said { message, .. } => Some(message),
+            _ => None,
+        })
+        .collect()
+    };
+    said(&fixture);
+    fixture.deliver(Message::OpenProjectBehind { project_id: second }, cx);
+    let heard = said(&fixture);
+    let held = heard.iter().position(|it| {
+        matches!(it, Message::ProjectsHeld { projects, .. } if *projects == [first, second])
+    });
+    let answered = heard.iter().position(|it| {
+        matches!(it, Message::ProjectOpenedBehind { project_id, error: None } if *project_id == second)
+    });
+    assert!(held.is_some() && held < answered, "{heard:?}");
+    assert!(
+        !heard.iter().any(|it| matches!(it, Message::OpenedProject { .. })),
+        "the window still shows the first project"
+    );
+
+    let unknown = ProjectId::generate();
+    fixture.deliver(Message::OpenProjectBehind { project_id: unknown }, cx);
+    assert!(said(&fixture).iter().any(|it| matches!(
+        it,
+        Message::ProjectOpenedBehind { project_id, error: Some(_) } if *project_id == unknown
+    )));
+}
+
 /// The host hears which projects the window holds, and not only the one on screen: an agent that
 /// coordinates several projects sees the open ones and no other (`D318`).
 #[gpui::test]

@@ -1310,6 +1310,8 @@ fn refusal(message: &Message) -> Option<Message> {
         | SetProjectToolsShell { .. }
         | LocateProject { .. }
         | OpenedProject { .. }
+        | OpenProjectBehind { .. }
+        | ProjectOpenedBehind { .. }
         | RefreshProject { .. }
         | GetPreferences { .. }
         | SetPreferences { .. } => ProjectError {

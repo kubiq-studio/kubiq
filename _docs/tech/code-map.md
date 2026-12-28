@@ -415,7 +415,8 @@ crates/kubiq-host/src/
 │   └── mod.rs
 ├── digest.rs
 ├── coordinator/
-│   └── crew.rs
+│   ├── crew.rs
+│   └── cross.rs
 └── crew.rs
 
 crates/kubiq/src/
@@ -2098,6 +2099,7 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq-host/src/config.rs` |
 | `crates/kubiq-host/src/connectors/http.rs` |
 | `crates/kubiq-host/src/coordinator/crew.rs` |
+| `crates/kubiq-host/src/coordinator/cross.rs` |
 | `crates/kubiq-host/src/crew.rs` |
 | `crates/kubiq-host/src/data/cred.rs` |
 | `crates/kubiq-host/src/data/mod.rs` |

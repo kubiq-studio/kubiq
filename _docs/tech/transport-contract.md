@@ -136,7 +136,7 @@ recolour and a move on disk.
 | Message | Direction | Payload | Responds with |
 |---|---|---|---|
 | `ListProjects` | UI → host | — | `ProjectList` |
-| `ProjectsHeld` | UI → host | `projects`, `session_id`, `remotes` (`(ProjectId, saved remote id)`) | Nothing. The projects this window holds, whole at each change, sent to the local host whatever host is selected. The host starts an agent for the window with the other two facts (`D320`). `kubiq-agents` answers no other project's agents, and the host drops the list with the window (`D318`) |
+| `ProjectsHeld` | UI → host | `projects`, `session_id`, `remotes` (`(ProjectId, saved remote id)`) | Nothing. The projects this window holds, whole at each change, sent to the local host whatever host is selected. The host starts an agent for the window with the other two facts (`D320`). A lease for a project that no window holds ends (`D321`). `kubiq-agents` answers no other project's agents, and the host drops the list with the window (`D318`) |
 | `AddProject` | UI → host | `path`, `name?`, `colour?`, `custom_colour?`, `temporary`, `storage`, `runs_on?` | `ProjectAdded` or `ProjectError` |
 | `ForgetProject` | UI → host | `project_id` | `ProjectForgotten` |
 | `UpdateProject` | UI → host | `project_id`, `name?`, `colour?`, `custom_colour?`, `search_excludes?`, `hidden?`, `index?`, `mission_term?`, `tools?`, `managed_repos?`, `lanes?`, `runs_on?`, `definitions_use_global?`, `definitions_allowed?` | `ProjectChanged` |
@@ -147,6 +147,8 @@ recolour and a move on disk.
 | `LocateProject` | UI → host | `project_id`, `path` | `ProjectChanged` or `ProjectError` |
 | `SetProjectStorage` | UI → host | `project_id`, `storage` | `ProjectStorageMoved` + `ProjectChanged`, or `ProjectStorageError` |
 | `OpenedProject` | UI → host | `project_id` | `ProjectChanged` |
+| `OpenProjectBehind` | host → UI | `project_id` | `ProjectOpenedBehind`. One window, `To::Client`. The user accepted the proposal of its agent (`D321`). The project on screen stays, and a project that a window holds does not move |
+| `ProjectOpenedBehind` | UI → host | `project_id`, `error?` | `ProjectChanged`, with the time of the opening. It goes to the local host after the `ProjectsHeld` that names the project. The agent gets the result as a turn |
 | `AdoptProject` | UI → host | `project_id` | — |
 | `RefreshProject` | UI → host | `project_id` | `ProjectChanged` |
 | `ServeProject` | UI → drone | `project_id`, `path` (the far folder) | `ProjectList` to every client, or `ProjectError`; a local host refuses it with `ProjectError` |

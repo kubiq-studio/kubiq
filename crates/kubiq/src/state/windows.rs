@@ -328,6 +328,24 @@ impl WindowRegistry {
         }
     }
 
+    /// Open a project in a window behind the one it shows. A project that a window holds stays
+    /// there. False when the catalogue or the registry does not hold one of the two.
+    pub fn hold_in(&mut self, id: WindowId, project: ProjectId) -> bool {
+        if !self.knows(project) {
+            return false;
+        }
+        if self.holder(project).is_some() {
+            return true;
+        }
+        match self.windows.iter_mut().find(|w| w.id == id) {
+            Some(slot) => {
+                slot.projects.push(project);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Point a window at a project it already holds.
     pub fn activate(&mut self, id: WindowId, project: ProjectId) {
         if let Some(slot) = self.windows.iter_mut().find(|w| w.id == id)

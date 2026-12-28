@@ -230,6 +230,24 @@ impl AppState {
         self.close_menu(cx);
     }
 
+    /// The host asks for a project behind the one on screen, because the user accepted the proposal
+    /// of an agent (`D321`). The menu, the active project and the watch stay as they are.
+    pub(super) fn open_project_behind(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+        let id = self.window_id;
+        let opened = cx.global_mut::<WindowRegistry>().hold_in(id, project);
+        if opened {
+            // This says `ProjectsHeld`, so the host knows the project is open before the answer.
+            self.sync_projects(cx);
+        }
+        self.bus.send_to(
+            HostRef::Local,
+            Message::ProjectOpenedBehind {
+                project_id: project,
+                error: (!opened).then(|| "the window does not know that project".to_string()),
+            },
+        );
+    }
+
     /// Close a project in this window. One with terminals still running, agents still running, or
     /// unsaved files asks first, in the same modal the window's own close raises — one project's
     /// worth of it. Closing the last one leaves the window open on nothing, with the picker to

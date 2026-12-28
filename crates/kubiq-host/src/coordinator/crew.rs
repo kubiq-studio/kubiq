@@ -83,6 +83,8 @@ impl Coordinator {
                 self.may_start(caller, &start)?;
                 self.approve_or_run(client, caller, Action::Start(start))
             }
+            Act::Open { project, reason } => self.propose_open(caller, project, reason),
+            Act::Create(project) => self.propose_create(caller, project),
         }
     }
 
@@ -93,17 +95,35 @@ impl Coordinator {
         caller: AgentId,
         action: Action,
     ) -> Result<Value, String> {
-        if self.crew.allows(caller, &action.scope(), now_ms()) {
+        if self.has_lease(caller, &action) {
             return self.run_action(client, caller, action);
         }
+        self.file_action(caller, action)
+    }
+
+    pub(super) fn has_lease(&self, caller: AgentId, action: &Action) -> bool {
+        action
+            .scope()
+            .is_some_and(|scope| self.crew.allows(caller, &scope, now_ms()))
+    }
+
+    /// Arm the card of an action. The user's choice comes back to [`Self::settle_actions`].
+    pub(super) fn file_action(&mut self, caller: AgentId, action: Action) -> Result<Value, String> {
         if self.crew.pending_of(caller) >= crew::MAX_PENDING {
             return Err(format!(
                 "{} actions already wait for the user. End your turn.",
                 crew::MAX_PENDING
             ));
         }
-        let (what, again, body) = self.describe(caller, &action);
-        let ask = self.armed.arm(caller, vec![crew::card(what, &again, &body)]);
+        let from = self.handle_of(caller);
+        let card = match self.proposal_card(&from, &action) {
+            Some(card) => card,
+            None => {
+                let (what, again, body) = self.describe(caller, &action);
+                crew::card(what, &again, &body)
+            }
+        };
+        let ask = self.armed.arm(caller, vec![card]);
         let armed = self.armed.clone();
         self.crew.file(ask, caller, action, |id| armed.holds(id));
         Ok(json!({"status": "waiting_for_the_user", "note": FILED}))
@@ -154,6 +174,9 @@ impl Coordinator {
                     start.prompt.clone(),
                 )
             }
+            Action::Call(call) => self.describe_call(&from, call),
+            // A proposal has a card of its own, and no lease.
+            Action::Open { .. } | Action::Create(_) => Default::default(),
         }
     }
 
@@ -171,20 +194,25 @@ impl Coordinator {
                 self.may_start(caller, &start)?;
                 self.start_child(client, caller, start)
             }
+            // `settle_actions` does these: their results arrive later.
+            Action::Call(_) | Action::Open { .. } | Action::Create(_) => {
+                Err("this action needs the user".to_string())
+            }
         }
     }
 
     /// The user's answers to the cards of one batch, done in order. The text is for the agent that
-    /// asked. `None` when no card of the batch is one of these.
+    /// asked, and `None` when there is nothing to say yet. The calls run on the batch's own thread.
     pub(super) fn settle_actions(
         &mut self,
         client: ClientId,
         caller: AgentId,
         asks: &[AskId],
-    ) -> Option<String> {
+    ) -> (Option<String>, Vec<super::cross::AcceptedCall>) {
         let decided = self.crew.take(asks);
+        let mut calls = Vec::new();
         if decided.is_empty() {
-            return None;
+            return (None, calls);
         }
         let mut lines = Vec::new();
         for (action, choice) in decided {
@@ -192,6 +220,13 @@ impl Coordinator {
             let about = match &action {
                 Action::Start(start) => format!("the start of \u{201c}{}\u{201d}", start.definition),
                 Action::Message { to, .. } => format!("the message to {}", self.handle_of(*to)),
+                Action::Call(call) => {
+                    format!("{} in {}", call.tool, self.name_of_project(call.project))
+                }
+                Action::Open { project, .. } => {
+                    format!("the opening of {}", self.name_of_project(*project))
+                }
+                Action::Create(new) => format!("the creation of {}", new.name),
             };
             if let Choice::No { said } = &choice {
                 let said = said
@@ -201,21 +236,40 @@ impl Coordinator {
                 lines.push(format!("- The user did not accept {about}.{said}"));
                 continue;
             }
-            if let Choice::For { minutes } = choice {
+            if let Choice::For { minutes } = choice
+                && let Some(scope) = action.scope()
+            {
                 let until = now_ms() + minutes * 60_000;
                 let mut shown = again;
                 if let Some(first) = shown.get(..1) {
                     shown = format!("{}{}", first.to_uppercase(), &shown[1..]);
                 }
-                self.crew.grant(caller, action.scope(), shown, until);
+                self.crew.grant(caller, scope, shown, until);
             }
-            lines.push(match self.run_action(client, caller, action) {
-                Ok(result) => format!("- The user accepted {about}. {result}"),
-                Err(error) => format!("- The user accepted {about}, but it failed: {error}"),
-            });
+            // A call answers from its thread, and a project when the window has it.
+            let done = match action {
+                Action::Call(call) => self
+                    .accept_call(caller, about.clone(), call)
+                    .map(|call| calls.push(call))
+                    .map(|()| None),
+                Action::Open { project, .. } => {
+                    self.open_accepted(client, caller, project).map(|()| None)
+                }
+                Action::Create(new) => self.create_accepted(client, caller, new).map(|()| None),
+                other => self.run_action(client, caller, other).map(Some),
+            };
+            match done {
+                Ok(None) => {}
+                Ok(Some(result)) => lines.push(format!("- The user accepted {about}. {result}")),
+                Err(error) => {
+                    lines.push(format!("- The user accepted {about}, but it failed: {error}"));
+                }
+            }
         }
         self.publish_control(caller);
-        Some(format!("[Kubiq] Your actions:\n{}", lines.join("\n")))
+        let said = (!lines.is_empty())
+            .then(|| format!("[Kubiq] Your actions:\n{}", lines.join("\n")));
+        (said, calls)
     }
 
     // ── messages ────────────────────────────────────────────────────
@@ -443,6 +497,13 @@ impl Coordinator {
         if self.crew.member(agent).parent.is_some() && !mcps.iter().any(|it| it == server) {
             mcps.push(server.to_string());
         }
+        // An agent over every project lists them, and proposes to open one.
+        let projects = crate::mcp::catalogue::KUBIQ_PROJECTS;
+        if self.control_of(agent).reach == AgentReach::Kubiq
+            && !mcps.iter().any(|it| it == projects)
+        {
+            mcps.push(projects.to_string());
+        }
         mcps
     }
 
@@ -478,22 +539,9 @@ impl Coordinator {
             .mcp_agents()
             .facts(&caller.to_string())
             .is_some_and(|facts| facts.reach == AgentReach::Kubiq);
-        let mut found: Vec<ProjectId> = match wide {
-            true => self
-                .held_projects
-                .values()
-                .flatten()
-                .map(|id| self.projects.project_of(*id))
-                .filter(|id| named(*id))
-                .collect(),
-            false => Vec::new(),
-        };
-        found.sort();
-        found.dedup();
-        match found.as_slice() {
-            [one] => Ok((*one, *one)),
-            [] => Err(format!("no open project '{name}' in your reach")),
-            _ => Err(format!("'{name}' names several open projects: use the id")),
+        match wide {
+            true => self.open_project(name).map(|id| (id, id)),
+            false => Err(format!("no open project '{name}' in your reach")),
         }
     }
 
