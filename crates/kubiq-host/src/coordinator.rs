@@ -9554,6 +9554,13 @@ impl Coordinator {
     fn deliver_doc_queue(&mut self, agent: AgentId, project: ProjectId) {
         use crate::plan::queue::Delivery;
         use kubiq_proto::plan::DocDelivery;
+        // A script does not start an agent again that the user stopped, or that has no budget left
+        // (`D330`, `D334`). Its events wait.
+        if self.doc_queue.only_space_events(agent)
+            && (self.crew.member(agent).held || self.crew.over_budget(agent).is_some())
+        {
+            return;
+        }
         let project = self.doc_queue.project_of(agent).unwrap_or(project);
         self.autostart_doc_agent(agent);
         let backing_off = self
@@ -9731,7 +9738,7 @@ impl Coordinator {
     /// The conversation is going, and its subscriptions to spaces with it (`D339`). An event of a
     /// space starts no harness, so what waits goes too.
     fn end_space_events(&mut self, agent: AgentId) {
-        self.doc_queue.drop_space_events(agent);
+        self.doc_queue.drop_space_events(agent, None);
         self.spaces.agent_gone(&agent.to_string());
     }
 
@@ -11755,6 +11762,7 @@ impl Coordinator {
                 SpacesAsk::Place {
                     project,
                     cwd,
+                    key,
                     answer,
                 } => {
                     let owner = self.projects.project_of(project);
@@ -11764,7 +11772,9 @@ impl Coordinator {
                             .root_holding(owner, std::path::Path::new(&cwd)),
                         None => project,
                     };
+                    let window = key.and_then(|key| self.window_of(&key));
                     let place = self.projects.record(root).map(|record| Place {
+                        window,
                         owner,
                         root,
                         // The folder of a project on a drone is not on this machine.
@@ -11781,11 +11791,7 @@ impl Coordinator {
                     project,
                     answer,
                 } => {
-                    let agent = key.parse::<AgentId>().ok();
-                    let pane = key.parse::<PaneId>().ok();
-                    let client = agent
-                        .and_then(|id| self.conversation_owners.get(&id).map(|o| o.0))
-                        .or_else(|| self.owners.get(&pane?).copied());
+                    let client = self.window_of(&key);
                     if let Some(client) = client {
                         let show = kubiq_proto::spaces::SpacesEvent::Show { path, project };
                         self.host
@@ -11836,6 +11842,9 @@ impl Coordinator {
                     let agent = key.parse::<AgentId>().ok();
                     let _ = answer.send(agent.filter(|id| self.hears_spaces(project, *id)));
                 }
+                SpacesAsk::DropEvents { agent, path } => {
+                    self.doc_queue.drop_space_events(agent, Some(&path));
+                }
                 SpacesAsk::EndAgents(agents) => {
                     for agent in agents {
                         self.end_space_agent(agent);
@@ -11843,6 +11852,15 @@ impl Coordinator {
                 }
             }
         }
+    }
+
+    /// The window that shows the agent with this key (`AgentFacts::key`).
+    fn window_of(&self, key: &str) -> Option<ClientId> {
+        let agent = key.parse::<AgentId>().ok();
+        let pane = key.parse::<PaneId>().ok();
+        agent
+            .and_then(|id| self.conversation_owners.get(&id).map(|o| o.0))
+            .or_else(|| self.owners.get(&pane?).copied())
     }
 
     /// The root of `project` that the window holds in front, on this machine.
@@ -14246,7 +14264,15 @@ mod tests {
         assert!(coordinator.hears_spaces(project_id, agent_id));
         assert!(!coordinator.hears_spaces(ProjectId::generate(), agent_id));
         assert!(!coordinator.hears_spaces(project_id, AgentId::generate()));
+        // An agent that the user stopped gets nothing before the user speaks to it (`D334`).
+        coordinator
+            .crew
+            .change(agent_id, |member| member.held = true);
         coordinator.dispatch(client.id(), event("event `saved`"));
+        coordinator.flush_doc_queue();
+        assert!(doc_prompts(&written).is_empty());
+        coordinator.crew.user_spoke(agent_id);
+        coordinator.flush_doc_queue();
         let sent = doc_prompts(&written);
         assert_eq!(sent.len(), 1);
         assert!(sent[0].contains("Not from the user") && sent[0].contains("event `saved`"));

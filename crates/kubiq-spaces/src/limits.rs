@@ -78,6 +78,8 @@ pub const CHANNEL_SHAPE: usize = 8 << 10;
 pub const CHANNEL_VALUE: usize = 256 << 10;
 /// Bytes of the data of one event, as JSON.
 pub const CHANNEL_DATA: usize = 64 << 10;
+/// A call with no answer in this time ends with an error. An agent waits 120 s at most.
+pub const CHANNEL_CALL: std::time::Duration = std::time::Duration::from_secs(150);
 /// Events that leave in one second, and at one time after a pause. What comes past it is dropped.
 pub const CHANNEL_PER_SECOND: f64 = 20.0;
 pub const CHANNEL_BURST: f64 = 40.0;

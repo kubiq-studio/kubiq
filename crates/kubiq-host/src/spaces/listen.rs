@@ -187,7 +187,7 @@ impl Listeners {
 
     fn end(&self, which: impl Fn(&Subscription) -> bool) -> Vec<Message> {
         let gone: Vec<Subscription> = self.0.lock().all.extract_if(.., |s| which(s)).collect();
-        let text = "the space closed, and the subscription ended.";
+        let text = "the space closed or changed its scope, and the subscription ended.";
         gone.iter().filter_map(|s| s.say(text.into())).collect()
     }
 }

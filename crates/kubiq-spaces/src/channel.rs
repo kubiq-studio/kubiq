@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::grants::{CHANNEL_EVENTS, CHANNEL_FUNCTIONS, Grants};
 use crate::limits::{
-    CHANNEL_ABOUT, CHANNEL_BURST, CHANNEL_DATA, CHANNEL_EVENTS as EVENTS,
+    CHANNEL_ABOUT, CHANNEL_BURST, CHANNEL_CALL, CHANNEL_DATA, CHANNEL_EVENTS as EVENTS,
     CHANNEL_FUNCTIONS as FUNCTIONS, CHANNEL_PER_SECOND, CHANNEL_SHAPE, CHANNEL_VALUE,
 };
 use crate::manifest::hidden;
@@ -240,11 +240,11 @@ impl Talk {
 }
 
 /// The calls of one instance that have no answer yet, each with the generation of the runtime that
-/// has it. 0 is a call that waits for a runtime.
+/// has it, and its start. 0 is a call that waits for a runtime.
 pub(crate) struct Calls {
     instance: InstanceId,
     events: flume::Sender<Event>,
-    open: Mutex<HashMap<u64, u64>>,
+    open: Mutex<HashMap<u64, (u64, Instant)>>,
 }
 
 impl Calls {
@@ -257,13 +257,13 @@ impl Calls {
     }
 
     pub fn open(&self, ask: u64) {
-        self.open.lock().unwrap().insert(ask, 0);
+        self.open.lock().unwrap().insert(ask, (0, Instant::now()));
     }
 
     /// The runtime `generation` has the call now.
     pub fn given(&self, ask: u64, generation: u64) {
         if let Some(at) = self.open.lock().unwrap().get_mut(&ask) {
-            *at = generation;
+            at.0 = generation;
         }
     }
 
@@ -281,9 +281,20 @@ impl Calls {
     /// The runtime `generation` is gone, or with `None` the whole instance.
     pub fn end(&self, generation: Option<u64>) {
         let open = self.open.lock().unwrap().clone();
-        for (ask, at) in open {
+        for (ask, (at, _)) in open {
             if generation.is_none_or(|g| g == at) {
                 self.fail(ask, GONE);
+            }
+        }
+    }
+
+    /// A promise can stay open for ever, for example when its step was stopped after an `await`.
+    pub fn expire(&self, now: Instant) {
+        let open = self.open.lock().unwrap().clone();
+        for (ask, (_, since)) in open {
+            if now.duration_since(since) >= CHANNEL_CALL {
+                let limit = CHANNEL_CALL.as_secs();
+                self.fail(ask, &format!("The function gave no answer in {limit} s."));
             }
         }
     }
@@ -295,5 +306,29 @@ pub(crate) fn failed(instance: InstanceId, ask: u64, why: &str) -> Event {
         ask,
         ok: false,
         value: why.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_with_no_answer_ends() {
+        let (events, seen) = flume::unbounded();
+        let calls = Calls::new(1, events);
+        calls.open(7);
+        calls.expire(Instant::now());
+        assert!(seen.is_empty());
+        calls.expire(Instant::now() + CHANNEL_CALL);
+        assert!(matches!(
+            seen.try_recv(),
+            Ok(Event::Called {
+                ask: 7,
+                ok: false,
+                ..
+            })
+        ));
+        assert!(!calls.close(7));
     }
 }

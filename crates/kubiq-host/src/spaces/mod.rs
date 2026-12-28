@@ -16,7 +16,7 @@ mod secrets;
 pub mod talk;
 mod tools;
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
@@ -69,15 +69,20 @@ pub struct Place {
     pub root: ProjectId,
     /// `None` when the folder is on another machine.
     pub folder: Option<PathBuf>,
+    /// The window that shows the agent. A space of the application can run in each window, and the
+    /// agent reaches the one beside it.
+    pub window: Option<ClientId>,
 }
 
 /// A question that only the run loop can answer, because the catalogue is its own.
 pub enum SpacesAsk {
     Projects(flume::Sender<Vec<ProjectSnapshot>>),
-    /// Where `project` is. With `cwd`, the linked workspace that holds that folder.
+    /// Where `project` is. With `cwd`, the linked workspace that holds that folder. With the `key`
+    /// of an agent, also its window.
     Place {
         project: ProjectId,
         cwd: Option<String>,
+        key: Option<String>,
         answer: flume::Sender<Option<Place>>,
     },
     /// What a tool of an agent in `project` would know about it.
@@ -122,6 +127,11 @@ pub enum SpacesAsk {
         project: ProjectId,
         key: String,
         answer: flume::Sender<Option<AgentId>>,
+    },
+    /// The agent ended its subscription, so what waits from this space goes.
+    DropEvents {
+        agent: AgentId,
+        path: String,
     },
     /// End these agents, when a space started them.
     EndAgents(Vec<AgentId>),
@@ -180,10 +190,21 @@ impl Shared {
         })
     }
 
-    pub fn place(&self, project: ProjectId, cwd: Option<String>) -> Option<Place> {
+    pub fn place(&self, project: ProjectId) -> Option<Place> {
+        self.place_of(project, None, None)
+    }
+
+    /// The place of an agent. `key` is `AgentFacts::key`.
+    pub fn place_of(
+        &self,
+        project: ProjectId,
+        cwd: Option<String>,
+        key: Option<String>,
+    ) -> Option<Place> {
         let ask = |answer| SpacesAsk::Place {
             project,
             cwd,
+            key,
             answer,
         };
         self.ask(ask).ok().flatten()
@@ -197,6 +218,7 @@ impl House for Shared {
             let ask = |answer| SpacesAsk::Place {
                 project,
                 cwd: None,
+                key: None,
                 answer,
             };
             owner = match self.ask(ask) {
@@ -214,7 +236,7 @@ impl House for Shared {
     }
 
     fn folder(&self, project: &str) -> Option<PathBuf> {
-        self.place(project.parse().ok()?, None)?.folder
+        self.place(project.parse().ok()?)?.folder
     }
 }
 
@@ -233,6 +255,9 @@ pub struct Live {
     pub talk: talk::Talk,
     /// What the consent card asks now. The space waits for the user.
     pub asks: Vec<String>,
+    /// The number of this run in the whole host, for a cursor. A window gives the same instance
+    /// number to a later run, and two windows give the same numbers.
+    pub run: u64,
     /// How often it became ready. A caller that waits for a reload counts.
     pub starts: u64,
     /// The console lines that came before the ones in the copy, and are gone.
@@ -322,7 +347,7 @@ struct Engine {
 #[derive(Clone)]
 pub struct Spaces {
     shared: Arc<Shared>,
-    engines: Arc<Mutex<HashMap<ClientId, Engine>>>,
+    engines: Arc<Mutex<BTreeMap<ClientId, Engine>>>,
     pictures: Arc<Mutex<HashMap<u64, Owed>>>,
     /// The last number of a question to a window or to a space.
     tickets: Arc<AtomicU64>,
@@ -437,6 +462,7 @@ impl Spaces {
                             path: path.clone(),
                             project: project.clone(),
                             window: Some((client, engine.window.clone())),
+                            run: self.ticket(),
                             ..Live::default()
                         };
                         Some(Note::Open(*instance, Box::new(live)))
@@ -767,23 +793,27 @@ impl Spaces {
         &self,
         place: &Place,
         path: &str,
-        read: impl FnOnce(InstanceId, &Live) -> T,
+        read: impl FnOnce(&Live) -> T,
     ) -> Option<T> {
-        for (lives, _) in self.windows() {
+        for (lives, _) in self.windows(place) {
             let all = lives.lock();
             let mut ended = all.ended.iter().rev();
-            if let Some((id, live)) = ended.find(|(_, l)| l.path == path && l.is_of(place)) {
-                return Some(read(*id, live));
+            if let Some((_, live)) = ended.find(|(_, l)| l.path == path && l.is_of(place)) {
+                return Some(read(live));
             }
         }
         None
     }
 
-    /// The copies of each window and the way to its engine. No lock stays behind.
-    fn windows(&self) -> Vec<(Lives, flume::Sender<Request>)> {
+    /// The copies of each window and the way to its engine, the window of the agent first. No lock
+    /// stays behind.
+    fn windows(&self, place: &Place) -> Vec<(Lives, flume::Sender<Request>)> {
         let engines = self.engines.lock();
-        let all = engines.values();
-        all.map(|e| (e.lives.clone(), e.client.clone())).collect()
+        let own = place.window.and_then(|w| engines.get_key_value(&w));
+        let others = engines.iter().filter(|(w, _)| Some(**w) != place.window);
+        let all = own.into_iter().chain(others);
+        all.map(|(_, e)| (e.lives.clone(), e.client.clone()))
+            .collect()
     }
 
     /// Read the space that runs at `path` in the project of an agent. The same path in another
@@ -794,7 +824,7 @@ impl Spaces {
         path: &str,
         read: impl FnOnce(InstanceId, &mut Live, &flume::Sender<Request>) -> T,
     ) -> Option<T> {
-        for (lives, client) in self.windows() {
+        for (lives, client) in self.windows(place) {
             let mut all = lives.lock();
             let mut here = all.open.iter_mut();
             if let Some((id, live)) = here.find(|(_, l)| l.path == path && l.is_of(place)) {
@@ -804,12 +834,16 @@ impl Spaces {
         None
     }
 
-    /// Read each space that runs in this project now.
+    /// Read each space that runs in this project now, and one of the application in one window.
     pub fn each_live<T>(&self, place: &Place, read: impl Fn(&Live) -> T) -> Vec<T> {
-        let mut out = Vec::new();
-        for (lives, _) in self.windows() {
+        let (mut out, mut seen) = (Vec::new(), HashSet::new());
+        for (lives, _) in self.windows(place) {
             let all = lives.lock();
-            out.extend(all.open.values().filter(|l| l.is_of(place)).map(&read));
+            for live in all.open.values().filter(|l| l.is_of(place)) {
+                if seen.insert(live.path.clone()) {
+                    out.push(read(live));
+                }
+            }
         }
         out
     }
@@ -903,9 +937,16 @@ fn take(lives: &Lives, event: &Event) -> Option<talk::Heard> {
     live.mirror.toasts.drain(..extra);
     match event {
         Event::Opened { manifest, .. } => {
-            live.of_app = manifest.space.scope.is_app();
+            let of_app = manifest.space.scope.is_app();
+            let moved = std::mem::replace(&mut live.of_app, of_app) != of_app;
             live.id = manifest.space.id.clone();
             live.name = manifest.space.name.clone();
+            // Other agents reach it now. They get no event of before, and the ones of before no
+            // event of now.
+            if moved {
+                live.talk.forget();
+                return Some(talk::Heard::Closed);
+            }
         }
         Event::Consent { rows, .. } => {
             live.asks = rows.iter().map(|r| r.text.clone()).collect();
@@ -971,6 +1012,7 @@ mod tests {
             owner: ProjectId::generate(),
             root: ProjectId::generate(),
             folder: None,
+            window: None,
         };
         let (own, other) = (place(), place());
         let lives = Lives::default();
@@ -994,8 +1036,19 @@ mod tests {
                 signer: None,
                 keeps: false,
             };
-            take(&lives, &opened);
+            let before = lives.lock().open[&1].of_app;
+            let heard = take(&lives, &opened);
+            assert_eq!(heard.is_some(), before != both, "{scope}");
             assert_eq!(reaches(), [true, both], "{scope}");
+            let emitted = Event::Emitted {
+                instance: 1,
+                event: "a".into(),
+                data: scope.into(),
+            };
+            take(&lives, &emitted);
+            let all = lives.lock();
+            let kept: Vec<_> = all.open[&1].talk.since(0).collect();
+            assert_eq!(kept.len(), 1, "no event of the scope before");
         }
     }
 }

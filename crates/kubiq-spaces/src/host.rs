@@ -474,6 +474,12 @@ fn route(common: &Arc<Common>, table: &Table, request: Request) {
     );
     if !control && handle.queued.load(Ordering::Relaxed) >= INBOX_CAP {
         handle.dropped.fetch_add(1, Ordering::Relaxed);
+        // The inbox can fill after the look above.
+        if let Request::Call { ask, .. } = &request {
+            handle
+                .calls
+                .fail(*ask, "The space is busy: too many requests wait.");
+        }
         return;
     }
     handle.queued.fetch_add(1, Ordering::Relaxed);
@@ -838,7 +844,21 @@ impl Instance {
             Err(e) => return self.load_failed(format!("{e:#}"), reload),
         };
         // Before the rules, the folder and the grants, because each of them goes by the project.
-        self.bound = manifest.space.scope;
+        if self.bound != manifest.space.scope {
+            self.bound = manifest.space.scope;
+            // The runtime in use has the folder, the rules and the agents of its old scope. So it
+            // ends here, also when the new one waits for the user or does not load.
+            self.next = None;
+            self.swap_by = None;
+            if let Some(slot) = self.current.take() {
+                self.retire(&slot);
+                self.save_state();
+                self.say(
+                    Level::System,
+                    "The scope of this space changed. Starting again.",
+                );
+            }
+        }
         let source = bundle.source();
         let options = &self.common.options;
         let identity = bundle.identity();
@@ -1515,6 +1535,7 @@ impl Instance {
             // A worker that hangs, does not start or does not read ends here.
             slot.remote.check();
         }
+        self.calls.expire(Instant::now());
         self.budget();
 
         // The entry module of the runtime in use.

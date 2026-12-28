@@ -84,6 +84,8 @@ impl Format {
         match value {
             // A string of its own keeps each character.
             Value::String(_) if self == Format::Text => text,
+            // The last line break can be a part of the last text.
+            _ if self == Format::Yaml && ends_with_lines(value) => text,
             _ => text.trim_end_matches('\n').to_string(),
         }
     }
@@ -95,6 +97,16 @@ impl Format {
             Value::String(text) => (Format::Text.name(), text.clone()),
             other => (self.name(), self.write(other)),
         }
+    }
+}
+
+/// Is the last value a text with a line break? YAML writes it as a block.
+fn ends_with_lines(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.contains('\n'),
+        Value::Array(list) => list.last().is_some_and(ends_with_lines),
+        Value::Object(map) => map.values().next_back().is_some_and(ends_with_lines),
+        _ => false,
     }
 }
 
@@ -201,7 +213,8 @@ mod tests {
 
     #[test]
     fn a_value_that_is_no_table_comes_back() {
-        for value in [json!([1, 2]), json!("a: b"), json!(7), json!(true)] {
+        let lines = json!([{ "a": 1, "text": "one\ntwo\n\n" }]);
+        for value in [json!([1, 2]), lines, json!("a: b"), json!(7), json!(true)] {
             for format in [Format::Toon, Format::Yaml, Format::Json] {
                 let text = format.write(&value);
                 assert_eq!(format.parse(&text).unwrap(), value, "{text}");

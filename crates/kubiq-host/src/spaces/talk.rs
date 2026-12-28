@@ -111,6 +111,13 @@ impl Talk {
         }
     }
 
+    /// Drop the events that are here. The numbers go on.
+    pub(crate) fn forget(&mut self) {
+        self.gone += self.events.len() as u64;
+        self.events.clear();
+        self.bytes = 0;
+    }
+
     /// The number of the next event.
     pub fn next(&self) -> u64 {
         self.gone + self.events.len() as u64
@@ -225,7 +232,7 @@ impl Spaces {
                 push,
             };
             self.shared.listeners.add(new, Instant::now())?;
-            Ok(format!("{instance}:{}", live.talk.next()))
+            Ok(format!("{}:{}", live.run, live.talk.next()))
         });
         done.ok_or(NOT_RUNNING)?
     }
@@ -234,7 +241,12 @@ impl Spaces {
     pub fn unsubscribe(&self, place: &Place, path: &str, agent: &str) -> Result<bool, String> {
         let at = self.with_live(place, path, |instance, live, _| live.at(instance));
         let at = at.flatten().ok_or(NOT_RUNNING)?;
-        Ok(self.shared.listeners.remove(at, agent))
+        let was = self.shared.listeners.remove(at, agent);
+        if let Ok(agent) = agent.parse() {
+            let path = path.into();
+            self.shared.tell(SpacesAsk::DropEvents { agent, path });
+        }
+        Ok(was)
     }
 
     pub fn subscription(&self, place: &Place, path: &str, agent: &str) -> Option<Subscription> {

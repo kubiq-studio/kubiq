@@ -8,7 +8,7 @@
 
 use std::time::{Duration, Instant};
 
-use kubiq_spaces::proto::{Channel, InstanceId};
+use kubiq_spaces::proto::Channel;
 use serde_json::{Map, Value, json};
 
 use super::format::Format;
@@ -64,8 +64,9 @@ fn answer(value: Value, format: Format) -> Value {
     }
 }
 
-/// The path of the running space that `given` names: its path, its id or its name. Else the path of
-/// a space that [`find`] knows, which can be one that does not run.
+/// The path of the space that `given` names: the path, the id or the name of one that runs, or what
+/// [`find`] knows for the other tools. The author writes the id and the name, so a space that has
+/// the name of another one does not take its place.
 fn reach(spaces: &Spaces, place: &Place, given: &str) -> Result<String, String> {
     let running = spaces.each_live(place, |l| (l.path.clone(), l.id.clone(), l.name.clone()));
     if running.iter().any(|(path, ..)| path == given) {
@@ -82,13 +83,18 @@ fn reach(spaces: &Spaces, place: &Place, given: &str) -> Result<String, String> 
     if found.is_empty() {
         found = paths(&|_, name| !name.is_empty() && name.eq_ignore_ascii_case(given));
     }
+    if let Ok(own) = find(spaces, place, given)
+        && !found.contains(&own.path)
+    {
+        found.push(own.path);
+    }
     match found.len() {
-        0 => find(spaces, place, given).map(|space| space.path).map_err(|_| {
-            format!("No running space has this path, id or name: `{given}`. space_functions has the running spaces.")
-        }),
+        0 => Err(format!(
+            "No running space has this path, id or name: `{given}`. space_functions has the running spaces."
+        )),
         1 => Ok(found.remove(0)),
         _ => Err(format!(
-            "More than one running space has this name: `{given}`. Give one of the paths: {}.",
+            "More than one space has this name: `{given}`. Give one of the paths: {}.",
             found.join(", ")
         )),
     }
@@ -127,7 +133,7 @@ fn functions(
     };
     let path = reach(spaces, place, given)?;
     let held = spaces.subscription(place, &path, &facts.key);
-    let found = spaces.with_live(place, &path, |id, live, _| {
+    let found = spaces.with_live(place, &path, |_, live, _| {
         json!({
             "path": live.path,
             "id": live.id,
@@ -136,7 +142,7 @@ fn functions(
             "functions": live.mirror.channel.functions,
             "events": live.mirror.channel.events,
             "subscription": held.as_ref().map(|s| told(s, &live.mirror.channel)),
-            "cursor": format!("{id}:{}", live.talk.next()),
+            "cursor": format!("{}:{}", live.run, live.talk.next()),
         })
     });
     found.map(|v| answer(v, to)).ok_or(NOT_RUNNING.into())
@@ -282,7 +288,7 @@ fn events(
     }
     let end = Instant::now() + Duration::from_secs(wait);
     loop {
-        let read = spaces.with_live(place, &path, |id, live, _| happened(id, live, after, &only));
+        let read = spaces.with_live(place, &path, |_, live, _| happened(live, after, &only));
         let (some, value) = read.ok_or(NOT_RUNNING)?;
         if some || Instant::now() >= end {
             return Ok(answer(value, to));
@@ -292,12 +298,8 @@ fn events(
 }
 
 /// The events after a cursor, the oldest first, and whether there is one.
-fn happened(
-    id: InstanceId,
-    live: &Live,
-    after: Option<(InstanceId, u64)>,
-    only: &[String],
-) -> (bool, Value) {
+fn happened(live: &Live, after: Option<(u64, u64)>, only: &[String]) -> (bool, Value) {
+    let id = live.run;
     let (talk, end) = (&live.talk, live.talk.next());
     // The space was opened again, so the cursor says nothing about these events.
     let from = match after {
@@ -374,6 +376,7 @@ mod tests {
     #[test]
     fn events_come_in_parts_and_none_twice() {
         let mut live = Live::default();
+        live.run = 7;
         for n in 0..5 {
             let event = if n == 1 { "moved" } else { "saved" };
             live.talk.take(&Event::Emitted {
@@ -383,20 +386,20 @@ mod tests {
             });
         }
         let first = |v: &Value| v["events"][0]["n"].clone();
-        let (some, one) = happened(7, &live, None, &[]);
+        let (some, one) = happened(&live, None, &[]);
         assert!(some);
         assert_eq!((&one["cursor"], &one["more"]), (&json!("7:2"), &json!(3)));
-        let (_, two) = happened(7, &live, Some((7, 2)), &[]);
+        let (_, two) = happened(&live, Some((7, 2)), &[]);
         assert_eq!((first(&two), &two["cursor"]), (json!(2), &json!("7:4")));
-        let (_, last) = happened(7, &live, Some((7, 4)), &[]);
+        let (_, last) = happened(&live, Some((7, 4)), &[]);
         assert_eq!((first(&last), &last["cursor"]), (json!(4), &json!("7:5")));
-        let (some, none) = happened(7, &live, Some((7, 5)), &[]);
+        let (some, none) = happened(&live, Some((7, 5)), &[]);
         assert!(!some && none["cursor"] == "7:5");
 
-        let (_, moved) = happened(7, &live, None, &["moved".into()]);
+        let (_, moved) = happened(&live, None, &["moved".into()]);
         assert_eq!((first(&moved), &moved["more"]), (json!(1), &json!(0)));
         assert_eq!(moved["cursor"], "7:5");
-        let (_, again) = happened(7, &live, Some((6, 90)), &[]);
+        let (_, again) = happened(&live, Some((6, 90)), &[]);
         assert_eq!(
             (first(&again), &again["opened_again"]),
             (json!(0), &json!(true))

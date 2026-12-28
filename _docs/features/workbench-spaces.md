@@ -45,8 +45,8 @@ Both can be open at the same time. They have separate data and separate answers.
   a permission for a folder there is an error of the manifest. It does not close with a project. The answers
   of the user count for all projects. `projects = "current"` is the project that the window shows, as for each
   other space. The card on the page of the mode has the tag `App`.
-- A change of `scope` counts at the next load, and the space keeps the project that it opened in for a change
-  back.
+- A change of `scope` ends the runtime in use, and the user answers again which agents reach the space. It
+  counts at the next load, and the space keeps the project that it opened in for a change back.
 - Before the script runs, the **consent card** shows each power that the manifest asks for. A row with no
   answer is denied. Kubiq asks again when the ask, the code source or the project changes.
 - A folder reloads on each save. The old runtime runs until the new one has loaded, and the state stays.
@@ -325,6 +325,7 @@ four tools of `kubiq-spaces` (`D339`):
 - **They reach each running space of the project and of the application,** also a package and an example. The
   author chose the functions and the user allowed them, so the rule for the other tools does not count here.
   The path, the id or the name of a space names it. Two spaces with one name give an error with the paths.
+  An agent reaches a space of the application in its own window first.
 - **The text is short.** Arguments are a JSON value, or a text in YAML, JSON, TOML or TOON. With the format
   `text` the function gets the text itself. A result is TOON unless the agent selects another format. A result
   that is a string goes as it is, so a function can return Markdown or CSV. TOML has no null and no list at the
@@ -340,9 +341,10 @@ four tools of `kubiq-spaces` (`D339`):
 - **A space cannot flood an agent.** At most 20 events of a space wait for a busy agent. The older ones are
   dropped, and the text has their number. After 60 events in 10 minutes the subscription ends with a last text.
   The agent can subscribe again when the 10 minutes are over.
-- **A subscription belongs to the running space.** A reload keeps it. It ends with the space, with a last text,
-  and with the agent. An event never starts a harness. A conversation with a push subscription is not unloaded
-  when it is idle.
+- **A subscription belongs to the running space.** A reload keeps it. It ends with the space or a new `scope`,
+  with a last text, and with the agent. `on: false` also drops the events that wait. An event never starts a
+  harness. It waits while the user has the agent stopped, or while a token budget over the agent is used up
+  (`D330`, `D334`). A conversation with a push subscription is not unloaded when it is idle.
 - A space keeps its last 200 events, and 1 MiB of them at most.
 
 ## Contract

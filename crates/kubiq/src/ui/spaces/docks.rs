@@ -505,7 +505,14 @@ impl Docks {
         let open = self.hub.read(cx).open.clone();
         let runs = |id: InstanceId| open.iter().any(|(o, _)| *o == id);
         self.watched.retain(|(id, _)| runs(*id));
-        self.raised.retain(|(id, _), _| runs(*id));
+        // A panel that is gone can come again with the same number, because a reload counts anew.
+        self.raised.retain(|(id, panel), _| {
+            let space = open.iter().find(|(o, _)| o == id);
+            space.is_some_and(|(_, view)| {
+                let docks = &view.read(cx).layout.docks;
+                docks.iter().any(|d| d.panel.id == *panel)
+            })
+        });
         for (id, view) in &open {
             if !self.watched.iter().any(|(w, _)| w == id) {
                 let heard = cx.observe(view, |this, _, cx| this.sync(cx));

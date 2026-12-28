@@ -115,11 +115,25 @@ impl DocQueue {
         held.push(event);
     }
 
-    /// The conversation is going, so its subscriptions go, and what waits from them.
-    pub fn drop_space_events(&mut self, agent: AgentId) {
-        self.missed.remove(&agent);
+    /// Whether nothing but events of spaces waits for the agent.
+    pub fn only_space_events(&self, agent: AgentId) -> bool {
+        let of_space = |e: &kubiq_cells::DocEvent| e.server == kubiq_cells::SPACES;
+        self.pending.get(&agent).is_none_or(Vec::is_empty)
+            && (self.events.get(&agent)).is_some_and(|(_, held)| held.iter().all(of_space))
+    }
+
+    /// A subscription ended, or with no path all of them, because the conversation is going. What
+    /// waits from there goes too.
+    pub fn drop_space_events(&mut self, agent: AgentId, path: Option<&str>) {
+        let of = |doc: &str| path.is_none_or(|path| path == doc);
+        if let Some(missed) = self.missed.get_mut(&agent) {
+            missed.retain(|doc, _| !of(doc));
+            if missed.is_empty() {
+                self.missed.remove(&agent);
+            }
+        }
         if let Some((_, held)) = self.events.get_mut(&agent) {
-            held.retain(|e| e.server != kubiq_cells::SPACES);
+            held.retain(|e| e.server != kubiq_cells::SPACES || !of(&e.doc));
             if held.is_empty() {
                 self.events.remove(&agent);
             }
@@ -469,7 +483,9 @@ mod tests {
         assert!(!text.contains("dropped"));
 
         queue.push_event(agent, project, event(kubiq_cells::SPACES, "/board", 1));
-        queue.drop_space_events(agent);
+        queue.drop_space_events(agent, Some("/other"));
+        assert!(queue.has(agent));
+        queue.drop_space_events(agent, Some("/board"));
         assert!(!queue.has(agent));
     }
 

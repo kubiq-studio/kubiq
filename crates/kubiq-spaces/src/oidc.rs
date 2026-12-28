@@ -30,7 +30,8 @@ pub const TIMEOUT_MAX: Duration = Duration::from_secs(10 * 60);
 /// The address of a sign-in page, with all that the script and the host add.
 pub const URL_CAP: usize = 16 << 10;
 /// The head of one request to the endpoint.
-const HEAD_CAP: usize = 16 << 10;
+/// A browser sends the cookies of the host for each port, so it can be long.
+const HEAD_CAP: usize = 64 << 10;
 /// Connections that the endpoint reads at one time.
 const READERS: usize = 16;
 const READ_TIME: Duration = Duration::from_secs(2);
@@ -393,11 +394,12 @@ impl Endpoint {
         let readers = Arc::new(AtomicUsize::new(0));
         loop {
             for listener in &self.listeners {
-                while let Ok((stream, _)) = listener.accept() {
-                    if readers.fetch_add(1, Ordering::SeqCst) >= READERS {
-                        readers.fetch_sub(1, Ordering::SeqCst);
-                        continue;
-                    }
+                // What comes past the limit waits in the queue of the listener.
+                while readers.load(Ordering::SeqCst) < READERS {
+                    let Ok((stream, _)) = listener.accept() else {
+                        break;
+                    };
+                    readers.fetch_add(1, Ordering::SeqCst);
                     let (tx, readers) = (tx.clone(), readers.clone());
                     let (path, state) = (self.path.clone(), state.to_string());
                     // A browser opens connections that it does not use, so none may hold the others.

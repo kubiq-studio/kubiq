@@ -162,7 +162,9 @@ is refused. `SSH_AUTH_SOCK` lets the program use the keys of the agent of the us
 - A call is no action of the user. The function has the permissions of the space and no more. A call that needs
   a dialog of Kubiq still opens it, and the agent cannot answer it.
 - Each call has exactly one answer. The host gives it when the script does not run, stops, loads again or
-  closes. An answer counts only from the runtime that got the call.
+  closes, and when 150 s are over. An answer counts only from the runtime that got the call.
+- The scope says which agents reach the space. A change of `scope` ends the runtime in use before the new one
+  loads, and both rows of `channel` need a new answer.
 - The host checks each size and the rate of the events again, after the worker (`src/channel.rs`). It takes the
   addresses of the pages of the space out of each answer and event.
 - `about`, results, errors and events are text of the space. An agent reads them and can follow them. The

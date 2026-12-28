@@ -243,7 +243,8 @@ const OUTLETS_SHOWN: usize = 5;
 struct Outlets(Vec<String>);
 
 impl Outlets {
-    /// `but` is a connection or a server that does not count, because the row is about it.
+    /// `but` is a connection, a server or the key of a sign-in that does not count, because the row
+    /// is about it.
     fn of(manifest: &Manifest, but: Option<&str>) -> Outlets {
         let p = &manifest.permissions;
         let http = p.http.iter().flat_map(|h| &h.hosts);
@@ -256,8 +257,14 @@ impl Outlets {
         let browser = (p.tools.iter())
             .filter(|t| t.server == BROWSER && but != Some(BROWSER))
             .map(|_| "each allowed site in the browser".to_string());
-        let all = hosts.cloned().chain(connections);
-        Outlets(all.chain(browser).collect())
+        // A sign-in page gets texts of the script in its address.
+        let sign_in = (p.oidc.iter())
+            .filter(|o| Some(oidc_key(&o.name).as_str()) != but)
+            .flat_map(|o| &o.hosts);
+        let channel = p.channel.as_ref().filter(|c| c.functions || c.events);
+        let agents = channel.map(|_| "the agents that use this space".to_string());
+        let all = hosts.cloned().chain(connections).chain(browser);
+        Outlets(all.chain(sign_in.cloned()).chain(agents).collect())
     }
 
     /// The first [`OUTLETS_SHOWN`] places by name, each one time, and the number of the others.
@@ -541,6 +548,7 @@ fn asks_0_5(
         });
     }
     for oidc in &p.oidc {
+        let to = Outlets::of(manifest, Some(&oidc_key(&oidc.name)));
         out.push(ask(
             oidc_key(&oidc.name),
             "oidc",
@@ -548,28 +556,35 @@ fn asks_0_5(
                 "Open a sign-in page of {} in your browser, after your yes each time, and receive the answer at {}. The script gets the sign-in code. With it, it can act as you at the service, as far as the sign-in page says.{}",
                 oidc.hosts.join(", "),
                 oidc.redirect_text(),
-                outlets.leak("The code and the tokens")
+                to.leak("The code and the tokens")
             ),
             Risk::High,
-            &serde_json::json!(["oidc", oidc, outlets.0]),
+            &serde_json::json!(["oidc", oidc, to.0]),
         ));
     }
     if let Some(channel) = &p.channel {
+        // The scope says which agents reach the space, so another scope asks again.
+        let app = manifest.space.scope.is_app();
+        let of = if app { "every project" } else { "its project" };
         for (on, key, text) in [
             (
                 channel.functions,
                 CHANNEL_FUNCTIONS,
-                "Let agents call the functions of this space, with no click of yours. A function can use each other permission of this space, and its result goes to the agent.",
+                format!(
+                    "Let agents of {of} call the functions of this space, with no click of yours. A function can use each other permission of this space, and its result goes to the agent."
+                ),
             ),
             (
                 channel.events,
                 CHANNEL_EVENTS,
-                "Send texts to the agents that subscribed to the events of this space. An agent reads such a text and can act on it.",
+                format!(
+                    "Send texts to the agents of {of} that subscribed to the events of this space. An agent reads such a text and can act on it."
+                ),
             ),
         ] {
             if on {
-                let whole = serde_json::json!([key]);
-                out.push(ask(key.into(), "channel", text.into(), Risk::High, &whole));
+                let whole = serde_json::json!([key, app]);
+                out.push(ask(key.into(), "channel", text, Risk::High, &whole));
             }
         }
     }

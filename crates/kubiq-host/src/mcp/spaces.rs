@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::spaces::work::{Kind, Listed, Place as Home};
-use kubiq_proto::spaces::{InstanceId, WorkOp, WorkReply, manifest_edit};
+use kubiq_proto::spaces::{WorkOp, WorkReply, manifest_edit};
 use kubiq_spaces::mirror::Mirror;
 use kubiq_spaces::proto::Level;
 use kubiq_spaces::{assets, testing};
@@ -99,7 +99,8 @@ pub fn call(
         .id
         .parse()
         .map_err(|_| "This agent has no project.".to_string())?;
-    let place = spaces.shared().place(project, Some(facts.cwd.clone()));
+    let shared = spaces.shared();
+    let place = shared.place_of(project, Some(facts.cwd.clone()), Some(facts.key.clone()));
     let place = place.ok_or("This agent's project is not in the catalogue.")?;
     let work = |op| spaces.work(Some(&place), op);
     if let Some(done) = super::space_channel::call(spaces, &place, tool, args, facts) {
@@ -180,14 +181,11 @@ pub fn call(
                 "space_logs" => {
                     mine(&space)?;
                     let ask = Ask::read(args)?;
-                    let running = spaces.with_live(&place, &path, |id, live, _| {
-                        logs(id, live, word(live, true), &ask)
+                    let running = spaces.with_live(&place, &path, |_, live, _| {
+                        logs(live, word(live, true), &ask)
                     });
-                    let ended = || {
-                        spaces.with_ended(&place, &path, |id, live| {
-                            logs(id, live, "not running", &ask)
-                        })
-                    };
+                    let ended =
+                        || spaces.with_ended(&place, &path, |live| logs(live, "not running", &ask));
                     running.or_else(ended).ok_or_else(|| {
                         "Not running, and no console is left. Start the space with space_run."
                             .into()
@@ -365,7 +363,7 @@ fn screenshot(spaces: &Spaces, place: &Place, path: &str, args: &Value) -> Resul
 }
 
 /// The place that `after` names: the number of a space, and the next line or event of it.
-pub(super) fn cursor(args: &Value) -> Result<Option<(InstanceId, u64)>, String> {
+pub(super) fn cursor(args: &Value) -> Result<Option<(u64, u64)>, String> {
     let read = |t: &str| {
         let (id, next) = t.split_once(':')?;
         Some((id.parse().ok()?, next.parse().ok()?))
@@ -378,7 +376,7 @@ pub(super) fn cursor(args: &Value) -> Result<Option<(InstanceId, u64)>, String> 
 /// What `space_logs` asks for.
 struct Ask {
     level: u8,
-    after: Option<(InstanceId, u64)>,
+    after: Option<(u64, u64)>,
     limit: usize,
 }
 
@@ -413,12 +411,12 @@ fn weight(level: Level) -> u8 {
     }
 }
 
-/// The console of a space, the oldest line first. A cursor is the number of the space and of the
+/// The console of a space, the oldest line first. A cursor is the number of the run and of the
 /// next line. Without a cursor the answer has the newest lines, and with one the lines after it.
-fn logs(id: InstanceId, live: &Live, status: &str, ask: &Ask) -> Value {
+fn logs(live: &Live, status: &str, ask: &Ask) -> Value {
     let end = live.dropped + live.mirror.console.len() as u64;
     // The space was opened again, so the cursor says nothing about this console.
-    let after = ask.after.map(|(of, line)| match of == id {
+    let after = ask.after.map(|(of, line)| match of == live.run {
         true => line.min(end),
         false => 0,
     });
@@ -463,12 +461,12 @@ fn logs(id: InstanceId, live: &Live, status: &str, ask: &Ask) -> Value {
     json!({
         "status": status,
         "reason": live.mirror.crashed,
-        "cursor": format!("{id}:{next}"),
+        "cursor": format!("{}:{next}", live.run),
         // Gone before anyone read them, because the copy holds only so many.
         "dropped": live.dropped.saturating_sub(from),
         "earlier": earlier,
         "more": later,
-        "opened_again": ask.after.is_some_and(|(of, _)| of != id),
+        "opened_again": ask.after.is_some_and(|(of, _)| of != live.run),
         "lines": taken.into_iter().map(|(_, line)| line).collect::<Vec<_>>(),
     })
 }

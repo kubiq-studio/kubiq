@@ -40,7 +40,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 
 fn main() {
     kubiq_host::spaces::main_if_worker();
-    let tests: [(&str, fn()); 9] = [
+    let tests: [(&str, fn()); 10] = [
         (
             "a_window_runs_a_space_of_its_project",
             a_window_runs_a_space_of_its_project,
@@ -68,6 +68,10 @@ fn main() {
         (
             "an_agent_talks_to_a_running_space",
             an_agent_talks_to_a_running_space,
+        ),
+        (
+            "an_agent_reaches_the_space_of_its_window",
+            an_agent_reaches_the_space_of_its_window,
         ),
         (
             "a_space_starts_agents_that_ask_and_end",
@@ -1127,6 +1131,7 @@ impl Agent {
             owner: project,
             root: project,
             folder: Some(self.folder.path().into()),
+            window: None,
         }
     }
 
@@ -1183,6 +1188,7 @@ fn agent() -> Agent {
         owner: project,
         root: project,
         folder: Some(folder.path().into()),
+        window: None,
     };
     let window = spaces.clone();
     let mailbox = host.mailbox(To::Client(client));
@@ -1497,6 +1503,52 @@ fn an_agent_talks_to_a_running_space() {
     other.project.id = ProjectId::generate().to_string();
     let none = agent.call_as(&other, "space_functions", json!({})).unwrap();
     assert_eq!(none["spaces"], json!([]), "a space of another project");
+}
+
+/// A space of the application runs in two windows, with the same instance number in both.
+fn an_agent_reaches_the_space_of_its_window() {
+    let agent = agent();
+    let toml = TALKER_TOML
+        .replace("api = \"0.6\"", "api = \"0.6\"\nscope = \"app\"")
+        .replace(
+            "[permissions.channel]\nfunctions = true\nevents = true\n",
+            "",
+        );
+    let files = [
+        ("board/space.toml", toml.as_str()),
+        ("board/src/main.ts", "console.log(1);"),
+    ];
+    write(agent.folder.path(), &files);
+    let board = agent.folder.path().join("board").canonicalize().unwrap();
+    let path = board.to_string_lossy().into_owned();
+    let (hub, host) = bus::hub();
+    let windows = [hub.connect(), hub.connect()];
+    for window in &windows {
+        let request = Box::new(Request::Open {
+            instance: 1,
+            path: path.clone(),
+            project: Some(ProjectId::generate().to_string()),
+        });
+        let mailbox = || host.mailbox(To::Client(window.id()));
+        let request = SpacesRequest::Engine { request };
+        agent.spaces.handle(window.id(), request, mailbox);
+    }
+    let run = |window| {
+        let place = Place {
+            window: Some(window),
+            ..agent.place()
+        };
+        let one = agent.spaces.running(&place).len();
+        assert!(one <= 1, "one row for the two windows");
+        agent.spaces.with_live(&place, &path, |_, live, _| live.run)
+    };
+    let [first, second] = windows.each_ref().map(|w| w.id());
+    let end = Instant::now() + PATIENCE;
+    // Until both manifests are read, an agent can find only the other window.
+    while run(first).is_none() || run(second).is_none() || run(first) == run(second) {
+        assert!(Instant::now() < end, "two windows, two runs");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 fn an_agent_makes_tests_and_uses_a_space() {

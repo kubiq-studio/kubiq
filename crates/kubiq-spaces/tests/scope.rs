@@ -173,6 +173,32 @@ fn a_reload_changes_what_the_space_belongs_to() {
     assert!(f.is_project(&at), "{at}");
 }
 
+/// The old runtime has the folder and the rules of its old scope, so it does not go on when the new
+/// version fails.
+#[test]
+fn a_new_scope_ends_the_old_runtime_also_when_the_load_fails() {
+    let mut f = Fixture::new("");
+    f.open();
+    f.h.line("end");
+    write(f.dir.path(), &[("src/main.ts", "throw new Error('no');")]);
+    f.reload(APP);
+    f.h.wait(|e| matches!(e, Event::Crashed { .. }));
+    let goes_on =
+        |e: &Event| matches!(e, Event::Console { line, .. } if line.text.contains("still running"));
+    assert!(!f.h.seen.iter().any(goes_on));
+}
+
+#[test]
+fn another_scope_asks_again_which_agents_reach_the_space() {
+    let rows = |scope: &str| {
+        let text = toml(scope, "[permissions.channel]\nfunctions = true\n");
+        kubiq_spaces::grants::asks(&Manifest::parse(&text).unwrap(), &Default::default())
+    };
+    let (project, app) = (rows(""), rows(APP));
+    assert_ne!(project[0].hash, app[0].hash);
+    assert!(project[0].text.contains("its project") && app[0].text.contains("every project"));
+}
+
 #[test]
 fn the_manifest_says_what_is_wrong() {
     let head = |api: &str, more: &str| {
