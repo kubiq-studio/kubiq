@@ -957,3 +957,55 @@ fn the_view_follows_the_graph_until_the_user_moves_it() {
     f.view.settle_view(&f.work);
     assert_eq!((f.view.zoom, f.view.pan), held, "a hand-moved view stays");
 }
+
+/// The host can file a card under another task with no drag. The card then takes a place in the
+/// new container, and the containers stay apart.
+#[test]
+fn a_card_the_host_files_under_a_task_joins_its_container() {
+    let session_id = SessionId::generate();
+    let (one, two) = (TaskId::generate(), TaskId::generate());
+    let ids: Vec<AgentId> = (0..4).map(|_| AgentId::generate()).collect();
+    let mut work = WorkProjection::empty();
+    work.replace_all(
+        vec![session(session_id, "s")],
+        vec![
+            agent(ids[0], session_id, Some(one), "a"),
+            agent(ids[1], session_id, Some(two), "b"),
+            agent(ids[2], session_id, None, "free"),
+            agent(ids[3], session_id, None, "other"),
+        ],
+        vec![
+            task(one, session_id, "one", &[]),
+            task(two, session_id, "two", &[]),
+        ],
+    );
+    let mut view = TeamsView::default();
+    for id in &ids {
+        view.rings
+            .insert(*id, (0..5).map(|n| n.to_string()).collect());
+    }
+    view.relayout(&work);
+    for home in [Some(one), Some(two), None] {
+        edit_agent(&mut work, ids[2], |agent| agent.task = home);
+        view.absorb_new(&work);
+        let mut groups: Vec<(f32, f32, f32, f32)> = [one, two]
+            .iter()
+            .filter_map(|task| view.bounds_of(&work, *task))
+            .collect();
+        groups.extend(
+            work.agents
+                .iter()
+                .filter(|agent| agent.task.is_none())
+                .map(|agent| view.solo_bounds(agent.id, view.at(agent))),
+        );
+        for (ix, a) in groups.iter().enumerate() {
+            for b in &groups[ix + 1..] {
+                assert!(!overlap(*a, *b), "{home:?}: {a:?} and {b:?}");
+            }
+        }
+        if let Some(task) = home {
+            let (_, _, w, h) = view.bounds_of(&work, task).unwrap();
+            assert!(w < 1700.0 && h < 1700.0, "a tight container: {w}x{h}");
+        }
+    }
+}

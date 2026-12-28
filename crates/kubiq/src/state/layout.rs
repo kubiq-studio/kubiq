@@ -102,10 +102,8 @@ pub const RADIAL_SEATS: usize = 10;
 
 /// The shape an arrangement is read at when nothing says otherwise: a screen, not a square.
 ///
-/// The arrangements that predate the layout spike ask for a square, because nothing told them the
-/// viewport is a rectangle, and they keep asking for one so their arithmetic is unchanged —
-/// [`Algo::target`] is what says which of the two an arrangement wants. Threading the *real*
-/// viewport down here is `G310`: no caller of [`Layout::auto`] has one to hand.
+/// [`View::aspect`] carries the shape of the real frame. This is what stands in for it until a
+/// paint has measured the frame, and what [`Layout::auto`] uses.
 pub const VIEW_ASPECT: f32 = 1.6;
 
 /// Where the `ix`-th delegate starts, as an offset from its parent card's top-left. One to a row,
@@ -478,6 +476,9 @@ pub struct Layout {
     tasks: HashMap<TaskId, (f32, f32)>,
     /// An agent's offset inside its task, or its absolute position when it has no task.
     agents: HashMap<AgentId, (f32, f32)>,
+    /// The container each offset in `agents` is measured from. The record can name another task
+    /// than this one: the host filed the card elsewhere, and the offset means nothing there.
+    homes: HashMap<AgentId, Option<TaskId>>,
     /// A delegate's offset inside the card that spawned it, by the id of the `Task` call that
     /// did. Nested rather than keyed on the pair, so a card's delegates can be looked up by the
     /// `&str` the conversation holds without building an owned key to ask.
@@ -1167,6 +1168,18 @@ impl Layout {
         card: (f32, f32),
         view: &View,
     ) {
+        // A card that the host filed under another task arrives in that task. Its old offset is
+        // from the corner of another container.
+        for agent in agents {
+            if self
+                .homes
+                .get(&agent.id)
+                .is_some_and(|home| *home != agent.task)
+            {
+                self.agents.remove(&agent.id);
+                self.homes.remove(&agent.id);
+            }
+        }
         let tidy = Self::auto_in(agents, tasks, algo, rings, card, view);
         let defs = units(agents, tasks);
         let placed = |layout: &Self, unit: &Unit| {
@@ -1176,12 +1189,9 @@ impl Layout {
         };
         if !defs.iter().any(|unit| placed(self, unit)) {
             // Nothing is on the canvas: the tidy arrangement is the arrangement.
-            for (task, origin) in tidy.tasks {
-                self.tasks.entry(task).or_insert(origin);
-            }
-            for (agent, offset) in tidy.agents {
-                self.agents.entry(agent).or_insert(offset);
-            }
+            self.tasks.extend(tidy.tasks);
+            self.agents.extend(tidy.agents);
+            self.homes.extend(tidy.homes);
             return;
         }
         let aspect = view.shape();
@@ -1510,8 +1520,7 @@ impl Layout {
             .task
             .map(|task| self.task_origin(task))
             .unwrap_or((0.0, 0.0));
-        self.agents
-            .insert(agent.id, (at.0 - origin.0, at.1 - origin.1));
+        self.file_agent(agent.id, agent.task, (at.0 - origin.0, at.1 - origin.1));
     }
 
     /// The box one card and its delegates are drawn in, where the card is now.
@@ -1583,6 +1592,13 @@ impl Layout {
 
     pub fn place_agent(&mut self, agent: AgentId, offset: (f32, f32)) {
         self.agents.insert(agent, offset);
+    }
+
+    /// Put a card at an offset inside a task, or at a point on the canvas for `None`. What a drop
+    /// into a container calls: the record names the new task only after the host confirms it.
+    pub fn file_agent(&mut self, agent: AgentId, task: Option<TaskId>, offset: (f32, f32)) {
+        self.agents.insert(agent, offset);
+        self.homes.insert(agent, task);
     }
 
     /// A delegate's offset inside its parent card, where it has been given one. `None` is a
@@ -1715,8 +1731,7 @@ impl Boxes {
 
 /// The same depth rows, folded to the shape of the screen rather than to a square.
 ///
-/// The wrap [`Algo::Packed`] uses aims at a square, because nothing told it the viewport is a
-/// rectangle. This one is told, by [`Algo::target`].
+/// `target` is the shape to fold to, width over height.
 fn stack_aspect(
     members: &[&WorkAgent],
     rings: &Rings,

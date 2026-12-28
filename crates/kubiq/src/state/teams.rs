@@ -931,7 +931,7 @@ impl TeamsView {
         let at = self.at_id(work, id)?;
         let origin = self.layout.task_origin(task);
         self.layout
-            .place_agent(id, (at.0 - origin.0, at.1 - origin.1));
+            .file_agent(id, Some(task), (at.0 - origin.0, at.1 - origin.1));
         Some((id, task))
     }
 

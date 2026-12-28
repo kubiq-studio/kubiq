@@ -193,7 +193,8 @@ the free room nearest its relatives (`Layout::place_new_in`), measured against w
 and not against a fresh tidy. When a ring grows, `TeamsView::make_room` pushes apart only what now
 overlaps, by the smallest move, and moves a whole session or project together where it can. Where
 nothing overlaps, nothing moves. After many arrivals the regions of two sessions can interlock.
-Their containers stay apart, and Rearrange gives each session its own region again.
+Their containers stay apart, and Rearrange gives each session its own region again. A card
+that the host files under another task, with no drag, takes a place in that task as an arrival does.
 
 **A connector does not cross an unrelated card.** It is the plain curve from parent to child where
 that is clear. Otherwise `state::route` leads it through the gaps between the blocks, and it can
