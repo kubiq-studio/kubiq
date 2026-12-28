@@ -766,7 +766,7 @@ impl AppState {
         let remembered = self
             .workbench
             .url_choice
-            .filter(|(_, until)| *until > std::time::Instant::now())
+            .filter(|(_, until)| *until > web_time::Instant::now())
             .map(|(target, _)| target);
         match remembered {
             Some(target) => self.open_url_in(&url, target, cx),
@@ -789,7 +789,7 @@ impl AppState {
         self.close_file_dialog(cx);
         if remember {
             self.workbench.url_choice =
-                Some((target, std::time::Instant::now() + BROWSER_REMEMBER));
+                Some((target, web_time::Instant::now() + BROWSER_REMEMBER));
         }
         self.open_url_in(&url, target, cx);
     }

@@ -122,7 +122,7 @@ pub struct MdView {
     reparse_at: Cell<u64>,
     /// Rows another writer just changed, and when — each drawn under a tint that fades out over
     /// [`FLASH`] (`D208`). Never the user's own edits: the host hands only the merge's other side.
-    flashes: Vec<(usize, std::time::Instant)>,
+    flashes: Vec<(usize, web_time::Instant)>,
     _watch_source: Subscription,
     _watch_edits: Subscription,
 }
@@ -618,7 +618,7 @@ impl MdView {
     /// Flash the rows holding `spans` — byte ranges of the current source another writer just
     /// changed (`D208`). Called after [`Self::resync`], so the rows are the new text's.
     pub fn flash(&mut self, spans: &[std::ops::Range<usize>], cx: &mut Context<Self>) {
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         for span in spans {
             let first = self.doc.block_at_or_before_offset(span.start);
             let last = self

@@ -135,7 +135,7 @@ pub(super) fn set_run_open(
     {
         with_tab(cx, key, |t| {
             t.excerpts_asked
-                .insert((cell.clone(), attempt), std::time::Instant::now())
+                .insert((cell.clone(), attempt), web_time::Instant::now())
         });
         this.runbook_open_excerpt(key, &cell, attempt, cx);
     }
@@ -257,7 +257,7 @@ pub(super) fn output_block(
                 if let Some((cell, attempt)) = &ask {
                     with_tab(cx, &k, |t| {
                         t.excerpts_asked
-                            .insert((cell.clone(), *attempt), std::time::Instant::now())
+                            .insert((cell.clone(), *attempt), web_time::Instant::now())
                     });
                     // Marks the box pending and asks, or notes that an old drone cannot answer.
                     this.runbook_open_excerpt(&k, cell, *attempt, cx);

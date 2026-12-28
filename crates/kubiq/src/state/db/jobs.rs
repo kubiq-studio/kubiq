@@ -6,7 +6,7 @@
 //! A reply for a job the list no longer holds, or output for a job that ended, is dropped.
 //! Nothing here is saved: a new window starts with an empty list.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use kubiq_db::pg::maintenance::PgNotice;
 use kubiq_proto::db::{DbFailure, DbFailureKind};

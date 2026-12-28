@@ -18,8 +18,12 @@ tracing = "0.1"
 httparse = "1"
 # `upstream_tls`: plain HTTP on the local port, TLS to the far one. The same rustls and the same
 # `aws-lc-rs` provider the interface's dialer uses, so there is one TLS stack in the build.
-rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12", "logging"] }
-rustls-native-certs = "0.8"
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "logging"] }
 webpki-roots = "1"
 # `pin`: the SHA-256 a pinned key is named by. The version `kubiq-proto` already pulls.
 sha2 = "0.11"
+
+# A browser build opens no socket. It compiles this crate and never calls the provider.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum"] }
+rustls-native-certs = "0.8"

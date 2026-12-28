@@ -16,7 +16,7 @@
 //! draft saves).
 
 use std::ops::Range;
-use std::time::Instant;
+use web_time::Instant;
 
 use gpui::{Entity, SharedString, Subscription};
 use gpui_component::input::{EditorState, TextDecorationCollection};

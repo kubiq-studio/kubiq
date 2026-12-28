@@ -350,6 +350,7 @@ fn channel(token: &str) -> Option<Arc<WebChannel>> {
 /// dialer's TLS), and its `aws-lc-rs` provider exposes exactly this — no new dependency, and no
 /// hand-rolled generator. A ULID would not do: the process's generator is monotonic by design,
 /// which is the opposite of what a secret wants.
+#[cfg(not(target_family = "wasm"))]
 pub(super) fn mint_token() -> Result<String, String> {
     let mut bytes = [0u8; 24];
     rustls::crypto::aws_lc_rs::default_provider()
@@ -361,6 +362,12 @@ pub(super) fn mint_token() -> Result<String, String> {
             msg
         })?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// A page cannot listen on a port, so there is no session to name.
+#[cfg(target_family = "wasm")]
+pub(super) fn mint_token() -> Result<String, String> {
+    Err("A browser build cannot open a web panel.".to_string())
 }
 
 fn start() -> Result<RunningServer, String> {

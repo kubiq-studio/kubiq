@@ -838,10 +838,10 @@ pub struct MarkState {
     pub spinning: bool,
     /// When the running spin is due to end. Moved forward by a spin asked for mid-spin, which is
     /// what the timer watching it re-reads rather than firing on the first deadline it was given.
-    pub until: Option<std::time::Instant>,
+    pub until: Option<web_time::Instant>,
     /// When the idle watch may next spin the mark, once the mark has been on screen that long.
     /// Set by the watch itself, to a fresh interval each time — see `app/mark.rs`.
-    pub idle_at: Option<std::time::Instant>,
+    pub idle_at: Option<web_time::Instant>,
     /// Whether the idle watch is already running. One per window, started the first time the mark
     /// is drawn and never stopped.
     pub idle_watch: bool,
@@ -1095,11 +1095,11 @@ pub struct WorkbenchState {
     pub file_dialog: Option<FileDialog>,
     /// Until when a folder move skips its confirmation, from the dialog's checkbox. In memory and
     /// per window: ten minutes is not a preference, and there is nothing to migrate.
-    pub move_unasked_until: Option<std::time::Instant>,
+    pub move_unasked_until: Option<web_time::Instant>,
     /// Which browser a followed web link opens in without asking, and until when — the answer
     /// given to `FileDialog::OpenUrl` with its box ticked. In memory and per window, like
     /// `move_unasked_until`.
-    pub url_choice: Option<(UrlTarget, std::time::Instant)>,
+    pub url_choice: Option<(UrlTarget, web_time::Instant)>,
     /// The rename and delete questions' own checkbox — carry `FileDialog::Rename`'s or
     /// `FileDialog::Remove`'s `related` files along, default checked. Reset to `true` every time
     /// one of those two dialogs opens, which is what "default checked" means for a value that

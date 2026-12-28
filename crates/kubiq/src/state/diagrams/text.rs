@@ -303,7 +303,7 @@ mod tests {
         let colours = super::super::DiagramColours::of(&colours);
         for label in [words.join(" "), "abcdefg".repeat(8_000)] {
             let source = format!("flowchart TD\n  A[\"{label}\"] --> B\n");
-            let started = std::time::Instant::now();
+            let started = web_time::Instant::now();
             super::super::render(&source, &colours).expect("a picture");
             let took = started.elapsed();
             println!("{} bytes: {took:?}", source.len());

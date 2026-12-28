@@ -8,7 +8,8 @@
 //! Everything else in here is this window's: whether the list is on screen, whether the bell is
 //! mid-flash, and the half-made mute rule the picker is collecting.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use kubiq_proto::notifications::{KubiqLink, Level, MuteScope, Notifications};
 

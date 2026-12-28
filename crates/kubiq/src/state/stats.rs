@@ -260,8 +260,8 @@ impl StatsState {
 
 /// The clock the screen dates things by: Unix milliseconds, read on the interface's own machine.
 pub fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as i64)
         .unwrap_or(0)
 }

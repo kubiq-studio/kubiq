@@ -19,7 +19,14 @@ use std::sync::Mutex;
 pub const MONO_FONT: &str = "Menlo";
 #[cfg(target_os = "windows")]
 pub const MONO_FONT: &str = "Cascadia Mono";
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+/// A page has no system font, so it serves this one.
+#[cfg(target_family = "wasm")]
+pub const MONO_FONT: &str = "JetBrains Mono";
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_family = "wasm"
+)))]
 pub const MONO_FONT: &str = "DejaVu Sans Mono";
 
 /// The proportional family the block-list markdown view (`ui/mdview/`) sets a document in: the
@@ -1505,8 +1512,8 @@ impl CustomTheme {
 pub fn new_custom_id() -> String {
     use std::sync::atomic::{AtomicU32, Ordering};
     static COUNTER: AtomicU32 = AtomicU32::new(0);
-    let millis = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let millis = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|since| since.as_millis())
         .unwrap_or(0);
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);

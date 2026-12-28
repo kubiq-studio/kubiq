@@ -527,7 +527,7 @@ kubiq.sink.ui({
 mod engine {
     use std::cell::RefCell;
     use std::rc::Rc;
-    use std::time::Instant;
+    use web_time::Instant;
 
     use rquickjs::function::{Opt, Rest};
     use rquickjs::{Context, Ctx, Function, Object, Runtime, Value};
@@ -1150,7 +1150,7 @@ mod front {
         dialect: Dialect,
         options: &OxcOptions,
     ) -> SyntaxReport {
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let mut errors = Vec::new();
         let mut lines_checked = source.lines().count();
 
@@ -1345,7 +1345,8 @@ pub fn eval(_run: Run) -> ScriptOutcome {
 #[cfg(feature = "quickjs")]
 fn run_isolated(run: Run, block_ms: u64, total_ms: u64) -> ScriptOutcome {
     use std::sync::mpsc::{RecvTimeoutError, channel};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    use web_time::Instant;
 
     let started = Instant::now();
     let (sender, receiver) = channel();

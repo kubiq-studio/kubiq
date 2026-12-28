@@ -2,6 +2,7 @@
 
 /// The component library colours only the types of a `.tsx` file, because its query lacks what JavaScript has.
 /// The one of `.ts` has it, and the two grammars differ in the tags alone.
+#[cfg(not(target_family = "wasm"))]
 pub fn colour_tsx() {
     const TAGS: &str = r#"
 (jsx_opening_element name: (identifier) @tag)
@@ -17,3 +18,7 @@ pub fn colour_tsx() {
         all.register("tsx", &tsx);
     }
 }
+
+/// A browser build has no grammar to add tags to.
+#[cfg(target_family = "wasm")]
+pub fn colour_tsx() {}

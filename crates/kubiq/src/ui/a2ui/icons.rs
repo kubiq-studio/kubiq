@@ -27,9 +27,22 @@ pub fn icon(name: &str) -> Option<Icon> {
     if crate::ui::kit::icons::bytes(&path).is_some() {
         return Some(Icon::default().path(path));
     }
-    let file = gpui_kit_assets::AllAssets::get(&path)
+    library_icon(name, &path)
+}
+
+/// An icon of the component library, under the name it has now.
+#[cfg(not(target_family = "wasm"))]
+fn library_icon(name: &str, path: &str) -> Option<Icon> {
+    let file = gpui_kit_assets::AllAssets::get(path)
         .or_else(|| gpui_kit_assets::AllAssets::get(&format!("icons/{}.svg", renamed(name)?)))?;
     Some(Icon::default().data(&file.data))
+}
+
+/// The library does not embed its icons in a browser build. The path is drawn when the page serves it.
+#[cfg(target_family = "wasm")]
+fn library_icon(name: &str, path: &str) -> Option<Icon> {
+    let path = renamed(name).map_or_else(|| path.to_string(), |name| format!("icons/{name}.svg"));
+    Some(Icon::default().path(path))
 }
 
 /// The name an icon has now, for one the Lucide set renamed. Programs and models still write the

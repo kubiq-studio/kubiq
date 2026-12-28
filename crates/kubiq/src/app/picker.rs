@@ -714,8 +714,8 @@ impl AppState {
         bytes: Vec<u8>,
         format: gpui::ImageFormat,
     ) -> (String, u64) {
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let stamp = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .map(|since| since.as_millis())
             .unwrap_or_default();
         let (format, bytes) = clipboard::pasted_image_bytes(format, bytes);

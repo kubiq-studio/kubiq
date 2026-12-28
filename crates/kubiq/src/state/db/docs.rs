@@ -12,7 +12,7 @@
 //! `render`, the SQL tab's pattern.
 
 use std::collections::BTreeSet;
-use std::time::Instant;
+use web_time::Instant;
 
 use gpui::{Entity, Subscription};
 use gpui_component::input::{EditorState, InputState};

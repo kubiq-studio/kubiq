@@ -123,7 +123,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let running = self.notifications.flash_until.is_some();
-        self.notifications.flash_until = Some(std::time::Instant::now() + FLASH);
+        self.notifications.flash_until = Some(web_time::Instant::now() + FLASH);
         self.notifications.flash_level = Some(level);
         self.notifications.flash_link = link;
         self.notifications.flash_on = true;
@@ -141,7 +141,7 @@ impl AppState {
                     let done = this
                         .notifications
                         .flash_until
-                        .is_none_or(|until| std::time::Instant::now() >= until);
+                        .is_none_or(|until| web_time::Instant::now() >= until);
                     if done {
                         this.clear_flash();
                     } else {

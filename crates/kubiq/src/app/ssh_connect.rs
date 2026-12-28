@@ -856,7 +856,7 @@ pub fn check_host(
     profile: &SshProfile,
     config_root: Option<&str>,
 ) -> Result<HostCheck, ConnectFailure> {
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let (output, status, _stderr) =
         run_ssh_command_capturing(profile, config_root, &check_command())?;
     let elapsed_ms = started.elapsed().as_millis() as u64;
@@ -1008,9 +1008,9 @@ impl Watchdog {
         thread::Builder::new()
             .name("kubiq-ssh-watchdog".to_string())
             .spawn(move || {
-                let deadline = std::time::Instant::now()
+                let deadline = web_time::Instant::now()
                     + std::time::Duration::from_secs(HANDSHAKE_TIMEOUT_SECS);
-                while std::time::Instant::now() < deadline {
+                while web_time::Instant::now() < deadline {
                     if *watching.lock().unwrap_or_else(|held| held.into_inner()) {
                         return;
                     }
@@ -1032,6 +1032,7 @@ impl Watchdog {
 
 /// Ending a child from a thread that does not own it.
 struct Killer {
+    #[cfg_attr(target_family = "wasm", expect(dead_code))]
     pid: u32,
 }
 
@@ -1039,6 +1040,10 @@ impl Killer {
     fn of(child: &Child) -> Self {
         Self { pid: child.id() }
     }
+
+    /// A page starts no `ssh`, so there is no child to end.
+    #[cfg(target_family = "wasm")]
+    fn kill(&self) {}
 
     #[cfg(unix)]
     fn kill(&self) {

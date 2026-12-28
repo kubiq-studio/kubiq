@@ -1,6 +1,6 @@
 //! What a page becomes, what the engine never does, and how much a hostile page can use.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use super::*;
 

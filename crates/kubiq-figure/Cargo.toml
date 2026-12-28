@@ -18,6 +18,8 @@ elk = ["draw", "dep:elkrs"]
 [dependencies]
 kubiq-archify = { path = "../kubiq-archify" }
 serde = { version = "1.0", features = ["derive"] }
+# `Instant`: the one of `std` on a native target, the clock of the page in a browser.
+web-time = "1"
 # The order of the nodes and of the series is the order that the agent wrote.
 serde_json = { version = "1", features = ["preserve_order"] }
 # The reader of Excalidraw and draw.io. A small leaf, with an XML reader and an inflater.

@@ -6,7 +6,8 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use crate::state::a2ui::action::Fired;
 use crate::state::a2ui::live::{Host, Live};

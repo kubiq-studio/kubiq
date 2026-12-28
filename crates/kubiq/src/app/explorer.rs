@@ -1255,7 +1255,7 @@ impl AppState {
         let unasked = self
             .workbench
             .move_unasked_until
-            .is_some_and(|until| until > std::time::Instant::now());
+            .is_some_and(|until| until > web_time::Instant::now());
         if is_dir && !unasked {
             self.workbench.file_dialog = Some(FileDialog::Move { path, into });
             cx.notify();
@@ -1584,7 +1584,7 @@ impl AppState {
     pub fn toggle_move_unasked(&mut self, cx: &mut Context<Self>) {
         self.workbench.move_unasked_until = match self.workbench.move_unasked_until {
             Some(_) => None,
-            None => Some(std::time::Instant::now() + MOVE_UNASKED),
+            None => Some(web_time::Instant::now() + MOVE_UNASKED),
         };
         cx.notify();
     }

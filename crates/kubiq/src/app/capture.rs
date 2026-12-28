@@ -33,7 +33,7 @@
 
 #[cfg(not(feature = "gpui-fast"))]
 use std::rc::Rc;
-use std::time::Instant;
+use web_time::Instant;
 
 use image::RgbaImage;
 
@@ -380,6 +380,12 @@ async fn decode_window_png(
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 fn frame_rgba(frame: &zed_scap::frame::Frame) -> Option<(Vec<u8>, u32, u32)> {
     scap_rgba(frame)
+}
+
+/// A page is offered no display, so no frame arrives.
+#[cfg(target_family = "wasm")]
+fn frame_rgba<T>(_: &T) -> Option<(Vec<u8>, u32, u32)> {
+    None
 }
 
 /// A `CVImageBuffer` (a `CVPixelBuffer`, the same type) as RGBA. ScreenCaptureKit is

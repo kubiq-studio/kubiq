@@ -9,7 +9,8 @@
 //! query item tab the dock restored gets its SQL tab there too (`ensure_query_tabs`), and a store
 //! file's text is read from the query store.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use gpui_component::highlighter::{Diagnostic, DiagnosticSeverity};
 use gpui_component::input::{EditorState, InputEvent, RopeExt as _, TextDecoration};

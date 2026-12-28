@@ -1,5 +1,39 @@
 use anyhow::Result;
 
+/// The stand-in for `arboard` in a browser build: text kept inside the page.
+///
+/// The clipboard of a browser answers asynchronously and only inside a gesture, which this
+/// synchronous interface cannot wait for. So copy and paste work between the terminals of one page.
+#[cfg(target_family = "wasm")]
+mod arboard {
+    use anyhow::Result;
+    use parking_lot::Mutex;
+
+    static TEXT: Mutex<String> = Mutex::new(String::new());
+
+    pub struct Clipboard;
+
+    impl Clipboard {
+        pub fn new() -> Result<Self> {
+            Ok(Self)
+        }
+
+        pub fn set_text(&mut self, text: &str) -> Result<()> {
+            *TEXT.lock() = text.to_string();
+            Ok(())
+        }
+
+        pub fn get_text(&mut self) -> Result<String> {
+            Ok(TEXT.lock().clone())
+        }
+
+        pub fn clear(&mut self) -> Result<()> {
+            TEXT.lock().clear();
+            Ok(())
+        }
+    }
+}
+
 /// Clipboard wrapper for terminal copy/paste operations.
 ///
 /// Provides a simple interface to interact with the system clipboard,

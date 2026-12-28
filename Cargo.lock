@@ -4407,6 +4407,7 @@ dependencies = [
  "parking_lot",
  "ropey 1.6.1",
  "tracing",
+ "web-time",
 ]
 
 [[package]]
@@ -6248,6 +6249,7 @@ dependencies = [
  "ureq 3.4.2",
  "usvg 0.46.0",
  "uuid",
+ "web-time",
  "webview2-com",
  "windows-capture",
  "windows-core 0.62.2",
@@ -6388,6 +6390,7 @@ dependencies = [
  "kubiq-draw",
  "serde",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]
@@ -6523,6 +6526,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ulid",
+ "web-time",
 ]
 
 [[package]]
@@ -12057,6 +12061,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4f66ca1f7aca2474dc10c942eb22feffc897735f54cd1db90138c2fddb490987"
 dependencies = [
  "bstr",
+ "web-time",
 ]
 
 [[package]]

@@ -19,7 +19,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::SystemTime;
+use web_time::SystemTime;
 
 use parking_lot::Mutex;
 
@@ -176,6 +176,11 @@ impl HostEnd {
     /// The host's run loop reads here. Blocks; ends when the hub and every client have gone.
     pub fn recv(&self) -> Result<FromClient, flume::RecvError> {
         self.inbox.recv()
+    }
+
+    /// The same for a host end that has no thread to block: a page, where a socket pump drains it.
+    pub async fn recv_async(&self) -> Result<FromClient, flume::RecvError> {
+        self.inbox.recv_async().await
     }
 
     /// The same, giving up after `wait`. The host uses this when it has work of its own due — a
@@ -488,6 +493,8 @@ impl Write for PaneInput {
 ///
 /// Reads block, because the emulator reads on a thread of its own. Dropping the matching sender is
 /// how a pane is told its harness is done — the read returns end of stream.
+///
+/// A page has one thread, so there a read with nothing to give answers `WouldBlock` instead.
 pub struct PaneOutput {
     chunks: flume::Receiver<Vec<u8>>,
     /// What is left of the chunk a previous read could not finish.
@@ -515,12 +522,20 @@ impl Read for PaneOutput {
         }
         // An empty chunk must not read as end of stream, so wait for one with bytes in it.
         while self.at >= self.pending.len() {
-            match self.chunks.recv() {
-                Ok(chunk) => {
+            #[cfg(not(target_family = "wasm"))]
+            let next = self.chunks.recv().ok();
+            #[cfg(target_family = "wasm")]
+            let next = match self.chunks.try_recv() {
+                Ok(chunk) => Some(chunk),
+                Err(flume::TryRecvError::Empty) => return Err(io::ErrorKind::WouldBlock.into()),
+                Err(flume::TryRecvError::Disconnected) => None,
+            };
+            match next {
+                Some(chunk) => {
                     self.pending = chunk;
                     self.at = 0;
                 }
-                Err(_) => return Ok(0),
+                None => return Ok(0),
             }
         }
         let n = buf.len().min(self.pending.len() - self.at);

@@ -10,7 +10,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Instant;
+use web_time::Instant;
 
 use kubiq_http::edit::{self, Edit, Field};
 use kubiq_http::model::{Auth, Body, Environment, Example, Request, SavedResponse};

@@ -375,8 +375,8 @@ impl AppState {
             .conn
             .and_then(|c| db.connection(c))
             .map(|c| c.config.name.clone());
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let now = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let text = tab.document(name, now);
         let file = tab.file_name();

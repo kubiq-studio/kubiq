@@ -238,7 +238,7 @@ pub enum PresentationAsk {
     /// The shortcut, or the row of the page's own menu.
     Toggle,
     /// Escape was pressed at this time. The page gets the key too.
-    Escape(std::time::Instant),
+    Escape(web_time::Instant),
 }
 
 /// The tabs that fill their window now, for the row of the page's own menu. The menu opens from a
@@ -304,7 +304,7 @@ const NEWTAB_BURST: usize = 3;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 fn newtab_allowed(
     url: &str,
-    recent: &std::sync::Mutex<std::collections::VecDeque<std::time::Instant>>,
+    recent: &std::sync::Mutex<std::collections::VecDeque<web_time::Instant>>,
 ) -> bool {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return false;
@@ -312,7 +312,7 @@ fn newtab_allowed(
     let Ok(mut recent) = recent.lock() else {
         return false;
     };
-    let now = std::time::Instant::now();
+    let now = web_time::Instant::now();
     while recent
         .front()
         .is_some_and(|at| now.duration_since(*at) > std::time::Duration::from_secs(1))
@@ -1628,7 +1628,7 @@ mod presentation {
         let escape = code == u32::from(VK_ESCAPE) && !alt && !shift && first;
         escape.then(|| {
             (
-                Some(PresentationAsk::Escape(std::time::Instant::now())),
+                Some(PresentationAsk::Escape(web_time::Instant::now())),
                 false,
             )
         })
@@ -1753,7 +1753,7 @@ mod presentation {
         }
         (code == ESCAPE && held.is_empty() && !repeat).then(|| {
             (
-                Some(PresentationAsk::Escape(std::time::Instant::now())),
+                Some(PresentationAsk::Escape(web_time::Instant::now())),
                 false,
             )
         })
@@ -1941,7 +1941,7 @@ mod presentation {
         #[test]
         fn one_event_seen_twice_counts_once() {
             let escape = (
-                Some(PresentationAsk::Escape(std::time::Instant::now())),
+                Some(PresentationAsk::Escape(web_time::Instant::now())),
                 false,
             );
             assert_eq!(once(escape, 12.5, 0.0), escape);

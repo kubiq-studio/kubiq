@@ -598,6 +598,21 @@ fence caps that shape a document written here.
 cited as if they were part of this tree — the documentation linter treats a path under `refs/` as
 external precisely so nobody mistakes one for a claim about Kubiq.
 
+## The browser target
+
+`crates/kubiq` and each crate that it depends on compile for `wasm32-unknown-unknown` (`D343`). No binary
+of this workspace uses that target. These rules keep it possible:
+
+- **Read the clock through `web_time`** in the interface, in `kubiq-proto` and in an engine that the
+  interface calls. `web_time` is `std::time` itself on a native target. In a browser, `Instant::now()` of
+  `std` compiles and panics.
+- **Put a dependency with C code under `[target.'cfg(not(target_family = "wasm"))'.dependencies]`.** Examples
+  are the grammars of the component library and `aws-lc-rs`.
+- **Never block the interface thread on a channel.** A page has one thread. `HostEnd::recv_async` and
+  `PaneOutput` have a form that does not block.
+- **Gate with `target_family = "wasm"`.** A feature that a page cannot have answers with an error or with
+  nothing.
+
 ## Rationale
 
 **Why a workspace rather than one crate?** Because `agent-manager` has a life outside Kubiq: it ships
