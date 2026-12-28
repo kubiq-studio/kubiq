@@ -22,15 +22,18 @@
 //! canvas, which nothing outside this window has an opinion about; which task that card *serves* is
 //! written down, so a drop answers the pair and the caller sends `AssignAgent`.
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use kubiq_proto::ids::{ProjectId, SessionId, TaskId};
+use kubiq_proto::messages::AgentReach;
 use kubiq_proto::work::{AgentId, Bucket, TaskRecord, WorkAgent};
 
 use super::conversation::SubagentTab;
+use super::layout::{CARD_GAP_X, LAYOUT_MARGIN, TASK_GAP, card_box, card_lead};
 use super::work::WorkProjection;
 
 pub use super::layout::{
@@ -132,6 +135,16 @@ pub fn window_work(
     (merged, owner)
 }
 
+/// One line between two agent cards. The canvas reads both ends off the cards on each frame, so a
+/// dragged card or fence takes its end with it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Tie {
+    pub from: AgentId,
+    pub to: AgentId,
+    /// Drawn dashed: `from` did not start `to`, it holds a lease to message it.
+    pub leased: bool,
+}
+
 /// What a card says it is doing — the *shared* vocabulary, not one of this mode's own.
 ///
 /// **An agent and a delegate say the same things now.** They used to have an enum each, and the
@@ -144,11 +157,11 @@ pub use super::status::{Doing, Lifecycle, Status, agent_status, delegate_status}
 /// of an agent's delegates are all selectable, and the three answer the same questions at
 /// different scales.
 ///
-/// **A delegate is not an agent.** The host reports no `WorkAgent` for one — `parent` is always
-/// `None` on the wire — so a subagent is named by the conversation it spoke in plus the id of the
-/// `Task` call that spawned it, and every reader that wants "which workspace is this about"
-/// answers it through [`TeamsView::agent_in_focus`]. That id is a `String`, which is why this is
-/// `Clone` and not `Copy`.
+/// **A delegate is not an agent.** The host reports no `WorkAgent` for one — a record with a
+/// `parent` is an agent that another agent started — so a subagent is named by the conversation it
+/// spoke in plus the id of the `Task` call that spawned it, and every reader that wants "which
+/// workspace is this about" answers it through [`TeamsView::agent_in_focus`]. That id is a
+/// `String`, which is why this is `Clone` and not `Copy`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum TeamsSelection {
     Session(SessionId),
@@ -225,6 +238,14 @@ pub struct TeamsCarry {
 }
 
 pub struct TeamsView {
+    /// Which span this view draws. It is fixed when the view is built: a window has one view for
+    /// [`TeamsSpan::Window`], and each project has one of its own.
+    span: TeamsSpan,
+    /// The cards that the last [`Self::seat_overall`] knew, and whether each was an overall agent.
+    seated: HashSet<(AgentId, bool)>,
+    /// The overall agents that the user moved. They stay where they are until a relayout.
+    moved: HashSet<AgentId>,
+
     /// Where the work is drawn. Thrown away and recomputed whole by `relayout`, and topped up one
     /// arriving card at a time by `Layout::place_new_in`.
     pub layout: Layout,
@@ -306,6 +327,9 @@ pub struct TeamsView {
 impl Default for TeamsView {
     fn default() -> Self {
         Self {
+            span: TeamsSpan::Project,
+            seated: HashSet::new(),
+            moved: HashSet::new(),
             layout: Layout::default(),
             algo: Algo::default(),
             sessions: Vec::new(),
@@ -341,18 +365,41 @@ pub const FIT_PAD: f32 = 28.0;
 pub const FIT_MAX: f32 = 1.0;
 
 impl TeamsView {
+    /// The window's own view, over every project that it holds.
+    pub fn over_window() -> Self {
+        Self {
+            span: TeamsSpan::Window,
+            ..Self::default()
+        }
+    }
+
+    /// Whether this card is an overall agent: one that sees every open project, on the canvas that
+    /// draws every open project. It is in no fence and stands above all of them, whatever task or
+    /// session it has. In [`TeamsSpan::Project`] it is an ordinary card.
+    pub fn overall(&self, agent: &WorkAgent) -> bool {
+        self.span == TeamsSpan::Window && agent.control.reach == AgentReach::Kubiq
+    }
+
     /// Where a card is drawn, on the canvas at 100% zoom. The layout alone answers this, which is
     /// why it is the one reader that needs no projection.
     pub fn at(&self, agent: &WorkAgent) -> (f32, f32) {
+        if self.overall(agent) {
+            return self.layout.offset(agent.id);
+        }
         self.layout.at(agent)
     }
 
     pub fn at_id(&self, work: &WorkProjection, id: AgentId) -> Option<(f32, f32)> {
-        work.agent(id).map(|agent| self.layout.at(agent))
+        work.agent(id).map(|agent| self.at(agent))
     }
 
     /// Put a card at a point on the canvas, whatever frame it hangs off.
     pub fn place(&mut self, work: &WorkProjection, id: AgentId, at: (f32, f32)) {
+        if work.agent(id).is_some_and(|agent| self.overall(agent)) {
+            self.moved.insert(id);
+            self.layout.place_agent(id, at);
+            return;
+        }
         let origin = work
             .agent(id)
             .and_then(|agent| agent.task)
@@ -366,13 +413,130 @@ impl TeamsView {
     /// for the frame the canvas is drawn in.
     pub fn relayout(&mut self, work: &WorkProjection) {
         self.layout = Layout::auto_in(
-            &work.agents,
+            &self.packed(work),
             &work.tasks,
             self.algo,
             &self.ring_counts(),
             (CARD_WIDTH, TEAMS_CARD_HEIGHT),
             &self.view(),
         );
+        self.seated.clear();
+        self.moved.clear();
+        self.seat_overall(work);
+    }
+
+    /// The cards that the arrangement packs: all of them, less the overall agents.
+    fn packed<'a>(&self, work: &'a WorkProjection) -> Cow<'a, [WorkAgent]> {
+        if !work.agents.iter().any(|agent| self.overall(agent)) {
+            return Cow::Borrowed(&work.agents);
+        }
+        let packed = work.agents.iter().filter(|agent| !self.overall(agent));
+        Cow::Owned(packed.cloned().collect())
+    }
+
+    /// Put the overall agents in one row above every fence, centred on the fences.
+    ///
+    /// It runs after the arrangement and moves nothing that the arrangement placed. It does
+    /// nothing until a card arrives, so a card or a fence that the user drags does not pull the
+    /// row along. Cards usually arrive one at a time, and an overall agent can be the first of
+    /// them, so the row follows the fences until the user moves it.
+    ///
+    /// The row ends up above the canvas origin, and [`Self::fit`] brings it into the frame.
+    fn seat_overall(&mut self, work: &WorkProjection) {
+        if self.span != TeamsSpan::Window {
+            return;
+        }
+        let mut arrived = false;
+        for agent in &work.agents {
+            let key = (agent.id, self.overall(agent));
+            arrived |= self.seated.insert(key);
+        }
+        if !arrived {
+            return;
+        }
+
+        let (rings, ring) = (self.ring_counts(), self.algo.ring());
+        let card = (CARD_WIDTH, TEAMS_CARD_HEIGHT);
+        let row: Vec<(AgentId, _, _)> = work
+            .agents
+            .iter()
+            .filter(|agent| self.overall(agent) && !self.moved.contains(&agent.id))
+            .map(|agent| {
+                (
+                    agent.id,
+                    card_box(agent.id, &rings, ring, card),
+                    card_lead(agent.id, &rings, ring, card),
+                )
+            })
+            .collect();
+        if row.is_empty() {
+            return;
+        }
+        let wide = row.iter().map(|(_, size, _)| size.0).sum::<f32>()
+            + CARD_GAP_X * (row.len() - 1) as f32;
+        let tall = row.iter().map(|(_, size, _)| size.1).fold(0.0, f32::max);
+
+        // Every fence, the ones that a filter hides included: a filter does not move a card.
+        let (mut left, mut top, mut right) = (f32::MAX, f32::MAX, f32::MIN);
+        for agent in work.agents.iter().filter(|agent| !self.overall(agent)) {
+            let (x0, y0, x1, _) = self.card_bounds(agent.id, self.at(agent));
+            let label = match agent.task {
+                Some(task) if work.task(task).is_some() => GROUP_LABEL,
+                _ => 0.0,
+            };
+            left = left.min(x0 - RING_PAD);
+            top = top.min(y0 - RING_PAD - label);
+            right = right.max(x1 + RING_PAD);
+        }
+        let (mut x, bottom) = if left <= right {
+            ((left + right - wide) / 2.0, top - TASK_GAP)
+        } else {
+            (LAYOUT_MARGIN, LAYOUT_MARGIN + tall)
+        };
+
+        for (id, size, lead) in row {
+            self.layout
+                .place_agent(id, (x + lead.0, bottom - size.1 + lead.1));
+            x += size.0 + CARD_GAP_X;
+        }
+    }
+
+    /// The lines between the cards that are drawn, at `now` in Unix milliseconds.
+    ///
+    /// A solid line goes from each agent to each one that it started, whatever project either is
+    /// in. A dashed line goes from an overall agent to each agent that it holds a lease to message
+    /// and did not start. An agent that it only sees has no line: then every card would have one.
+    /// A line needs both cards on the canvas.
+    pub fn ties(&self, work: &WorkProjection, now: i64) -> Vec<Tie> {
+        let drawn = |id: AgentId| work.agent(id).filter(|agent| self.visible(agent));
+        let mut ties: Vec<Tie> = work
+            .agents
+            .iter()
+            .filter(|agent| self.visible(agent))
+            .filter_map(|agent| {
+                Some(Tie {
+                    from: drawn(agent.parent?)?.id,
+                    to: agent.id,
+                    leased: false,
+                })
+            })
+            .collect();
+        for from in work.agents.iter().filter(|agent| self.overall(agent)) {
+            for lease in &from.control.leases {
+                let Some(to) = lease.to.filter(|_| lease.until > now).and_then(drawn) else {
+                    continue;
+                };
+                let tie = Tie {
+                    from: from.id,
+                    to: to.id,
+                    leased: true,
+                };
+                if to.id != from.id && to.parent != Some(from.id) && !ties.contains(&tie) {
+                    ties.push(tie);
+                }
+            }
+        }
+        ties
     }
 
     /// Choose an arrangement and lay the graph out in it at once — picking one *is* asking for it,
@@ -394,13 +558,14 @@ impl TeamsView {
             projects: Some(&self.projects),
         };
         self.layout.place_new_in(
-            &work.agents,
+            &self.packed(work),
             &work.tasks,
             self.algo,
             &rings,
             (CARD_WIDTH, TEAMS_CARD_HEIGHT),
             &view,
         );
+        self.seat_overall(work);
     }
 
     /// Give the rings and the containers that grew their room back, and answer whether anything
@@ -413,14 +578,20 @@ impl TeamsView {
             aspect: self.aspect(),
             projects: Some(&self.projects),
         };
-        self.layout.make_room(
-            &work.agents,
+        let moved = self.layout.make_room(
+            &self.packed(work),
             &work.tasks,
             self.algo,
             &rings,
             (CARD_WIDTH, TEAMS_CARD_HEIGHT),
             &view,
-        )
+        );
+        // The row of the overall agents stands above the fences where they are now.
+        if moved {
+            self.seated.clear();
+            self.seat_overall(work);
+        }
+        moved
     }
 
     /// The shape of the frame the canvas is drawn in, width over height. [`VIEW_ASPECT`] until a
@@ -555,7 +726,7 @@ impl TeamsView {
         }
         work.agents
             .iter()
-            .filter(|agent| self.visible(agent))
+            .filter(|agent| self.visible(agent) && !self.overall(agent))
             .filter(|agent| match agent.task {
                 None => true,
                 Some(task) => !work.tasks.iter().any(|record| record.id == task),
@@ -577,10 +748,9 @@ impl TeamsView {
         work.tasks
             .iter()
             .filter_map(|task| {
-                let owner = work
-                    .agents
-                    .iter()
-                    .find(|agent| agent.task == Some(task.id) && self.visible(agent))?;
+                let owner = work.agents.iter().find(|agent| {
+                    agent.task == Some(task.id) && self.visible(agent) && !self.overall(agent)
+                })?;
                 Some((task.id, owner.id))
             })
             .collect()
@@ -637,10 +807,11 @@ impl TeamsView {
     }
 
     /// Whether a card is drawn at all, given the filters. An empty list is no filter: `sessions`
-    /// empty is every session.
+    /// empty is every session. No filter hides an overall agent.
     pub fn visible(&self, agent: &WorkAgent) -> bool {
-        self.showing(agent.activity.bucket())
-            && (self.sessions.is_empty() || self.sessions.contains(&agent.session))
+        self.overall(agent)
+            || self.showing(agent.activity.bucket())
+                && (self.sessions.is_empty() || self.sessions.contains(&agent.session))
     }
 
     /// The tasks the strip lists: every task in the session, or the ones the selected agent has a
@@ -875,8 +1046,10 @@ impl TeamsView {
                 self.place(work, id, at);
                 // Which container the pointer is over decides what a drop means, and is what the
                 // canvas lights up while the card is in the air.
+                // An overall agent is in no container, so none is offered to it.
                 let over = self
                     .task_at(work, id, at)
+                    .filter(|_| !work.agent(id).is_some_and(|agent| self.overall(agent)))
                     .filter(|task| eligible.is_none_or(|open| open.contains(task)));
                 if let Some(carry) = self.carry.as_mut() {
                     carry.over = over;
@@ -969,7 +1142,8 @@ impl TeamsView {
         let mut members = work
             .agents
             .iter()
-            .filter(|a| a.task == Some(task) && Some(a.id) != skip && self.visible(a))
+            .filter(|a| a.task == Some(task) && Some(a.id) != skip)
+            .filter(|a| self.visible(a) && !self.overall(a))
             .peekable();
         members.peek()?;
 
@@ -1065,6 +1239,7 @@ mod tests {
             debug_dump: None,
             run_dir: None,
             config_dir: None,
+            control: Default::default(),
             thread: Vec::new(),
         }
     }

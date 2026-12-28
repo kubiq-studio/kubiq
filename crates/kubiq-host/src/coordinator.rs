@@ -34,6 +34,9 @@ use kubiq_proto::stats::{HostStats, UsageRow};
 use kubiq_proto::tools::{ListedTool, ToolDef, ToolOrigin, ToolRun};
 use kubiq_proto::work::{Activity, AgentId, WorkAgent, WorkSession};
 
+mod crew;
+mod cross;
+
 use crate::agent::{Agents, ConverseOptions, PendingLogin};
 use crate::assist::{self, Assist, providers::Providers};
 use crate::catalog::Catalog;
@@ -527,6 +530,27 @@ struct Coordinator {
         flume::Sender<crate::mcp::WorkspaceAsk>,
         flume::Receiver<crate::mcp::WorkspaceAsk>,
     ),
+    /// The `kubiq-agents` tools' asks, drained by [`Self::collect_agents_asks`].
+    agents_asks: (
+        flume::Sender<crate::mcp::AgentsAsk>,
+        flume::Receiver<crate::mcp::AgentsAsk>,
+    ),
+    /// The projects each window holds, from [`Message::ProjectsHeld`].
+    held_projects: HashMap<ClientId, Vec<ProjectId>>,
+    /// The session of each window and the saved remotes that serve its projects, from the same
+    /// message. What the host needs to start an agent for the window (`D327`).
+    window_facts: HashMap<ClientId, (SessionId, Vec<(ProjectId, String)>)>,
+    /// The projects that the user let an agent open or create, until the window has them (`D328`).
+    proposed: Vec<cross::Proposed>,
+    /// The reads for the Info panel that run now, one for each agent (`D335`).
+    inspections: HashMap<AgentId, std::thread::JoinHandle<()>>,
+    /// What runs the calls that the user accepted for another project.
+    cross: crate::mcp::CrossReach,
+    /// What each conversation does now ([`crate::digest`]), from its first launch in this run
+    /// until it ends. It outlives the process, so an unloaded conversation still answers.
+    digests: HashMap<AgentId, crate::digest::Shared>,
+    /// The agents that work with other agents: lineage, inboxes and approvals.
+    crew: crate::crew::Crew,
     /// The spaces of the windows, an engine each (`D312`).
     spaces: crate::spaces::Spaces,
     /// What the spaces ask of the catalogue, drained by [`Self::collect_spaces_asks`] every turn of
@@ -755,6 +779,9 @@ struct PendingConversation {
     /// [`ConverseOptions::system_prompt`] on every launch. Persisted on the conversation row and
     /// the history track, so a revive or a resume places it again.
     system_prompt: Option<kubiq_proto::messages::SystemPromptPick>,
+    /// What goes after the first message, once: the prompt of a definition whose harness takes no
+    /// system prompt. Only an agent that the host started has one.
+    opening: Option<String>,
 }
 
 /// The library's form of a system prompt pick.
@@ -1466,6 +1493,9 @@ impl Coordinator {
         );
         // The agents' workspace tools reach the run loop through this channel (D252).
         let workspace_asks = flume::unbounded();
+        let agents_asks = flume::unbounded();
+        let mut crew = crate::crew::Crew::default();
+        crew.set_sessions(root.path.join("sessions"));
         // The agents' code navigation tools reach the run loop through this one.
         let code_asks = flume::unbounded();
         // The connections, whose store the spaces use too.
@@ -1494,31 +1524,49 @@ impl Coordinator {
             crate::mcp::SqlReach::new(db.agent_handle(host.mailbox(To::Everyone)), armed.clone());
         // The object-store servers' reach, on the same footing: a storage change is confirmed.
         let store_mcp = crate::mcp::store::StoreReach::new(data.agent_handle(), armed.clone());
+        let work_access = crate::mcp::WorkAccess {
+            work: work.clone(),
+            everyone: host.mailbox(To::Everyone),
+            wake: host.voice(),
+            remote: crate::tasksrc::store::RemoteText::new(root.path.clone()),
+        };
+        let plan_reach = crate::mcp::PlanReach {
+            plans: plans.clone(),
+            everyone: host.mailbox(To::Everyone),
+            agents: mcp_agents.clone(),
+        };
+        let kb_reach = crate::mcp::KbReach {
+            kb: kb.clone(),
+            everyone: host.mailbox(To::Everyone),
+        };
+        let cross = crate::mcp::CrossReach {
+            asks: agents_asks.0.clone(),
+            voice: host.voice(),
+            work: work_access.clone(),
+            plan: plan_reach.clone(),
+            kb: kb_reach.clone(),
+            sql: Some(sql.clone()),
+            services: [
+                crate::mcp::tests_reach(tests.clone()),
+                crate::mcp::workspaces_reach(workspace_asks.0.clone(), host.voice()),
+            ]
+            .into_iter()
+            .chain(store_mcp.services())
+            .collect(),
+        };
         spaces.serve_stores(data.agent_handle());
         let mcp = crate::mcp::start(
             mcp_agents.clone(),
             host.voice(),
-            Some(crate::mcp::WorkAccess {
-                work: work.clone(),
-                everyone: host.mailbox(To::Everyone),
-                wake: host.voice(),
-                remote: crate::tasksrc::store::RemoteText::new(root.path.clone()),
-            }),
-            Some(crate::mcp::PlanReach {
-                plans: plans.clone(),
-                everyone: host.mailbox(To::Everyone),
-                agents: mcp_agents.clone(),
-            }),
+            Some(work_access),
+            Some(plan_reach),
             // The missions, on the plans' own footing: one handle, shared with the listener
             // (`D120`).
             Some(crate::mcp::MissionReach {
                 missions: missions.clone(),
                 everyone: host.mailbox(To::Everyone),
             }),
-            Some(crate::mcp::KbReach {
-                kb: kb.clone(),
-                everyone: host.mailbox(To::Everyone),
-            }),
+            Some(kb_reach),
             Some(crate::mcp::HelpReach { help: help.clone() }),
             Some(crate::mcp::AskReach {
                 asks: asks.clone(),
@@ -1530,6 +1578,7 @@ impl Coordinator {
             }),
             Some(browser_reach.clone()),
             Some(crate::mcp::RemoteReach::new(remote_calls.clone())),
+            Some(cross.clone()),
             [
                 crate::mcp::runbook_reach(runbooks.clone()),
                 crate::mcp::notebook_reach(notebooks.clone()),
@@ -1537,6 +1586,9 @@ impl Coordinator {
                 crate::mcp::discovery_reach(discoveries.clone()),
                 crate::mcp::figure_reach(figures.clone(), browser_reach, host.voice()),
                 crate::mcp::workspaces_reach(workspace_asks.0.clone(), host.voice()),
+                crate::mcp::agents_reach(agents_asks.0.clone(), host.voice()),
+                crate::mcp::cli::reach(),
+                crate::mcp::projects_reach(agents_asks.0.clone(), host.voice(), kb.clone()),
                 crate::mcp::code_reach(code_asks.0.clone(), host.voice()),
                 crate::mcp::spaces_reach(spaces.clone()),
                 crate::tasksrc::projects::agents::reach(item_tools.clone()),
@@ -1766,6 +1818,7 @@ impl Coordinator {
                         // Not persisted: a revived remote agent comes back unbound (`G461`).
                         remote: None,
                         system_prompt: row.system_prompt,
+                        opening: None,
                     },
                 )
             })
@@ -1863,6 +1916,14 @@ impl Coordinator {
             removing: HashSet::new(),
             provisioning: HashMap::new(),
             workspace_asks,
+            agents_asks,
+            held_projects: HashMap::new(),
+            proposed: Vec::new(),
+            inspections: HashMap::new(),
+            cross,
+            window_facts: HashMap::new(),
+            digests: HashMap::new(),
+            crew,
             spaces,
             spaces_asks,
             code_asks,
@@ -1994,6 +2055,7 @@ impl Coordinator {
             self.collect_scans();
             self.collect_workspaces();
             self.collect_workspace_asks();
+            self.collect_agents_asks();
             self.collect_provider_asks();
             self.collect_code_asks();
             self.collect_spaces_asks();
@@ -2010,7 +2072,9 @@ impl Coordinator {
             self.flush_doc_queue();
             self.collect_settled_writes();
             self.flush_held_answers();
-            self.flush_mission_feedback();
+            self.count_spend();
+            self.report_ended_turns();
+            self.flush_mail();
             // After every delivery above, so an agent that something waits for has it by now.
             self.unload_idle_due();
             self.register_clones();
@@ -2184,6 +2248,10 @@ impl Coordinator {
         self.notebooks
             .submit(crate::notebook::Job::ClientGone(client));
         self.focused.remove(&client);
+        self.held_projects.remove(&client);
+        self.window_facts.remove(&client);
+        self.end_leases_of_closed_projects();
+        self.proposed.retain(|it| it.client != client);
         // Its mission launches will never be answered, and it can be addressed no more.
         self.missions.lock().client_gone(client);
         for waiting in self.provisioning.values_mut() {
@@ -2344,6 +2412,9 @@ impl Coordinator {
     /// picked would be, so [`Message::ProjectAdded`] is the success signal and there is no
     /// clone-success message to keep in step with it.
     fn register_clones(&mut self) {
+        for (clone_id, error) in self.repos.failed() {
+            self.cloned_for_agent(clone_id, Err(cross::clone_failure(&error)));
+        }
         for done in self.repos.registered() {
             tracing::info!("clone {} landed at {}", done.clone_id, done.path);
             // A clone is Kubiq-managed: nothing in the clone request says otherwise, and writing
@@ -2357,7 +2428,9 @@ impl Coordinator {
                 done.ephemeral,
                 kubiq_proto::projects::StorageMode::KubiqManaged,
             );
+            let made = cross::project_of_replies(&replies);
             self.answer(done.client, replies);
+            self.cloned_for_agent(done.clone_id, made);
         }
     }
 
@@ -2664,6 +2737,22 @@ impl Coordinator {
             }
 
             // ── the project family ──────────────────────────────────
+            Message::ProjectsHeld {
+                projects,
+                session_id,
+                remotes,
+            } => {
+                self.held_projects.insert(client, projects);
+                self.window_facts.insert(client, (session_id, remotes));
+                self.end_leases_of_closed_projects();
+            }
+            Message::ProjectOpenedBehind { project_id, error } => {
+                self.opened_behind(client, project_id, error);
+            }
+            Message::OpenKubiqAgent { start } => self.open_kubiq_agent(client, start),
+            Message::KubiqAgent { .. } => {
+                tracing::warn!("the host was sent the Kubiq agent, which only it may send");
+            }
             Message::ListProjects => {
                 let reply = self.projects.list_projects();
                 self.answer(client, vec![reply]);
@@ -4847,16 +4936,6 @@ impl Coordinator {
                     }
                 });
             }
-            Message::MissionLaunched {
-                project_id,
-                task_id,
-                id,
-                outcome,
-            } => {
-                self.mission_job(client, project_id, Some(task_id), |missions, ctx| {
-                    missions.launched(project_id, task_id, id, outcome, ctx)
-                });
-            }
             // The host's wake to itself, said by an MCP tool on the listener's thread.
             Message::MissionSchedule {
                 project_id,
@@ -4955,6 +5034,9 @@ impl Coordinator {
                 // prompt: the host's voice is a mission line, not the user.
                 if !voiced {
                     self.close_armed_dialogs(agent_id);
+                    if self.drives(client, agent_id) {
+                        self.user_spoke_to(agent_id);
+                    }
                 }
                 let client = if voiced {
                     let Some((owner, _)) = self.conversation_owners.get(&agent_id) else {
@@ -4992,6 +5074,9 @@ impl Coordinator {
                 }
             }
             Message::CancelTurn { agent_id } => {
+                if self.drives(client, agent_id) {
+                    self.user_stopped(agent_id);
+                }
                 self.drive(client, agent_id, |conversation| conversation.cancel());
             }
             Message::AnswerPermission {
@@ -5091,6 +5176,13 @@ impl Coordinator {
                 // row, so the write is never left without its decision (`D262`).
                 self.sql.writes.decide(ask_id, &outcome);
                 self.store_mcp.writes.decide(ask_id, &outcome);
+                // An agent's action is told to it as a result, so its card adds no answer to the
+                // batch's own prose (`D326`).
+                self.crew.edit(ask_id, &outcome);
+                let outcome = match self.crew.decide(ask_id, crate::crew::choice(&outcome)) {
+                    true => kubiq_proto::ask::AskOutcome::Chat,
+                    false => outcome,
+                };
                 match self.armed.answer(ask_id, &outcome) {
                     crate::armed::Answering::Settled(settled) => {
                         self.settle_batch(client, agent_id, settled);
@@ -5240,6 +5332,9 @@ impl Coordinator {
                 // hear the conversation is gone for good is whichever one owned it.
                 let owner = self.conversation_owners.get(&agent_id).map(|(c, _)| *c);
                 self.end_conversation(agent_id, StopReason::Cancelled);
+                for child in self.crew.deleted(agent_id) {
+                    self.publish_control(child);
+                }
                 // The one place the user really means *gone*. `end_conversation` only parks a
                 // persistent conversation, so the delete is spelled out here — and it is all three
                 // of the run directory, Kubiq's own row and the library's session record. Never one
@@ -5266,9 +5361,15 @@ impl Coordinator {
                 }
             }
             Message::UnloadConversation { agent_id } => {
+                if self.drives(client, agent_id) {
+                    self.user_stopped(agent_id);
+                }
                 self.unload_conversation(client, agent_id);
             }
             Message::AbortConversation { agent_id } => {
+                if self.drives(client, agent_id) {
+                    self.user_stopped(agent_id);
+                }
                 self.abort_conversation(client, agent_id);
             }
             Message::ResumeConversation { agent_id } => {
@@ -5285,6 +5386,19 @@ impl Coordinator {
                 accept_all,
             } => {
                 self.set_conversation_accept_all(client, agent_id, accept_all);
+            }
+            Message::SetConversationBackground {
+                agent_id,
+                background,
+            } => self.set_background(client, agent_id, background),
+            Message::RevokeAgentLeases { agent_id } => self.revoke_leases(client, agent_id),
+            Message::AnswerAgentBudget { agent_id, go_on } => {
+                self.answer_budget(client, agent_id, go_on)
+            }
+            Message::StopAgentFamily { agent_id } => self.stop_family(client, agent_id),
+            Message::InspectAgent { agent_id } => self.inspect_agent(client, agent_id),
+            Message::AgentInspected { .. } => {
+                tracing::warn!("the host was sent an inspection, which only it may send");
             }
             Message::RenameConversation { agent_id, name } => {
                 self.rename_conversation(client, agent_id, name);
@@ -6449,9 +6563,8 @@ impl Coordinator {
             id: agent_id,
             session: session_id,
             task: None,
-            // The agent that asked for this one, when a window says so. Mission launches always
-            // say `None`; `Work::assign_agent` clears this on every reassignment.
-            parent: spawned_by,
+            // The agent that asked for this one. A conversation that comes back has it on disk.
+            parent: spawned_by.or(self.crew.member(agent_id).parent),
             name,
             // Nothing has named it yet; a revive restores the row's title right after this.
             title: None,
@@ -6482,6 +6595,7 @@ impl Coordinator {
             // reports it once one has been composed.
             run_dir: Some(self.agents.agent_dir(agent_id).display().to_string()),
             config_dir: None,
+            control: Default::default(),
             thread: Vec::new(),
         };
         // The window's own session, named after the project it is open on: the work's sessions are
@@ -6571,9 +6685,15 @@ impl Coordinator {
                 policies,
                 remote,
                 system_prompt,
+                opening: None,
             },
         );
         self.remember_conversation(agent_id);
+        let mut agent = agent;
+        agent.control = self.control_of(agent_id);
+        if let Some(held) = self.work.lock().live_agent_mut(owner, agent_id) {
+            held.control = agent.control.clone();
+        }
 
         let mailbox = self.host.mailbox(To::Client(client));
         mailbox.send(Message::ConversationStarted {
@@ -6756,6 +6876,13 @@ impl Coordinator {
         // server resolves it from the URL identity alone and there is no later moment to fill it
         // for the first call.
         let mission = self.settle_mission(pending.project_id, agent_id);
+        let local_agents = self.local_agents(pending.project_id);
+        self.set_budget(agent_id, pending.project_id, pending.definition.as_deref());
+        let reach = self.run_reach(
+            agent_id,
+            pending.project_id,
+            pending.definition.as_deref(),
+        );
         let may_create_workspace = pending.definition.as_deref().is_some_and(|id| {
             self.agents
                 .definition_may_create_workspace(id, Some(pending.project_id))
@@ -6775,9 +6902,17 @@ impl Coordinator {
             mission,
             remote: pending.remote.as_ref().map(|binding| binding.id.clone()),
             may_create_workspace,
+            reach,
+            visits: false,
             space_user: None,
         });
 
+        let mcps = self.family_mcps(agent_id, &pending.mcps);
+        let digest = self.digests.entry(agent_id).or_default().clone();
+        // A one-shot harness takes its prompt as an argument, so its turn starts with the process.
+        if first_prompt.is_some() {
+            digest.lock().prompted();
+        }
         let (composed, bridge) = match self.agents.converse(
             agent_id,
             &pending.agent_type,
@@ -6794,11 +6929,11 @@ impl Coordinator {
                 project: Some(pending.project_id),
                 // A definition's project-relative grant means this checkout's folder (D252).
                 project_root: self.project_root(root),
-                local_agents: self.local_agents(pending.project_id),
+                local_agents,
                 prompt: first_prompt,
                 resume: pending.resume.clone(),
                 fork: pending.fork,
-                mcps: pending.mcps.clone(),
+                mcps,
                 skills: pending.skills.clone(),
                 extra_rw: pending.extra_rw.clone(),
                 policies: pending.policies.clone(),
@@ -6826,6 +6961,7 @@ impl Coordinator {
                 // registered above stays too: a retry's `register` replaces it, and
                 // `retire_agent`/`park_agent` forget it on close. The run directory stays as well,
                 // because a resume's session store lives in it.
+                digest.lock().stopped(Some(format!("{error:#}")));
                 self.close_asks(agent_id, AskClosed::Gone);
                 self.report_refused_by_trust(client, &error);
                 self.refuse_conversation(client, agent_id, format!("{error:#}"));
@@ -6955,6 +7091,7 @@ impl Coordinator {
                 crate::figures::placing::Cards::from(self.figures.feed(agent_id))
                     .and(self.canvases.feed(agent_id)),
             ),
+            digest,
         );
         self.conversations.insert(agent_id, conversation);
         if dump_path.is_some() {
@@ -7253,10 +7390,17 @@ impl Coordinator {
         let Some(pending) = self.pending_conversations.get(&agent_id).cloned() else {
             return;
         };
+        let text = match &pending.opening {
+            Some(opening) => format!("{text}\n\n{opening}"),
+            None => text,
+        };
         let one_shot = !self.agents.multi_turn(&pending.agent_type);
         let argv_prompt = one_shot.then(|| text.clone());
         if !self.launch(client, agent_id, pending, argv_prompt) {
             return;
+        }
+        if let Some(pending) = self.pending_conversations.get_mut(&agent_id) {
+            pending.opening = None;
         }
         if !one_shot {
             self.drive(client, agent_id, |conversation| conversation.prompt(text));
@@ -7937,6 +8081,7 @@ impl Coordinator {
             && !self.armed.waits_for(agent_id)
             && !self.held_answers.contains_key(&agent_id)
             && !self.doc_queue.has(agent_id)
+            && !self.crew.members().any(|(id, it)| id == agent_id && !it.inbox.is_empty())
             && !self.figures.draws_for(agent_id)
             && !self.canvases.works_for(agent_id)
             && !self
@@ -8029,6 +8174,7 @@ impl Coordinator {
         // A write waiting on one of those dialogs runs nothing now (`D262`).
         self.sql.writes.forget_agent(agent_id);
         self.store_mcp.writes.forget_agent(agent_id);
+        self.crew.forget_pending(agent_id);
         self.tell_asks_closed(agent_id, closed, AskClosed::Gone);
     }
 
@@ -8040,6 +8186,7 @@ impl Coordinator {
         closed.extend(self.armed.close_for_agent(agent_id));
         self.sql.writes.forget_agent(agent_id);
         self.store_mcp.writes.forget_agent(agent_id);
+        self.crew.forget_pending(agent_id);
         self.tell_asks_closed(agent_id, closed, why);
     }
 
@@ -8089,6 +8236,7 @@ impl Coordinator {
             .armed
             .owner(ask_id)
             .or_else(|| self.asks.owner(ask_id))
+            .or_else(|| self.crew.owner(ask_id))
             .or_else(|| self.sql.writes.owner(ask_id))
             .or_else(|| self.store_mcp.writes.owner(ask_id));
         match owner {
@@ -8726,6 +8874,10 @@ impl Coordinator {
         // A pending agent has no `Conversation` and no run directory yet — closed here, this
         // already covers "closed before it ever launched" without a second path.
         self.pending_conversations.remove(&agent_id);
+        // What it spent last still counts for the agents over it.
+        self.count_spend();
+        self.digests.remove(&agent_id);
+        self.crew.closed(agent_id);
         self.close_asks(agent_id, AskClosed::Gone);
         if let Some((_, project_id)) = self.conversation_owners.remove(&agent_id) {
             self.work.lock().remove_live_agent(project_id, agent_id);
@@ -8983,8 +9135,8 @@ impl Coordinator {
         })
     }
 
-    /// Carry out what a mission operation decided: replies to whom they are for, each launch to
-    /// its one window, each unload through the agent's owner.
+    /// Carry out what a mission operation decided: replies to whom they are for, each
+    /// message to an inbox, each launch for its window, each unload through the agent's owner.
     fn apply_effects(&mut self, client: Option<ClientId>, effects: crate::mission::Effects) {
         for reply in effects.replies {
             match (reply.is_broadcast(), client) {
@@ -8993,18 +9145,29 @@ impl Coordinator {
                 (true, _) => self.host.send(To::Everyone, reply.into_message()),
             }
         }
-        for (to, message) in effects.launches {
-            self.host.send(To::Client(to), message);
+        for (old, new) in effects.handovers {
+            self.hand_over(old, new);
         }
-        for provision in effects.provisions {
-            self.provision(provision);
+        for agent in effects.forget {
+            self.forget_mail(agent);
         }
         for agent in effects.unload {
+            self.forget_mail(agent);
             if let Some((owner, _)) = self.conversation_owners.get(&agent).copied() {
                 self.unload_conversation(owner, agent);
             }
         }
-        self.flush_mission_feedback();
+        // Before the launches: an agent that comes back reads what it missed and its brief as one
+        // turn.
+        for notice in effects.mail {
+            self.mission_mail(notice);
+        }
+        for (client, launch) in effects.launches {
+            self.launch_mission_agent(client, launch);
+        }
+        for provision in effects.provisions {
+            self.provision(provision);
+        }
     }
 
     /// Run the runner of whatever mission `task_id` belongs to (contract §3.1). Called on every
@@ -9112,11 +9275,15 @@ impl Coordinator {
         agent_id: AgentId,
         settled: crate::armed::Settled,
     ) {
-        let said = crate::armed::prose(&settled);
+        let (done, calls) = self.settle_actions(client, agent_id, &settled.rows);
+        let said = match (done, crate::armed::prose(&settled)) {
+            (Some(done), Some(said)) => Some(format!("{said}\n\n{done}")),
+            (done, said) => done.or(said),
+        };
         let writes = self.sql.writes.take(&settled.rows);
         // An object-store change is settled on the same thread, after the database writes.
         let changes = self.store_mcp.writes.take(&settled.rows);
-        if writes.is_empty() && changes.is_empty() {
+        if writes.is_empty() && changes.is_empty() && calls.is_empty() {
             if let Some(text) = said {
                 self.answer_as_turn(client, agent_id, text);
             }
@@ -9124,6 +9291,7 @@ impl Coordinator {
         }
         let reach = self.sql.clone();
         let store = self.store_mcp.clone();
+        let reach_of_calls = self.cross.clone();
         let voice = self.host.voice();
         let done = self.settled_writes.0.clone();
         let spawned = std::thread::Builder::new()
@@ -9140,6 +9308,9 @@ impl Coordinator {
                         crate::mcp::store::run_confirmed(&store, change)
                     }));
                 }
+                if !calls.is_empty() {
+                    reports.push(cross::run_accepted(&reach_of_calls, calls));
+                }
                 let report = reports.join("\n");
                 let text = match said {
                     Some(said) => format!("{said}\n{report}"),
@@ -9153,7 +9324,7 @@ impl Coordinator {
             });
         if let Err(error) = spawned {
             tracing::error!(
-                "confirmed database writes could not be run on a thread of their own: {error}"
+                "accepted writes could not be run on a thread of their own: {error}"
             );
         }
     }
@@ -9232,83 +9403,6 @@ impl Coordinator {
             .filter(|server| !held.iter().any(|m| m == server))
             .collect();
         (!missing.is_empty()).then(|| missing.join(" and "))
-    }
-
-    /// The run loop's delivery of a coordinator's inbox: a coordinator between turns gets every
-    /// waiting update as one turn, and only then is the inbox cleared. One mid-turn keeps it; one
-    /// not running keeps it too — the pass its stop wakes revives it with the inbox in its prompt.
-    fn flush_coordinator_inboxes(&mut self) {
-        use kubiq_proto::plan::DocDelivery;
-        let waiting = self.missions.lock().coordinator_inboxes();
-        for (project, mission, agent) in waiting {
-            if self.doc_state(agent) != DocDelivery::Delivered {
-                continue;
-            }
-            let Some((text, replies)) = self
-                .missions
-                .lock()
-                .take_coordinator_inbox(project, mission, agent)
-            else {
-                continue;
-            };
-            for reply in replies {
-                self.host.send(To::Everyone, reply.into_message());
-            }
-            let sent = self
-                .conversations
-                .get(&agent)
-                .map(|conversation| conversation.prompt(text.clone()));
-            match sent {
-                Some(Ok(())) => {
-                    for reply in self.work.lock().send_to_agent(project, agent, text) {
-                        self.host.send(To::Everyone, reply.into_message());
-                    }
-                }
-                Some(Err(error)) => {
-                    tracing::warn!("agent {agent}: mission update not delivered: {error:#}");
-                    self.missions
-                        .lock()
-                        .restore_coordinator_inbox(project, mission, text);
-                }
-                None => self
-                    .missions
-                    .lock()
-                    .restore_coordinator_inbox(project, mission, text),
-            }
-        }
-    }
-
-    /// The run loop's delivery of mission feedback and guidance (contract §3.4): an agent
-    /// between turns gets its queue as one turn — in front of the model and into its thread row,
-    /// as the doc queue does — an agent mid-turn keeps it, and one that is no longer live drops
-    /// it (the one rule: a gone worker hears the feedback through Retry).
-    fn flush_mission_feedback(&mut self) {
-        use kubiq_proto::plan::DocDelivery;
-        self.flush_coordinator_inboxes();
-        let agents = self.missions.lock().queued_agents();
-        for agent in agents {
-            match self.doc_state(agent) {
-                DocDelivery::Waiting => continue,
-                DocDelivery::NotRunning => {
-                    self.missions.lock().take_feedback(agent);
-                }
-                DocDelivery::Delivered => {
-                    let Some((project, lines)) = self.missions.lock().take_feedback(agent) else {
-                        continue;
-                    };
-                    let text = lines.join("\n\n");
-                    let replies = self.work.lock().send_to_agent(project, agent, text.clone());
-                    for reply in replies {
-                        self.host.send(To::Everyone, reply.into_message());
-                    }
-                    if let Some(conversation) = self.conversations.get(&agent)
-                        && let Err(error) = conversation.prompt(text)
-                    {
-                        tracing::warn!("agent {agent}: mission feedback not delivered: {error:#}");
-                    }
-                }
-            }
-        }
     }
 
     /// The initial plan a new mission names by file, read here because only this thread knows
@@ -10589,7 +10683,7 @@ impl Coordinator {
                 {
                     match waiter {
                         BoundWaiter::Launch(provision) => {
-                            self.send_provisioned(*provision, workspace);
+                            self.start_provisioned(*provision, workspace);
                         }
                         BoundWaiter::Tool(answer) => self.answer_tool(owner, workspace, answer),
                     }
@@ -10667,11 +10761,11 @@ impl Coordinator {
     /// else from the main workspace's branch. A branch that exists is checked out, not refused
     /// ([`git::worktree::provision`]).
     fn provision(&mut self, provision: crate::mission::Provision) {
-        let owner = self.projects.project_of(provision.project);
+        let owner = self.projects.project_of(provision.launch.project);
         let binding = provision.binding;
         if let Some(bound) = self.bound_workspace(owner, binding) {
             let bound = bound.id;
-            self.send_provisioned(provision, bound);
+            self.start_provisioned(provision, bound);
             return;
         }
         if let Some(waiting) = self.provisioning.get_mut(&(owner, binding)) {
@@ -10682,7 +10776,7 @@ impl Coordinator {
             kubiq_proto::workspace::WorkspaceBinding::Task(_) => self
                 .bound_workspace(
                     owner,
-                    kubiq_proto::workspace::WorkspaceBinding::Mission(provision.mission),
+                    kubiq_proto::workspace::WorkspaceBinding::Mission(provision.launch.mission),
                 )
                 .and_then(|ws| ws.branch.clone()),
             kubiq_proto::workspace::WorkspaceBinding::Mission(_) => None,
@@ -10708,18 +10802,16 @@ impl Coordinator {
         );
     }
 
-    /// Send a mission launch with its workspace as the root. A launch the mission no longer waits
-    /// for (abandoned, or its window gone) is dropped. The workspace stays.
-    fn send_provisioned(&self, provision: crate::mission::Provision, root: ProjectId) {
-        if !self.missions.lock().launch_pending(provision.id) {
-            tracing::info!(launch = %provision.id, "a provisioned launch is no longer pending; not sent");
+    /// Start a mission's agent in its workspace. A launch the mission no longer waits for
+    /// (abandoned, or its window gone) is dropped. The workspace stays.
+    fn start_provisioned(&mut self, provision: crate::mission::Provision, root: ProjectId) {
+        let mut launch = provision.launch;
+        if !self.missions.lock().launch_pending(launch.id) {
+            tracing::info!(launch = ?launch.id, "a provisioned launch is no longer wanted");
             return;
         }
-        let mut launch = provision.launch;
-        if let Message::MissionLaunch { request, .. } = &mut launch {
-            request.root = Some(root);
-        }
-        self.host.send(To::Client(provision.client), launch);
+        launch.root = Some(root);
+        self.launch_mission_agent(provision.client, launch);
     }
 
     /// A mission launch whose workspace could not be made: the mission hears it as a failed
@@ -10731,13 +10823,180 @@ impl Coordinator {
             client: Some(provision.client),
         };
         let effects = self.missions.lock().provision_failed(
-            provision.project,
-            provision.mission,
-            provision.id,
+            provision.launch.project,
+            provision.launch.mission,
+            provision.launch.id,
             reason,
             &ctx,
         );
         self.apply_effects(None, effects);
+    }
+
+    /// Whether a window holds this project, or this workspace's project.
+    fn is_held(&self, project: ProjectId) -> bool {
+        let owner = self.projects.project_of(project);
+        self.held_projects
+            .values()
+            .flatten()
+            .any(|held| self.projects.project_of(*held) == owner)
+    }
+
+    /// Answer the `kubiq-agents` calls the MCP listener left: what the host holds about each agent
+    /// in the caller's scope. The caller's thread reads the processes and git, and applies the
+    /// reach inside a project.
+    fn collect_agents_asks(&mut self) {
+        while let Ok(ask) = self.agents_asks.1.try_recv() {
+            match ask {
+                crate::mcp::AgentsAsk::Rows {
+                    caller,
+                    project,
+                    everywhere,
+                    answer,
+                } => {
+                    let rows = self.agent_rows(project, everywhere);
+                    let can_start = caller.map(|it| self.can_start(it)).unwrap_or_default();
+                    let _ = answer.send(crate::mcp::agents::Listing { rows, can_start });
+                }
+                crate::mcp::AgentsAsk::Act {
+                    caller,
+                    act,
+                    answer,
+                } => {
+                    let _ = answer.send(self.agent_act(caller, act));
+                }
+                crate::mcp::AgentsAsk::Enter {
+                    caller,
+                    named,
+                    answer,
+                } => {
+                    let _ = answer.send(self.enter_project(caller, named));
+                }
+                crate::mcp::AgentsAsk::Projects { answer } => {
+                    let _ = answer.send(self.project_rows());
+                }
+            }
+        }
+    }
+
+    /// Every agent of `project`, and with `everywhere` those of each other project that a window
+    /// holds. A pane that runs a harness is one.
+    fn agent_rows(&self, project: ProjectId, everywhere: bool) -> Vec<crate::mcp::AgentRow> {
+        use crate::mcp::agents::{AgentRow, Kind};
+        let home = self.projects.project_of(project);
+        let in_scope = |id: ProjectId| {
+            let owner = self.projects.project_of(id);
+            owner == home || (everywhere && self.is_held(owner))
+        };
+        let project_name = |id: ProjectId| {
+            self.projects
+                .owner_record(id)
+                .map(|record| record.name.clone())
+                .unwrap_or_default()
+        };
+        let mut work = self.work.lock();
+        let mut tasks: HashMap<ProjectId, Vec<kubiq_proto::work::TaskRecord>> = HashMap::new();
+        let mut rows = Vec::new();
+        for (agent_id, (_, project_id)) in &self.conversation_owners {
+            if !in_scope(*project_id) {
+                continue;
+            }
+            let Some(agent) = work.live_agent_mut(*project_id, *agent_id).cloned() else {
+                continue;
+            };
+            let task = agent.task.and_then(|id| {
+                tasks
+                    .entry(*project_id)
+                    .or_insert_with(|| work.tasks(*project_id).1)
+                    .iter()
+                    .find(|task| task.id == id)
+                    .map(|task| (task.id, task.title.clone(), task.status))
+            });
+            let pending = self.pending_conversations.get(agent_id);
+            let live = self.conversations.get(agent_id);
+            let facts = self.agents.mcp_agents().facts(&agent_id.to_string());
+            rows.push(AgentRow {
+                id: agent_id.to_string(),
+                kind: Kind::Chat,
+                handle: agent.name,
+                title: agent.title,
+                summary: agent.summary,
+                project: self.projects.project_of(*project_id),
+                project_name: project_name(*project_id),
+                parent: agent.parent.map(|parent| parent.to_string()),
+                task,
+                mission: facts.as_ref().and_then(|facts| facts.mission),
+                definition: agent.definition,
+                harness: agent.harness,
+                account: Some(agent.account).filter(|account| !account.is_empty()),
+                model: pending.and_then(|row| row.chosen_model.clone()),
+                thinking: pending.and_then(|row| row.chosen_thinking.clone()),
+                mode: pending.and_then(|row| row.chosen_mode.clone()),
+                mcps: pending.map(|row| row.mcps.clone()).unwrap_or_default(),
+                skills: pending.map(|row| row.skills.clone()).unwrap_or_default(),
+                policies: pending.map(|row| row.policies.clone()).unwrap_or_default(),
+                cwd: pending
+                    .map(|row| row.cwd.display().to_string())
+                    .unwrap_or_default(),
+                workspace: facts.map(|facts| facts.project.workspace),
+                session: live
+                    .and_then(|it| it.session_id())
+                    .or_else(|| pending.and_then(|row| row.resume.clone())),
+                live: live.is_some_and(|it| !it.ended()),
+                busy: live.is_some_and(|it| it.busy()),
+                needs_permission: live.is_some_and(|it| it.needs_permission()),
+                asks: self.asks.waits_for(*agent_id),
+                // A dialog registered inside a turn is not on screen until the turn ends.
+                armed: self.armed.waits_for(*agent_id),
+                pid: live.filter(|it| !it.ended()).and_then(|it| it.pid()),
+                digest: self.digests.get(agent_id).cloned(),
+            });
+        }
+        drop(work);
+        for (pane_id, handle) in &self.pane_handles {
+            let Some(root) = self.pane_projects.get(pane_id).copied() else {
+                continue;
+            };
+            if !in_scope(root) {
+                continue;
+            }
+            let Some(facts) = self.agents.mcp_agents().facts(&pane_id.to_string()) else {
+                continue;
+            };
+            let pane = self.panes.get(pane_id);
+            rows.push(AgentRow {
+                id: pane_id.to_string(),
+                kind: Kind::Terminal,
+                handle: handle.clone(),
+                title: None,
+                summary: None,
+                project: self.projects.project_of(root),
+                project_name: project_name(root),
+                parent: None,
+                task: None,
+                mission: facts.mission,
+                definition: None,
+                harness: facts.harness,
+                account: facts.account,
+                model: facts.model,
+                thinking: None,
+                mode: facts.mode,
+                mcps: Vec::new(),
+                skills: Vec::new(),
+                policies: Vec::new(),
+                cwd: facts.cwd,
+                workspace: Some(facts.project.workspace),
+                session: facts.session,
+                live: pane.is_some(),
+                busy: false,
+                needs_permission: false,
+                asks: false,
+                armed: false,
+                pid: pane.and_then(|pane| pane.pid()),
+                digest: None,
+            });
+        }
+        rows.sort_by(|a, b| (&a.project_name, &a.handle).cmp(&(&b.project_name, &b.handle)));
+        rows
     }
 
     /// Answer the agents' workspace tools (D252) the MCP listener left: a listing gets what the
@@ -11665,6 +11924,10 @@ impl Coordinator {
             self.drive(client, agent_id, |conversation| conversation.cancel());
             return Ok(());
         };
+        // Only the user starts an agent again that the user stopped (`D334`).
+        if self.crew.member(agent_id).held {
+            return Err("the user stopped the agent.".into());
+        }
         let waiting = self.held_answers.get(&agent_id);
         if waiting.is_some_and(|(_, texts)| texts.len() >= WAITING) {
             return Err(format!(
@@ -11897,6 +12160,8 @@ impl Coordinator {
                 // Nor is it ever bound to a remote: only a conversation is (`D226`).
                 remote: None,
                 may_create_workspace: false,
+                reach: Default::default(),
+                visits: false,
                 space_user: None,
             });
         }
@@ -13676,6 +13941,7 @@ mod tests {
             debug_dump: None,
             run_dir: None,
             config_dir: None,
+            control: Default::default(),
             thread: Vec::new(),
         };
         let session = WorkSession {
@@ -13717,6 +13983,7 @@ mod tests {
                 policies: Vec::new(),
                 remote: None,
                 system_prompt: None,
+                opening: None,
             },
         );
         let mailbox = coordinator.host.mailbox(To::Client(client.id()));
@@ -13736,6 +14003,7 @@ mod tests {
                 voice: coordinator.host.voice(),
             }),
             None,
+            Default::default(),
         );
         coordinator.conversations.insert(agent_id, conversation);
 
@@ -13906,6 +14174,7 @@ mod tests {
             ConvFlags::new(agent, false, false),
             None,
             None,
+            Default::default(),
         );
         coordinator.conversations.insert(agent, conversation);
         coordinator.flush_doc_queue();
@@ -15537,6 +15806,7 @@ mod tests {
                 },
             ],
             multi_select: false,
+            fields: Vec::new(),
         }
     }
 
@@ -15582,6 +15852,7 @@ mod tests {
                     chosen: vec!["Left".to_string()],
                     other: None,
                     notes: None,
+                    fields: Vec::new(),
                 }]),
             },
         );
@@ -15626,6 +15897,7 @@ mod tests {
                     chosen: vec!["Left".to_string()],
                     other: None,
                     notes: None,
+                    fields: Vec::new(),
                 }]),
             },
         );
@@ -15670,6 +15942,7 @@ mod tests {
                     chosen: vec!["Left".to_string()],
                     other: None,
                     notes: None,
+                    fields: Vec::new(),
                 }]),
             },
         );
@@ -15688,6 +15961,7 @@ mod tests {
                     chosen: vec!["Right".to_string()],
                     other: None,
                     notes: None,
+                    fields: Vec::new(),
                 }]),
             },
         );
@@ -15727,6 +16001,7 @@ mod tests {
                     chosen: vec!["Left".to_string()],
                     other: None,
                     notes: None,
+                    fields: Vec::new(),
                 }]),
             },
         );
@@ -15822,6 +16097,7 @@ mod tests {
                     chosen: vec!["Left".to_string()],
                     other: None,
                     notes: None,
+                    fields: Vec::new(),
                 }]),
             },
         );
@@ -15923,13 +16199,1347 @@ mod tests {
     ) -> crate::mission::Provision {
         crate::mission::Provision {
             client,
-            project,
-            mission: kubiq_proto::ids::TaskId::generate(),
-            id: kubiq_proto::ids::SpawnId::generate(),
             binding,
             branch: "kubiq/bound".to_string(),
-            launch: Message::Ping { nonce: 7 },
+            launch: crate::mission::Launch {
+                id: crate::mission::LaunchId::next(),
+                project,
+                mission: kubiq_proto::ids::TaskId::generate(),
+                role: kubiq_proto::mission::LaunchRole::Worker,
+                task: kubiq_proto::ids::TaskId::generate(),
+                definition: None,
+                mcps: Vec::new(),
+                prompt: "work".to_string(),
+                resume: None,
+                parent: None,
+                root: None,
+            },
         }
+    }
+
+    /// A project of the catalogue at `path`.
+    fn coordinator_project(coordinator: &mut Coordinator, path: &std::path::Path) -> ProjectId {
+        coordinator
+            .projects
+            .add(
+                &path.to_string_lossy(),
+                None,
+                None,
+                None,
+                false,
+                Default::default(),
+            )
+            .iter()
+            .find_map(|reply| match reply.message() {
+                Message::ProjectAdded { project } => Some(project.record.id),
+                _ => None,
+            })
+            .expect("the project was added")
+    }
+
+    /// A definition with nothing but its id and its harness.
+    fn a_blank_definition(id: &str) -> kubiq_proto::messages::AgentDefinition {
+        serde_json::from_value(serde_json::json!({"id": id, "agent_type": "claude-code"})).unwrap()
+    }
+
+    fn start_message(agent_id: AgentId, project_id: ProjectId, definition: &str) -> Message {
+        Message::StartConversation {
+            agent_id,
+            project_id,
+            session_id: SessionId::generate(),
+            rel_path: None,
+            agent_type: "claude-code".to_string(),
+            account: None,
+            definition: Some(definition.to_string()),
+            model: None,
+            thinking: None,
+            mode: None,
+            mcps: Vec::new(),
+            skills: Vec::new(),
+            spawned_by: None,
+            grants: Vec::new(),
+            policies: Vec::new(),
+            remote: None,
+            workspace: None,
+            system_prompt: None,
+        }
+    }
+
+    /// What `agent` got as prompts, as one text.
+    fn told(written: &crate::conversation::test_support::Written) -> String {
+        format!("{:?}", written.lock())
+    }
+
+    fn act(
+        coordinator: &mut Coordinator,
+        caller: AgentId,
+        act: crate::mcp::agents::Act,
+    ) -> Result<serde_json::Value, String> {
+        let (answer, answered) = flume::bounded(1);
+        let ask = crate::mcp::AgentsAsk::Act {
+            caller,
+            act,
+            answer,
+        };
+        coordinator.agents_asks.0.send(ask).unwrap();
+        coordinator.collect_agents_asks();
+        answered.recv().unwrap()
+    }
+
+    fn pick(coordinator: &mut Coordinator, client: ClientId, agent: AgentId, label: &str) {
+        let raised = coordinator.armed.fire(agent);
+        assert_eq!(raised.len(), 1, "one card for one action");
+        assert_eq!(raised[0].questions[0].options.len(), 5);
+        coordinator.dispatch(
+            client,
+            Message::AnswerAsk {
+                agent_id: agent,
+                ask_id: raised[0].ask_id,
+                outcome: kubiq_proto::ask::AskOutcome::Answered(vec![
+                    kubiq_proto::ask::AskAnswer {
+                        question: 0,
+                        chosen: vec![label.to_string()],
+                        other: None,
+                        notes: None,
+                        fields: Vec::new(),
+                    },
+                ]),
+            },
+        );
+    }
+
+    /// A parent and its child need no approval. The message is a turn of its own, names its sender,
+    /// and waits while the reader works (`D326`).
+    #[test]
+    fn a_message_to_a_child_arrives_between_its_turns() {
+        use crate::mcp::agents::Act;
+        let (mut coordinator, client) = test_coordinator();
+        let (boss, _, boss_got) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let (child, _, child_got) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        coordinator.crew.change(child, |it| {
+            it.parent = Some(boss);
+            it.background = true;
+        });
+        let send = |to| Act::Send {
+            to,
+            text: "look at the parser".to_string(),
+        };
+        act(&mut coordinator, boss, send(child)).unwrap();
+        coordinator.flush_mail();
+        assert!(told(&child_got).contains("look at the parser"));
+        assert!(told(&child_got).contains("This is not from the user."));
+
+        // The child works now, so a second message waits for the end of the turn.
+        act(&mut coordinator, boss, send(child)).unwrap();
+        coordinator.flush_mail();
+        assert_eq!(told(&child_got).matches("look at the parser").count(), 1);
+
+        // A turn that ends while a subagent of the harness runs is not the end of the work.
+        coordinator.crew.take_mail(child);
+        coordinator.conversations[&child].end_turn_for_test();
+        let ended = ConvUpdate::TurnEnded {
+            stop_reason: StopReason::EndTurn,
+            error: None,
+        };
+        let subagent = |status| {
+            ConvUpdate::ToolCall(kubiq_proto::conversation::ToolCallRecord {
+                id: "review".to_string(),
+                title: "review".to_string(),
+                kind: kubiq_proto::conversation::ToolKind::Delegate,
+                status,
+                content: Vec::new(),
+                locations: Vec::new(),
+                subagent: None,
+            })
+        };
+        use kubiq_proto::conversation::ToolStatus;
+        let digest = coordinator.digests.entry(child).or_default().clone();
+        digest.lock().see(&subagent(ToolStatus::InProgress));
+        digest.lock().see(&ended);
+        coordinator.report_ended_turns();
+        coordinator.flush_mail();
+        assert!(!told(&boss_got).contains("with no report"), "the subagent runs");
+
+        // A turn that ends without a report gives the parent one, once.
+        digest.lock().see(&subagent(ToolStatus::Completed));
+        digest.lock().see(&ended);
+        coordinator.report_ended_turns();
+        coordinator.report_ended_turns();
+        coordinator.flush_mail();
+        assert_eq!(told(&boss_got).matches("with no report").count(), 1);
+    }
+
+    /// At the limit of a budget the family gets no message and no new agent. The user allows one more
+    /// budget, or stops the family (`D330`).
+    #[test]
+    fn a_used_up_budget_holds_the_family_until_the_user_decides() {
+        use crate::mcp::agents::Act;
+        let (mut coordinator, client) = test_coordinator();
+        let (boss, _, boss_got) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let (child, _, child_got) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        coordinator.crew.change(boss, |it| it.budget = Some(100));
+        coordinator.crew.change(child, |it| it.parent = Some(boss));
+        let spend = |coordinator: &mut Coordinator, agent, input| {
+            let usage = kubiq_proto::conversation::UsageRecord {
+                used: 0,
+                size: 0,
+                cost_usd: None,
+                model: None,
+                spend: Some(kubiq_proto::conversation::TokenSpend {
+                    input,
+                    ..Default::default()
+                }),
+                subagent: None,
+                subagent_id: None,
+            };
+            let digest = coordinator.digests.entry(agent).or_default();
+            digest.lock().see(&ConvUpdate::Usage(usage));
+            coordinator.count_spend();
+            coordinator.count_spend();
+        };
+        let send = |to, text: &str| Act::Send {
+            to,
+            text: text.to_string(),
+        };
+        let budget = |coordinator: &mut Coordinator| coordinator.control_of(boss).budget.unwrap();
+
+        spend(&mut coordinator, boss, 40);
+        act(&mut coordinator, boss, send(child, "first")).unwrap();
+        coordinator.flush_mail();
+        assert!(told(&child_got).contains("first"));
+        coordinator.conversations[&child].end_turn_for_test();
+
+        spend(&mut coordinator, child, 70);
+        assert_eq!(budget(&mut coordinator).spent, 110, "the family, each token once");
+        assert!(budget(&mut coordinator).asks());
+        let sent = act(&mut coordinator, boss, send(child, "second")).unwrap();
+        assert!(sent["note"].as_str().unwrap().contains("budget"));
+        coordinator.flush_mail();
+        assert!(!told(&child_got).contains("second"));
+        let start = Act::Start {
+            definition: "worker".to_string(),
+            project: None,
+            prompt: "go".to_string(),
+            title: None,
+            background: true,
+            task: None,
+        };
+        let refused = act(&mut coordinator, child, start).unwrap_err();
+        assert!(refused.contains("token budget"), "{refused}");
+
+        let answer = |coordinator: &mut Coordinator, go_on| {
+            let agent_id = boss;
+            coordinator.dispatch(client.id(), Message::AnswerAgentBudget { agent_id, go_on });
+            coordinator.flush_mail();
+        };
+        answer(&mut coordinator, true);
+        assert_eq!(budget(&mut coordinator).limit, 210);
+        assert!(told(&child_got).contains("second"));
+        coordinator.conversations[&child].end_turn_for_test();
+
+        spend(&mut coordinator, child, 100);
+        act(&mut coordinator, child, send(boss, "third")).unwrap();
+        answer(&mut coordinator, false);
+        let stopped = budget(&mut coordinator);
+        assert!(stopped.over() && !stopped.asks());
+        assert!(coordinator.crew.member(child).held && coordinator.crew.member(boss).held);
+        assert!(!told(&boss_got).contains("third"));
+
+        answer(&mut coordinator, true);
+        assert!(!coordinator.crew.member(child).held);
+        assert!(told(&boss_got).contains("third"));
+        answer(&mut coordinator, false);
+        assert!(!coordinator.crew.member(boss).held, "under the limit it has no effect");
+    }
+
+    /// An agent outside the family gets a message only after the user accepts, and a choice with a
+    /// time covers the next one.
+    #[test]
+    fn a_message_to_a_stranger_needs_the_user() {
+        use crate::mcp::agents::Act;
+        let (mut coordinator, client) = test_coordinator();
+        let (one, _, one_got) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let (two, _, two_got) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let send = |text: &str| Act::Send {
+            to: two,
+            text: text.to_string(),
+        };
+        let filed = act(&mut coordinator, one, send("first")).unwrap();
+        assert_eq!(filed["status"], "waiting_for_the_user");
+        coordinator.flush_mail();
+        assert!(!told(&two_got).contains("first"));
+        pick(&mut coordinator, client.id(), one, "Don't accept");
+        coordinator.flush_mail();
+        assert!(!told(&two_got).contains("first"));
+        assert!(told(&one_got).contains("did not accept"));
+
+        act(&mut coordinator, one, send("second")).unwrap();
+        pick(&mut coordinator, client.id(), one, "Accept for 15 minutes");
+        coordinator.flush_mail();
+        assert!(told(&two_got).contains("second"));
+        let sent = act(&mut coordinator, one, send("third")).unwrap();
+        assert_eq!(sent["status"], "queued", "the lease covers it");
+        let raised = coordinator.notifications.list();
+        let said = format!("{:?}", raised[0].message());
+        assert!(said.contains("allowed the message to"), "{said}");
+        assert!(said.contains("muted: true"), "{said}");
+        assert_eq!(coordinator.control_of(one).leases[0].to, Some(two));
+
+        coordinator.dispatch(client.id(), Message::RevokeAgentLeases { agent_id: one });
+        let filed = act(&mut coordinator, one, send("fourth")).unwrap();
+        assert_eq!(filed["status"], "waiting_for_the_user");
+    }
+
+    /// The card goes with the turn: a prompt that the user types instead of an answer runs nothing.
+    #[test]
+    fn a_card_that_the_user_talks_over_runs_nothing() {
+        use crate::mcp::agents::Act;
+        let (mut coordinator, client) = test_coordinator();
+        let (one, _, _) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let (two, _, two_got) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let text = "never".to_string();
+        act(&mut coordinator, one, Act::Send { to: two, text }).unwrap();
+        coordinator.armed.fire(one);
+        coordinator.dispatch(
+            client.id(),
+            Message::PromptAgent {
+                agent_id: one,
+                text: "do something else".to_string(),
+            },
+        );
+        assert_eq!(coordinator.crew.pending_of(one), 0);
+        coordinator.flush_mail();
+        assert!(!told(&two_got).contains("never"));
+    }
+
+    /// Only an agent that started another one stops it, and a definition that names no delegate
+    /// starts nobody.
+    #[test]
+    fn an_agent_acts_only_inside_its_permission() {
+        use crate::mcp::agents::Act;
+        let (mut coordinator, client) = test_coordinator();
+        let (one, _, _) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let (two, _, _) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let stop = Act::Stop {
+            agent: two,
+            unload: false,
+        };
+        assert!(act(&mut coordinator, one, stop).is_err());
+        let start = Act::Start {
+            definition: "worker".to_string(),
+            project: None,
+            prompt: "go".to_string(),
+            title: None,
+            background: true,
+            task: None,
+        };
+        let refused = act(&mut coordinator, one, start).unwrap_err();
+        assert!(refused.contains("lets you start no agent"), "{refused}");
+        let report = Act::Report {
+            status: "done".to_string(),
+            message: "ok".to_string(),
+        };
+        assert!(act(&mut coordinator, one, report).is_err());
+        assert!(coordinator.armed.is_empty());
+    }
+
+    /// The whole loop with a real process: the child gets its work, answers, and its last message
+    /// arrives at the parent with no call from either of them.
+    #[cfg(unix)]
+    #[test]
+    fn a_child_process_works_and_its_answer_reaches_the_parent() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (mut coordinator, client) = test_coordinator();
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().canonicalize().unwrap();
+        let project = coordinator_project(&mut coordinator, &path);
+        let script = path.join("claude");
+        let body = r#"#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    *'"type":"user"'*)
+      echo '{"type":"system","subtype":"init","session_id":"s1","model":"m","tools":[]}'
+      echo '{"type":"assistant","session_id":"s1","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"the parser is fixed"}]}}'
+      echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","result":"ok"}'
+      ;;
+  esac
+done
+"#;
+        std::fs::write(&script, body).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        coordinator.agents.set_commands(BTreeMap::from([(
+            "claude-code".to_string(),
+            script.display().to_string(),
+        )]));
+        // The wrapper of isolation runs this executable again, and a test binary cannot be one.
+        coordinator.agents.set_isolate(false);
+        let mut boss_definition = a_blank_definition("boss");
+        boss_definition.delegates = vec!["worker".to_string()];
+        coordinator.agents.save_definition(boss_definition).unwrap();
+        let mut worker = a_blank_definition("worker");
+        worker.token_budget = Some(5_000);
+        coordinator.agents.save_definition(worker).unwrap();
+
+        let (boss, _, boss_got) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let (_, stub) = coordinator.conversation_owners[&boss];
+        let agent = coordinator.work.lock().live_agent_mut(stub, boss).cloned().unwrap();
+        let session = WorkSession {
+            id: agent.session,
+            name: "s".to_string(),
+            branch: String::new(),
+            worktree: false,
+        };
+        coordinator.work.lock().add_live_agent(project, agent, session);
+        coordinator
+            .conversation_owners
+            .insert(boss, (client.id(), project));
+        let pending = coordinator.pending_conversations.get_mut(&boss).unwrap();
+        pending.project_id = project;
+        pending.definition = Some("boss".to_string());
+        pending.cwd = path.clone();
+
+        let start = crate::mcp::agents::Act::Start {
+            definition: "worker".to_string(),
+            project: None,
+            prompt: "fix the parser".to_string(),
+            title: None,
+            background: true,
+            task: None,
+        };
+        act(&mut coordinator, boss, start).unwrap();
+        pick(&mut coordinator, client.id(), boss, "Accept once");
+        // The result of the card is a turn of the parent. It ends here.
+        coordinator.conversations[&boss].end_turn_for_test();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !told(&boss_got).contains("the parser is fixed") {
+            assert!(
+                Instant::now() < deadline,
+                "no report: {} {:?}",
+                told(&boss_got),
+                coordinator.digests.values().map(|it| it.snapshot()).collect::<Vec<_>>()
+            );
+            coordinator.report_ended_turns();
+            coordinator.flush_mail();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(told(&boss_got).contains("an agent that you started"));
+        let budgets: Vec<_> = coordinator
+            .crew
+            .members()
+            .filter_map(|(_, member)| member.budget)
+            .collect();
+        assert_eq!(budgets, [5_000], "the launch reads it from the definition");
+        for agent in coordinator.conversations.keys().copied().collect::<Vec<_>>() {
+            coordinator.end_conversation(agent, StopReason::Cancelled);
+        }
+    }
+
+    /// The whole of a start: the card, the child with its lineage, and the first message in its
+    /// inbox. The child runs under its parent's reach.
+    #[test]
+    fn an_accepted_start_opens_a_child_that_works_for_its_parent() {
+        use crate::mcp::agents::Act;
+        use kubiq_proto::messages::AgentReach;
+        let (mut coordinator, client) = test_coordinator();
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().canonicalize().unwrap();
+        let project = coordinator_project(&mut coordinator, &path);
+        let define = |id: &str, reach, delegates: &[&str]| kubiq_proto::messages::AgentDefinition {
+            reach,
+            delegates: delegates.iter().map(|it| it.to_string()).collect(),
+            ..a_blank_definition(id)
+        };
+        let mut worker = define("worker", AgentReach::Kubiq, &[]);
+        worker.prompt = Some("Test each fix.".to_string());
+        let mut plain = define("plain", AgentReach::Kubiq, &[]);
+        plain.agent_type = "opencode".to_string();
+        plain.prompt = worker.prompt.clone();
+        for definition in [
+            define("boss", AgentReach::Project, &["worker", "plain"]),
+            worker,
+            plain,
+        ] {
+            coordinator.agents.save_definition(definition).unwrap();
+        }
+        let boss = AgentId::generate();
+        coordinator.dispatch(client.id(), start_message(boss, project, "boss"));
+        coordinator
+            .agents
+            .mcp_agents()
+            .register(crate::mcp::AgentFacts {
+                key: boss.to_string(),
+                reach: AgentReach::Project,
+                ..Default::default()
+            });
+        let start = |definition: &str| Act::Start {
+            definition: definition.to_string(),
+            project: None,
+            prompt: "fix the parser".to_string(),
+            title: Some("Parser".to_string()),
+            background: true,
+            task: None,
+        };
+        assert!(act(&mut coordinator, boss, start("boss")).is_err(), "not a delegate");
+        act(&mut coordinator, boss, start("worker")).unwrap();
+        assert_eq!(coordinator.conversation_owners.len(), 1, "nothing starts yet");
+        pick(&mut coordinator, client.id(), boss, "Accept once");
+        assert_eq!(coordinator.conversation_owners.len(), 2);
+        let child = *coordinator
+            .conversation_owners
+            .keys()
+            .find(|id| **id != boss)
+            .unwrap();
+        let agent = coordinator
+            .work
+            .lock()
+            .live_agent_mut(project, child)
+            .cloned()
+            .unwrap();
+        assert_eq!(agent.parent, Some(boss));
+        assert_eq!(agent.title.as_deref(), Some("Parser"));
+        assert!(agent.control.background);
+        assert_eq!(agent.control.waiting, 1);
+        assert_eq!(agent.control.reach, AgentReach::Project, "never wider than its parent");
+        let pending = &coordinator.pending_conversations[&child];
+        assert_eq!(
+            pending.system_prompt.as_ref().map(|it| it.text.as_str()),
+            Some("Test each fix."),
+            "the prompt of its definition"
+        );
+        assert_eq!(pending.opening, None);
+        let first = coordinator.crew.member(child).inbox[0].text.clone();
+        assert!(first.contains("fix the parser") && first.contains("agent_report"));
+        assert_eq!(
+            coordinator.family_mcps(child, &[]),
+            vec!["kubiq-agents".to_string()]
+        );
+        act(&mut coordinator, boss, start("plain")).unwrap();
+        pick(&mut coordinator, client.id(), boss, "Accept once");
+        let plain = coordinator
+            .pending_conversations
+            .values()
+            .find(|it| it.agent_type == "opencode")
+            .expect("the third agent");
+        assert_eq!(plain.system_prompt, None);
+        assert_eq!(
+            plain.opening.as_deref(),
+            Some("Test each fix."),
+            "a harness with no system prompt gets it with the first message"
+        );
+
+        let once = act(&mut coordinator, boss, start("worker")).unwrap();
+        assert_eq!(once["status"], "waiting_for_the_user", "once is once");
+
+        coordinator.dispatch(
+            client.id(),
+            Message::SetConversationBackground {
+                agent_id: child,
+                background: false,
+            },
+        );
+        assert!(!coordinator.control_of(child).background);
+        assert!(!coordinator.crew.member(child).owes);
+    }
+
+    /// A mission's agents are started, prompted and connected by the code of the agents that work
+    /// with other agents (`D327`).
+    #[cfg(unix)]
+    #[test]
+    fn a_missions_agents_are_a_family_with_one_mailbox() {
+        use crate::mcp::agents::Act;
+        use kubiq_proto::mission::{Driver, MissionField, MissionTaskAction};
+        use kubiq_proto::work::{Level, Status, mail_sender};
+        use std::os::unix::fs::PermissionsExt as _;
+        let (mut coordinator, client) = test_coordinator();
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().canonicalize().unwrap();
+        let project = coordinator_project(&mut coordinator, &path);
+        let script = path.join("claude");
+        std::fs::write(&script, "#!/bin/sh\nexec cat >/dev/null\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        coordinator.agents.set_commands(BTreeMap::from([(
+            "claude-code".to_string(),
+            script.display().to_string(),
+        )]));
+        coordinator.agents.set_isolate(false);
+        for tag in ["coordinator", "worker"] {
+            let mut definition = a_blank_definition(tag);
+            definition.tags = vec![tag.to_string()];
+            definition.delegates = vec!["worker".to_string()];
+            coordinator.agents.save_definition(definition).unwrap();
+        }
+        let session = SessionId::generate();
+        coordinator.dispatch(
+            client.id(),
+            Message::ProjectsHeld {
+                projects: vec![project],
+                session_id: session,
+                remotes: Vec::new(),
+            },
+        );
+        let (mission, task) = {
+            let mut work = coordinator.work.lock();
+            work.create(project, "ship it".to_string(), None);
+            work.create(project, "the work".to_string(), None);
+            let tasks = work.tasks(project).1;
+            let id = |title: &str| tasks.iter().find(|t| t.title == title).unwrap().id;
+            let (mission, task) = (id("ship it"), id("the work"));
+            work.edit(project, mission, |t| {
+                t.level = Some(Level::Mission);
+                t.status = Status::InProgress;
+                t.mission = Some(Default::default());
+                true
+            });
+            work.edit(project, task, |t| {
+                t.parent = Some(mission);
+                t.status = Status::Ready;
+                true
+            });
+            (mission, task)
+        };
+
+        // The coordinator driver opens the coordinator, in the window's session, with its brief.
+        coordinator.dispatch(
+            client.id(),
+            Message::SetMissionField {
+                project_id: project,
+                task_id: mission,
+                field: MissionField::Driver(Driver::Coordinator),
+            },
+        );
+        let settings = |it: &Coordinator| {
+            let tasks = it.work.lock().tasks(project).1;
+            tasks.into_iter().find(|t| t.id == mission).unwrap().mission.unwrap()
+        };
+        let boss = settings(&coordinator).coordinator_agent.expect("it opened");
+        let record = coordinator.work.lock().live_agent_mut(project, boss).cloned().unwrap();
+        assert_eq!((record.session, record.task), (session, Some(mission)));
+        assert!(coordinator.conversations.contains_key(&boss), "its brief started it");
+
+        // `start_task`: the worker is its child, and it knows how to report.
+        coordinator.dispatch(
+            kubiq_proto::bus::HOST_VOICE,
+            Message::MissionTask {
+                project_id: project,
+                task_id: task,
+                action: MissionTaskAction::Start,
+            },
+        );
+        let worker = coordinator
+            .work
+            .lock()
+            .tasks(project)
+            .1
+            .iter()
+            .find(|t| t.id == task)
+            .and_then(|t| t.worker)
+            .expect("the worker started");
+        assert_eq!(coordinator.crew.member(worker).parent, Some(boss));
+        assert!(!coordinator.crew.member(worker).background);
+        let prompts = conversation_record::prompts(&coordinator.sessions(), worker);
+        let first = format!("{prompts:?}");
+        assert!(first.contains("agent_report"), "{first}");
+        assert!(first.contains("Message from mission"), "{first}");
+
+        // Its report needs no card, and waits for the coordinator between the mission's updates.
+        coordinator.crew.take_mail(boss);
+        let report = Act::Report {
+            status: "blocked".to_string(),
+            message: "which name?".to_string(),
+        };
+        act(&mut coordinator, worker, report).unwrap();
+        coordinator.work.lock().move_task(project, task, Status::InReview, None);
+        coordinator.wake_runner(project, task);
+        let inbox = coordinator.crew.member(boss).inbox.clone();
+        assert_eq!(inbox.len(), 2, "{inbox:?}");
+        assert!(inbox[0].text.contains("which name?"));
+        assert_eq!(mail_sender(&inbox[1].text), Some("T-1"), "a mission is named by its key");
+        assert!(inbox[1].text.contains("is finished"));
+
+        // Only the mission starts its agents, whatever the definition lets it start.
+        let start = Act::Start {
+            definition: "worker".to_string(),
+            project: None,
+            prompt: "help".to_string(),
+            title: None,
+            background: true,
+            task: None,
+        };
+        let refused = act(&mut coordinator, boss, start).unwrap_err();
+        assert!(refused.contains("start_task"), "{refused}");
+
+        // Another coordinator takes the inbox and the worker.
+        let next = AgentId::generate();
+        coordinator.dispatch(client.id(), start_message(next, project, "coordinator"));
+        coordinator.hand_over(boss, next);
+        assert!(coordinator.crew.member(boss).inbox.is_empty());
+        assert_eq!(coordinator.crew.member(next).inbox.len(), 2);
+        assert_eq!(coordinator.crew.member(worker).parent, Some(next));
+
+        // A line of the restart scan starts nothing.
+        coordinator.crew.take_mail(next);
+        coordinator.mission_mail(crate::mission::Notice {
+            project,
+            mission,
+            to: next,
+            text: "a worker is gone".to_string(),
+            from: crate::mission::Origin::Restart,
+        });
+        coordinator.flush_mail();
+        assert!(!coordinator.conversations.contains_key(&next));
+        assert_eq!(coordinator.crew.member(next).inbox.len(), 1);
+
+        for agent in coordinator.conversations.keys().copied().collect::<Vec<_>>() {
+            coordinator.end_conversation(agent, StopReason::Cancelled);
+        }
+    }
+
+    /// An agent over every project, and a window that holds its own project and the folder `there`.
+    fn an_agent_over(
+        coordinator: &mut Coordinator,
+        client: &kubiq_proto::bus::Client,
+        there: &std::path::Path,
+    ) -> (AgentId, ProjectId, ProjectId, crate::conversation::test_support::Written) {
+        let (agent, home, got) = seed_live_conversation_writing(coordinator, client, 0);
+        coordinator.agents.mcp_agents().register(crate::mcp::registry::AgentFacts {
+            key: agent.to_string(),
+            reach: kubiq_proto::messages::AgentReach::Kubiq,
+            ..Default::default()
+        });
+        let other = coordinator_project(coordinator, there);
+        holds(coordinator, client, vec![home, other]);
+        (agent, home, other, got)
+    }
+
+    fn holds(
+        coordinator: &mut Coordinator,
+        client: &kubiq_proto::bus::Client,
+        projects: Vec<ProjectId>,
+    ) {
+        coordinator.dispatch(
+            client.id(),
+            Message::ProjectsHeld {
+                projects,
+                session_id: SessionId::generate(),
+                remotes: Vec::new(),
+            },
+        );
+    }
+
+    fn answer_card(coordinator: &mut Coordinator, client: ClientId, agent: AgentId, label: &str) {
+        let raised = coordinator.armed.fire(agent);
+        assert_eq!(raised.len(), 1, "one card for one action");
+        let offered = &raised[0].questions[0].options;
+        assert!(offered.iter().any(|it| it.label == label), "{offered:?}");
+        coordinator.dispatch(
+            client,
+            Message::AnswerAsk {
+                agent_id: agent,
+                ask_id: raised[0].ask_id,
+                outcome: kubiq_proto::ask::AskOutcome::Answered(vec![
+                    kubiq_proto::ask::AskAnswer {
+                        question: 0,
+                        chosen: vec![label.to_string()],
+                        other: None,
+                        notes: None,
+                        fields: Vec::new(),
+                    },
+                ]),
+            },
+        );
+    }
+
+    /// A read of another open project runs at once. A write runs when the user accepts, and again
+    /// while the lease lasts. It ends with the project (`D328`).
+    #[test]
+    fn a_call_in_another_project_reads_at_once_and_writes_with_a_card() {
+        use crate::mcp::catalogue::MANAGE_KUBIQ_TASKS;
+        use crate::mcp::cross::{Entry, Named};
+        let (mut coordinator, client) = test_coordinator();
+        let dir = tempfile::TempDir::new().unwrap();
+        let there = dir.path().canonicalize().unwrap().join("api");
+        std::fs::create_dir(&there).unwrap();
+        let (agent, home, other, got) = an_agent_over(&mut coordinator, &client, &there);
+        let call = |tool: &str, project: &str, title: &str| Named {
+            server: MANAGE_KUBIQ_TASKS,
+            tool: tool.to_string(),
+            arguments: serde_json::json!({"title": title}),
+            project: project.to_string(),
+        };
+        let titles = |it: &Coordinator| -> Vec<String> {
+            it.work.lock().tasks(other).1.into_iter().map(|t| t.title).collect()
+        };
+
+        let Entry::Go(facts) =
+            coordinator.enter_project(agent, call("overview", "api", "")).unwrap()
+        else {
+            panic!("a read needs no card");
+        };
+        assert_eq!(facts.id, other.to_string());
+        let refused = coordinator.enter_project(agent, call("delete_task", "api", ""));
+        assert!(refused.unwrap_err().contains("only in your own project"));
+        assert!(coordinator.enter_project(agent, call("overview", "web", "")).is_err());
+
+        let create = || call("create_task", "api", "fix the parser");
+        let filed = coordinator.enter_project(agent, create()).unwrap();
+        assert!(matches!(filed, Entry::Filed(_)));
+        assert!(titles(&coordinator).is_empty());
+        answer_card(&mut coordinator, client.id(), agent, "Accept for 2 hours");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !told(&got).contains("The user accepted create_task in api") {
+            assert!(std::time::Instant::now() < deadline, "{}", told(&got));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            coordinator.collect_settled_writes();
+        }
+        assert_eq!(titles(&coordinator), ["fix the parser"]);
+        let again = coordinator.enter_project(agent, create()).unwrap();
+        assert!(matches!(again, Entry::Go(_)), "the lease covers it");
+
+        // The user closes the project: its content is out of reach, and the lease is gone.
+        holds(&mut coordinator, &client, vec![home]);
+        assert!(coordinator.enter_project(agent, call("overview", "api", "")).is_err());
+        assert!(coordinator.control_of(agent).leases.is_empty());
+        let rows = coordinator.project_rows();
+        let row = rows.iter().find(|row| row.id == other).unwrap();
+        assert!(!row.open && row.tasks.is_empty());
+    }
+
+    /// The first use makes the system project and the definition. No agent is offered the project,
+    /// nobody can forget it, and a start needs the window to hold it (`D329`).
+    #[cfg(unix)]
+    #[test]
+    fn the_kubiq_agent_gets_a_project_and_a_definition_at_its_first_use() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (mut coordinator, client) = test_coordinator();
+        let dir = tempfile::TempDir::new().unwrap();
+        let script = dir.path().canonicalize().unwrap().join("claude");
+        std::fs::write(&script, "#!/bin/sh\ncat > /dev/null\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        coordinator.agents.set_commands(BTreeMap::from([(
+            "claude-code".to_string(),
+            script.display().to_string(),
+        )]));
+        coordinator.agents.set_isolate(false);
+        let mut worker = a_blank_definition("Fixer");
+        worker.tags = vec![kubiq_proto::messages::TAG_WORKER.to_string()];
+        coordinator.agents.save_definition(worker).unwrap();
+        let open = |it: &mut Coordinator, start| -> Vec<Message> {
+            it.dispatch(client.id(), Message::OpenKubiqAgent { start });
+            client.from_host().try_iter().collect()
+        };
+        let answer = |said: &[Message]| {
+            said.iter()
+                .find_map(|it| match it {
+                    Message::KubiqAgent { project_id, error } => Some((*project_id, error.clone())),
+                    _ => None,
+                })
+                .expect("the page gets an answer")
+        };
+
+        let said = open(&mut coordinator, false);
+        let (project, error) = answer(&said);
+        let project = project.expect("the project was made");
+        assert_eq!(error, None);
+        let added: Vec<_> = said
+            .iter()
+            .filter_map(|it| match it {
+                Message::ProjectAdded { project } => Some(&project.record),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(added.len(), 1, "one message says all of it");
+        assert!(added[0].system && added[0].id == project);
+        assert!(std::path::Path::new(&added[0].path).is_dir());
+        assert!(
+            !coordinator
+                .agents
+                .definitions()
+                .unwrap()
+                .iter()
+                .any(|it| it.id == "Kubiq"),
+            "a look at the page writes no definition"
+        );
+
+        let (again, error) = answer(&open(&mut coordinator, true));
+        assert_eq!(again, Some(project));
+        assert!(error.unwrap().contains("does not hold"));
+
+        holds(&mut coordinator, &client, vec![project]);
+        let said = open(&mut coordinator, true);
+        assert_eq!(answer(&said), (Some(project), None));
+        let started = said.iter().find_map(|it| match it {
+            Message::ConversationStarted {
+                project_id, agent, ..
+            } => Some((*project_id, agent.clone())),
+            _ => None,
+        });
+        let (at, agent) = started.expect("the agent started");
+        assert_eq!((at, agent.parent), (project, None));
+        assert_eq!(
+            agent.control.reach,
+            kubiq_proto::messages::AgentReach::Kubiq
+        );
+        assert_eq!(agent.control.budget, None, "no budget unless the user sets one");
+        let prompt = coordinator.pending_conversations[&agent.id].system_prompt.clone();
+        assert!(prompt.unwrap().text.starts_with("You are the Kubiq agent."));
+        let definitions = coordinator.agents.definitions().unwrap();
+        let kubiq = definitions.iter().find(|it| it.id == "Kubiq").unwrap();
+        assert_eq!(
+            kubiq.delegates,
+            ["Fixer", "Worker"],
+            "it may start each worker, and not the planner"
+        );
+
+        assert!(
+            coordinator
+                .project_rows()
+                .iter()
+                .all(|row| row.id != project)
+        );
+        coordinator.dispatch(
+            client.id(),
+            Message::ForgetProject {
+                project_id: project,
+            },
+        );
+        assert!(coordinator.projects.record(project).is_some());
+    }
+
+    /// A proposal needs the user each time. The agent hears when the window has the project, and
+    /// the new project has its first tasks (`D328`).
+    #[test]
+    fn a_proposed_project_opens_behind_and_the_agent_hears_it() {
+        use crate::mcp::agents::Act;
+        use crate::mcp::projects::{Proposal, Source};
+        let (mut coordinator, client) = test_coordinator();
+        let dir = tempfile::TempDir::new().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let there = base.join("api");
+        std::fs::create_dir(&there).unwrap();
+        let (agent, home, other, got) = an_agent_over(&mut coordinator, &client, &there);
+        // What it got, and what waits for the end of its turn.
+        let heard =
+            |it: &Coordinator| format!("{}{:?}", told(&got), it.held_answers.get(&agent));
+        let open = || Act::Open {
+            project: other,
+            reason: "the release waits for it".to_string(),
+        };
+        let asked = || {
+            client.from_host().try_iter().find_map(|message| match message {
+                Message::OpenProjectBehind { project_id } => Some(project_id),
+                _ => None,
+            })
+        };
+        assert_eq!(act(&mut coordinator, agent, open()).unwrap()["status"], "open");
+        holds(&mut coordinator, &client, vec![home]);
+
+        act(&mut coordinator, agent, open()).unwrap();
+        answer_card(&mut coordinator, client.id(), agent, "Don't open");
+        assert_eq!(asked(), None);
+        assert!(heard(&coordinator).contains("did not accept the opening of api"));
+
+        act(&mut coordinator, agent, open()).unwrap();
+        answer_card(&mut coordinator, client.id(), agent, "Open");
+        assert_eq!(asked(), Some(other));
+        assert!(!heard(&coordinator).contains("is open"), "the window did not answer yet");
+        holds(&mut coordinator, &client, vec![home, other]);
+        let opened = |project_id| Message::ProjectOpenedBehind {
+            project_id,
+            error: None,
+        };
+        coordinator.dispatch(client.id(), opened(other));
+        assert!(heard(&coordinator).contains("the project 'api'"));
+
+        let create = |path: &std::path::Path, source| {
+            Act::Create(Proposal {
+                name: "Fresh".to_string(),
+                path: path.to_path_buf(),
+                source,
+                reason: "a new service".to_string(),
+                tasks: vec!["one".to_string(), "two".to_string()],
+            })
+        };
+        let known = act(&mut coordinator, agent, create(&there, Source::Folder));
+        assert!(known.unwrap_err().contains("use project_open"));
+        let fresh = base.join("fresh");
+        act(&mut coordinator, agent, create(&fresh, Source::New { git: true })).unwrap();
+        assert!(!fresh.exists(), "a proposal makes nothing");
+        answer_card(&mut coordinator, client.id(), agent, "Create");
+        let made = asked().expect("the window opens it");
+        assert!(fresh.join(".git").is_dir());
+        assert_eq!(coordinator.name_of_project(made), "Fresh");
+        assert_eq!(coordinator.work.lock().tasks(made).1.len(), 2);
+        coordinator.dispatch(client.id(), opened(made));
+        assert!(heard(&coordinator).contains("created with 2 first tasks"));
+        // Another window's answer is not this agent's.
+        coordinator.dispatch(client.id(), opened(made));
+        assert!(coordinator.proposed.is_empty());
+    }
+
+    /// The data of another project needs the approval also for a read, and a change goes straight
+    /// to its own dialog (`D331`).
+    #[test]
+    fn a_read_of_another_projects_database_waits_for_the_user() {
+        use crate::mcp::catalogue::{KUBIQ_SQL_READ, KUBIQ_SQL_WRITE};
+        use crate::mcp::cross::{Entry, Named};
+        let (mut coordinator, client) = test_coordinator();
+        let dir = tempfile::TempDir::new().unwrap();
+        let there = dir.path().canonicalize().unwrap().join("api");
+        std::fs::create_dir(&there).unwrap();
+        let (agent, _, _, _) = an_agent_over(&mut coordinator, &client, &there);
+        let mut enter = |server, tool: &str| {
+            let arguments = serde_json::json!({"sql": "SELECT 1", "connection": "main"});
+            let named = Named {
+                server,
+                tool: tool.to_string(),
+                arguments,
+                project: "api".to_string(),
+            };
+            coordinator.enter_project(agent, named)
+        };
+        assert!(matches!(enter(KUBIQ_SQL_READ, "list_connections"), Ok(Entry::Go(_))));
+        assert!(matches!(enter(KUBIQ_SQL_WRITE, "execute"), Ok(Entry::Go(_))));
+        assert!(enter(KUBIQ_SQL_WRITE, "backup_database").is_err());
+        assert!(matches!(enter(KUBIQ_SQL_READ, "query"), Ok(Entry::Filed(_))));
+        let raised = coordinator.armed.fire(agent);
+        let asked = &raised[0].questions[0].question;
+        assert!(asked.contains("read the databases of the other project api"), "{asked}");
+        assert!(asked.contains("\u{201c}main\u{201d}"), "{asked}");
+    }
+
+    /// A project behind a drone answers with what is on this machine. Its files are not here, and
+    /// an agent starts there only while the window is connected (`D332`).
+    #[test]
+    fn a_project_on_another_machine_answers_what_is_here() {
+        use crate::mcp::agents::Act;
+        use crate::mcp::catalogue::{KUBIQ_TESTS, MANAGE_KUBIQ_TASKS, PROJECT_INFO};
+        use crate::mcp::cross::{Entry, Named};
+        use kubiq_proto::projects::{DroneOrigin, OriginVia};
+        use kubiq_proto::settings::DronePreset;
+        let (mut coordinator, client) = test_coordinator();
+        let dir = tempfile::TempDir::new().unwrap();
+        let there = dir.path().canonicalize().unwrap();
+        let (agent, home, _, _) = an_agent_over(&mut coordinator, &client, &there);
+        let origin = DroneOrigin {
+            profile: None,
+            root: String::new(),
+            preset: DronePreset::Attached,
+            linger_secs: None,
+            via: Some(OriginVia {
+                kind: "test".to_string(),
+                target: "box".to_string(),
+            }),
+        };
+        let name = Some("far".to_string());
+        let replies =
+            coordinator.projects.add_far("/srv/far", name, None, None, false, origin);
+        let far = cross::project_of_replies(&replies).unwrap();
+        assert!(coordinator.project_rows().iter().any(|row| row.id == far && row.remote));
+
+        let open = Act::Open {
+            project: far,
+            reason: "the service is there".to_string(),
+        };
+        act(&mut coordinator, agent, open).unwrap();
+        let raised = coordinator.armed.fire(agent);
+        let shown = format!("{:?}", raised[0].questions[0]);
+        assert!(shown.contains("/srv/far, on another machine"), "{shown}");
+        coordinator.armed.close_for_agent(agent);
+
+        holds(&mut coordinator, &client, vec![home, far]);
+        let mut enter = |server, tool: &str| {
+            let named = Named {
+                server,
+                tool: tool.to_string(),
+                arguments: serde_json::json!({}),
+                project: "far".to_string(),
+            };
+            coordinator.enter_project(agent, named)
+        };
+        let Ok(Entry::Go(facts)) = enter(MANAGE_KUBIQ_TASKS, "overview") else {
+            panic!("its board is here");
+        };
+        assert!(!facts.path.starts_with("/srv/far"), "never the far path: {}", facts.path);
+        for (server, tool) in [(KUBIQ_TESTS, "tests_list"), (PROJECT_INFO, "list_workspaces")] {
+            let refused = enter(server, tool).unwrap_err();
+            assert!(refused.contains("runs on another machine"), "{refused}");
+        }
+
+        let definition = kubiq_proto::messages::AgentDefinition {
+            delegates: vec!["worker".to_string()],
+            ..a_blank_definition("boss")
+        };
+        coordinator.agents.save_definition(definition).unwrap();
+        coordinator.agents.save_definition(a_blank_definition("worker")).unwrap();
+        let base = there.join("base");
+        std::fs::create_dir(&base).unwrap();
+        let base = coordinator_project(&mut coordinator, &base);
+        let boss = AgentId::generate();
+        coordinator.dispatch(client.id(), start_message(boss, base, "boss"));
+        coordinator.agents.mcp_agents().register(crate::mcp::AgentFacts {
+            key: boss.to_string(),
+            reach: kubiq_proto::messages::AgentReach::Kubiq,
+            ..Default::default()
+        });
+        let start = || Act::Start {
+            definition: "worker".to_string(),
+            project: Some("far".to_string()),
+            prompt: "look at the service".to_string(),
+            title: None,
+            background: true,
+            task: None,
+        };
+        let refused = act(&mut coordinator, boss, start()).unwrap_err();
+        assert!(refused.contains("not connected"), "{refused}");
+        coordinator.dispatch(
+            client.id(),
+            Message::ProjectsHeld {
+                projects: vec![base, far],
+                session_id: SessionId::generate(),
+                remotes: vec![(far, "box".to_string())],
+            },
+        );
+        let filed = act(&mut coordinator, boss, start()).unwrap();
+        assert_eq!(filed["status"], "waiting_for_the_user");
+    }
+
+    /// What the user changes on the card is what Kubiq makes. A folder that does not fit is refused
+    /// after the change too.
+    #[test]
+    fn the_user_changes_a_proposal_before_it_is_made() {
+        use crate::mcp::projects::{Proposal, Source};
+        let (mut coordinator, client) = test_coordinator();
+        let dir = tempfile::TempDir::new().unwrap();
+        let there = dir.path().canonicalize().unwrap();
+        let (agent, _, _, got) = an_agent_over(&mut coordinator, &client, &there);
+        let mut create = |folder: &str, name: &str| {
+            let new = Proposal {
+                name: "first".to_string(),
+                path: there.join("first"),
+                source: Source::New { git: false },
+                reason: "it is needed".to_string(),
+                tasks: Vec::new(),
+            };
+            act(
+                &mut coordinator,
+                agent,
+                crate::mcp::agents::Act::Create(new),
+            )
+            .unwrap();
+            let raised = coordinator.armed.fire(agent);
+            let mut fields = raised[0].questions[0].fields.clone();
+            assert_eq!(fields[0].value, "first");
+            fields[0].value = name.to_string();
+            fields[1].value = folder.to_string();
+            coordinator.dispatch(
+                client.id(),
+                Message::AnswerAsk {
+                    agent_id: agent,
+                    ask_id: raised[0].ask_id,
+                    outcome: kubiq_proto::ask::AskOutcome::Answered(vec![
+                        kubiq_proto::ask::AskAnswer {
+                            question: 0,
+                            chosen: vec!["Create".to_string()],
+                            other: None,
+                            notes: None,
+                            fields,
+                        },
+                    ]),
+                },
+            );
+        };
+        create("not/absolute", "second");
+        create(&there.join("second").display().to_string(), "Second");
+        assert!(told(&got).contains("must be an absolute path"));
+        assert!(!there.join("first").exists());
+        assert!(there.join("second").is_dir());
+        assert!(
+            coordinator
+                .project_rows()
+                .iter()
+                .any(|row| row.name == "Second")
+        );
+    }
+
+    /// Stop family holds the agent and each agent under it, and leaves the others.
+    #[test]
+    fn stop_family_holds_every_agent_under_it() {
+        let (mut coordinator, client) = test_coordinator();
+        let (boss, _, _) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let (child, _, child_got) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let (other, _, _) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        coordinator.crew.change(child, |it| it.parent = Some(boss));
+        coordinator.crew.change(other, |it| it.hops = 1);
+        coordinator.dispatch(client.id(), Message::StopAgentFamily { agent_id: boss });
+        for (agent, held) in [(boss, true), (child, true), (other, false)] {
+            assert_eq!(coordinator.crew.member(agent).held, held);
+        }
+        let text = "go on".to_string();
+        act(
+            &mut coordinator,
+            boss,
+            crate::mcp::agents::Act::Send { to: child, text },
+        )
+        .unwrap();
+        coordinator.flush_mail();
+        assert!(
+            !told(&child_got).contains("go on"),
+            "only the user starts it again"
+        );
+    }
+
+    /// An approval with a time limit covers nothing while the user has the agent stopped, and a call
+    /// that was on its way gets a card. A prompt of the user gives the approval back.
+    #[test]
+    fn a_stopped_agent_uses_no_lease() {
+        let (mut coordinator, client) = test_coordinator();
+        let (boss, _, _) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let (other, _, _) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let action = crate::crew::Action::Message {
+            to: other,
+            text: "go".to_string(),
+        };
+        let scope = action.scope().unwrap();
+        let until = now_ms() + 60_000;
+        coordinator.crew.grant(boss, scope, "messages".to_string(), until);
+        assert!(coordinator.has_lease(boss, &action));
+
+        // It has no family, and Stop holds it all the same.
+        coordinator.user_stopped(boss);
+        assert!(!coordinator.has_lease(boss, &action));
+        let text = "go".to_string();
+        let send = crate::mcp::agents::Act::Send { to: other, text };
+        let answer = act(&mut coordinator, boss, send).unwrap();
+        assert_eq!(answer["status"], "waiting_for_the_user");
+        assert!(coordinator.crew.member(other).inbox.is_empty());
+
+        coordinator.user_spoke_to(boss);
+        assert!(coordinator.has_lease(boss, &action));
+    }
+
+    /// The window asks again before a slow read ends. The second ask starts nothing.
+    #[test]
+    fn one_inspection_of_an_agent_runs_at_a_time() {
+        let (mut coordinator, client) = test_coordinator();
+        let (agent, _, _) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let (end, ends) = flume::bounded::<()>(1);
+        let slow = std::thread::spawn(move || {
+            let _ = ends.recv();
+        });
+        let slow_id = slow.thread().id();
+        coordinator.inspections.insert(agent, slow);
+        coordinator.dispatch(client.id(), Message::InspectAgent { agent_id: agent });
+        assert_eq!(coordinator.inspections[&agent].thread().id(), slow_id);
+
+        end.send(()).unwrap();
+        while !coordinator.inspections[&agent].is_finished() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        coordinator.dispatch(client.id(), Message::InspectAgent { agent_id: agent });
+        assert_ne!(coordinator.inspections[&agent].thread().id(), slow_id);
+    }
+
+    /// The Info panel gets what the tool answers, and only for an agent of its own window.
+    #[test]
+    fn a_window_inspects_its_own_agent() {
+        let (mut coordinator, client) = test_coordinator();
+        let (agent, _, _) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        client.from_host().try_iter().for_each(drop);
+        coordinator.dispatch(client.id(), Message::InspectAgent { agent_id: agent });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let inspection = loop {
+            assert!(std::time::Instant::now() < deadline);
+            match client
+                .from_host()
+                .recv_timeout(std::time::Duration::from_secs(1))
+            {
+                Ok(Message::AgentInspected {
+                    agent_id,
+                    inspection,
+                }) if agent_id == agent => {
+                    break inspection;
+                }
+                _ => {}
+            }
+        };
+        assert!(!inspection.state.is_empty());
+    }
+
+    /// A clone that fails tells the agent why, and leaves nothing.
+    #[test]
+    fn a_proposed_clone_that_fails_is_told_to_the_agent() {
+        let (mut coordinator, client) = test_coordinator();
+        let dir = tempfile::TempDir::new().unwrap();
+        let there = dir.path().canonicalize().unwrap();
+        let (agent, _, _, got) = an_agent_over(&mut coordinator, &client, &there);
+        let proposal = crate::mcp::projects::Proposal {
+            name: "gone".to_string(),
+            path: there.join("gone"),
+            source: crate::mcp::projects::Source::Clone {
+                url: "https://127.0.0.1:1/a/b.git".to_string(),
+                asked: None,
+                via: None,
+            },
+            reason: "it is needed".to_string(),
+            tasks: Vec::new(),
+        };
+        act(&mut coordinator, agent, crate::mcp::agents::Act::Create(proposal)).unwrap();
+        answer_card(&mut coordinator, client.id(), agent, "Create");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !told(&got).contains("the clone of 'gone' failed") {
+            assert!(std::time::Instant::now() < deadline, "{}", told(&got));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            coordinator.register_clones();
+        }
+        assert!(!there.join("gone").exists());
+    }
+
+    /// The rows of the `kubiq-agents` tools: the caller's project always, another one only while a
+    /// window holds it.
+    #[test]
+    fn an_agent_of_another_project_is_answered_only_while_a_window_holds_it() {
+        let (mut coordinator, client) = test_coordinator();
+        let (here, project, _) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let (there, other, _) = seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let sees = |coordinator: &mut Coordinator, everywhere| {
+            let (answer, answered) = flume::bounded(1);
+            let ask = crate::mcp::AgentsAsk::Rows {
+                caller: None,
+                project,
+                everywhere,
+                answer,
+            };
+            coordinator.agents_asks.0.send(ask).unwrap();
+            coordinator.collect_agents_asks();
+            let mut ids: Vec<String> =
+                answered.recv().unwrap().rows.into_iter().map(|row| row.id).collect();
+            ids.sort();
+            ids
+        };
+        let both = {
+            let mut ids = vec![here.to_string(), there.to_string()];
+            ids.sort();
+            ids
+        };
+        let hold = |coordinator: &mut Coordinator, projects| {
+            coordinator.dispatch(
+                client.id(),
+                Message::ProjectsHeld {
+                    projects,
+                    session_id: SessionId::generate(),
+                    remotes: Vec::new(),
+                },
+            );
+        };
+        assert_eq!(sees(&mut coordinator, true), [here.to_string()]);
+        hold(&mut coordinator, vec![project, other]);
+        assert_eq!(sees(&mut coordinator, true), both);
+        assert_eq!(sees(&mut coordinator, false), [here.to_string()]);
+        hold(&mut coordinator, vec![project]);
+        assert_eq!(sees(&mut coordinator, true), [here.to_string()]);
+        hold(&mut coordinator, vec![other]);
+        coordinator.client_gone(client.id());
+        assert!(!coordinator.is_held(other), "a window that goes holds nothing");
     }
 
     #[test]

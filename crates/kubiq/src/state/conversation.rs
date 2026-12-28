@@ -379,6 +379,9 @@ pub struct Conversation {
     /// an entry stays after it is confirmed and reads as what was chosen. Keyed by `ask_id`: a
     /// second `AskUser` under an id already here replaces it rather than queueing a duplicate.
     pub asks: Vec<crate::state::ask::AskRecord>,
+    /// The token budget on the agent's record, copied here because a used-up one waits for the user
+    /// as an ask does.
+    pub budget: Option<kubiq_proto::work::AgentBudget>,
     /// The last thing that went wrong, until the next thing happens.
     pub error: Option<String>,
     /// Whether this harness takes a second turn at all.
@@ -561,6 +564,7 @@ impl Conversation {
             plan: Vec::new(),
             pending: Vec::new(),
             asks: Vec::new(),
+            budget: None,
             error: None,
             accepts_input: true,
             draft: String::new(),
@@ -1041,12 +1045,20 @@ impl Conversation {
         Arc::clone(&self.index().visible)
     }
 
+    /// Whether something here waits for the user: a permission prompt, a used-up token budget, or a
+    /// question with no answer. A question can open after the turn ended, so the run state does not say it.
+    pub fn needs_you(&self) -> bool {
+        !self.pending.is_empty()
+            || self.budget.is_some_and(|budget| budget.asks())
+            || (self.run != Run::Ended && self.asks.iter().any(|ask| ask.live()))
+    }
+
     /// The badge the sidebar and the column header draw.
     ///
     /// Derived rather than carried: an activity is a reading of the last
     /// thing that happened, and the stream already says what that was.
     pub fn activity(&self) -> Activity {
-        if !self.pending.is_empty() {
+        if self.needs_you() {
             return Activity::NeedsYou;
         }
         match (self.run, self.stop_reason) {
@@ -1956,6 +1968,9 @@ pub struct TranscriptScroll {
     /// The tail signature the handle was last followed to the bottom for. What keeps the follow
     /// from fighting the reader: the transcript follows only when the tail actually moved.
     followed: Cell<u64>,
+    /// Whether a row of the last frame laid out to another height than it was drawn at. A reader on
+    /// the tail was then put at the bottom of a guess, so the next frame puts them there again.
+    remeasured: Cell<bool>,
     /// Which transcript the handle currently holds a position for.
     showing: RefCell<Option<TranscriptKey>>,
     /// Where the reader was in each transcript this slot has shown.
@@ -2055,6 +2070,7 @@ impl Default for TranscriptScroll {
         Self {
             handle: VirtualListScrollHandle::new(),
             followed: Cell::default(),
+            remeasured: Cell::default(),
             showing: RefCell::default(),
             saved: RefCell::default(),
             target: Cell::default(),
@@ -2124,11 +2140,10 @@ impl TranscriptScroll {
             return;
         }
         self.settled.set(true);
-        if self.followed.get() != signature {
-            self.followed.set(signature);
-            if !self.away.get() && self.target.get().is_none() {
-                self.to_bottom();
-            }
+        let moved = self.followed.replace(signature) != signature;
+        let remeasured = self.remeasured.take();
+        if (moved || remeasured) && !self.away.get() && self.target.get().is_none() {
+            self.to_bottom();
         }
     }
 
@@ -2169,6 +2184,11 @@ impl TranscriptScroll {
     /// cannot answer one, so it has to ask for the frame that can.
     pub fn request_held(&self) -> bool {
         self.target.get().is_some()
+    }
+
+    /// A row turned out to have another height than the one it was drawn at.
+    pub fn note_remeasured(&self) {
+        self.remeasured.set(true);
     }
 
     /// Put the reader back on the tail, and follow it again from here.
@@ -2772,6 +2792,25 @@ mod tests {
     /// Driven through [`away_reading`] rather than through a `TranscriptScroll`, because
     /// `max_offset` is written by the virtual list at paint and there is no way to put a value
     /// there from a test — a test over the type would only ever see a slot that never painted.
+    /// The bottom of a frame is the bottom of its estimates. A row that lays out taller moves it,
+    /// and a reader on the tail goes with it.
+    #[test]
+    fn a_row_that_lays_out_taller_puts_the_reader_on_the_tail_again() {
+        let scroll = TranscriptScroll::default();
+        let key: TranscriptKey = (AgentId::generate(), None);
+        let y = || scroll.handle.offset().y;
+        scroll.sync(key.clone(), 1);
+        scroll.handle.set_offset(gpui::point(px(0.), px(-500.)));
+        scroll.sync(key.clone(), 1);
+        assert_eq!(y(), px(-500.), "nothing moved");
+        scroll.note_remeasured();
+        scroll.sync(key.clone(), 1);
+        assert_eq!(y(), px(-1.0e9));
+        scroll.handle.set_offset(gpui::point(px(0.), px(-500.)));
+        scroll.sync(key, 1);
+        assert_eq!(y(), px(-500.), "once for each measurement");
+    }
+
     #[test]
     fn growing_content_does_not_end_the_follow_but_scrolling_up_does() {
         // Pinned to the bottom of a 500px-tall transcript, then the tail's block grows by 80px:

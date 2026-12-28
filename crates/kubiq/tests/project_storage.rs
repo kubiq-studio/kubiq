@@ -116,6 +116,7 @@ fn a_project() -> ProjectSnapshot {
             custom_colour: None,
             storage: StorageMode::KubiqManaged,
             temporary: false,
+            system: false,
             created_at: chrono::Utc::now(),
             last_opened_at: None,
             search_excludes: Vec::new(),

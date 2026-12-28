@@ -2070,6 +2070,7 @@ fn a_project(name: &str) -> ProjectSnapshot {
             custom_colour: None,
             storage: Default::default(),
             temporary: false,
+            system: false,
             created_at: Utc::now(),
             last_opened_at: None,
             search_excludes: Vec::new(),
@@ -2129,6 +2130,7 @@ fn the_agents_of_a_space_come_as_a_tab_or_only_in_the_lists(cx: &mut TestAppCont
             debug_dump: None,
             run_dir: None,
             config_dir: None,
+            control: Default::default(),
             thread: Vec::new(),
         };
         let session = WorkSession {

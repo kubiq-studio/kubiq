@@ -32,6 +32,8 @@ pub struct Pty {
     killer: Box<dyn ChildKiller + Send + Sync>,
     /// What the child started, and whether it has ended.
     tree: Arc<stop::Tree>,
+    /// The child's process id, for a reader that says what the pane costs the machine.
+    pid: Option<u32>,
 }
 
 /// What a pane runs: a program, its arguments, and the environment it starts from.
@@ -123,7 +125,8 @@ pub fn spawn(
     let killer = child.clone_killer();
     // `command_for` starts a shell with no arguments as an interactive one.
     let shell = program.args.is_empty() && crate::shells::is_shell(&program.program);
-    let tree = stop::Tree::new(child.process_id(), shell, marker);
+    let pid = child.process_id();
+    let tree = stop::Tree::new(pid, shell, marker);
 
     Ok((
         Pty {
@@ -131,6 +134,7 @@ pub fn spawn(
             writer,
             killer,
             tree,
+            pid,
         },
         child,
     ))
@@ -207,6 +211,11 @@ fn spawn_cwd(folder: &Path) -> PathBuf {
 }
 
 impl Pty {
+    /// The child's process id.
+    pub fn pid(&self) -> Option<u32> {
+        self.pid
+    }
+
     /// Forward this pane's output onto the bus until the harness closes the stream.
     ///
     /// `scan_links` is on only for a login pane: its output is also fed to a

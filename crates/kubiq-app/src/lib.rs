@@ -407,6 +407,21 @@ fn mcp_relay() -> Option<i32> {
     Some(kubiq_host::mcp::relay::run(&url))
 }
 
+/// `kubiq mcp-tool …`: a hidden subcommand, run by an agent, or by a script of it, to call the
+/// tools of its run ([`kubiq_host::mcp::cli`]). Answers `None` when this launch is not the command.
+fn mcp_tool() -> Option<i32> {
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|it| it.to_string_lossy().into_owned())
+        .collect();
+    match args.split_first()? {
+        (first, rest) if first == kubiq_host::mcp::cli::SUBCOMMAND => {
+            Some(kubiq_host::mcp::cli::run(rest))
+        }
+        _ => None,
+    }
+}
+
 /// What the soft limit on open files is raised to when it is lower. macOS starts a process at 256,
 /// which several projects, their watches, indexes and panes pass.
 #[cfg(unix)]
@@ -465,6 +480,11 @@ pub fn run(boot: Boot) {
     // The same again for the MCP stdio relay (`D248`): its standard output is a JSON-RPC stream, so
     // it must be decided before anything this boot would write there.
     if let Some(code) = mcp_relay() {
+        std::process::exit(code);
+    }
+
+    // And for the command that calls the tools of a run (`D333`): its output is the answer.
+    if let Some(code) = mcp_tool() {
         std::process::exit(code);
     }
 

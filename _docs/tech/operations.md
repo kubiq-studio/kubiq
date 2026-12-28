@@ -42,6 +42,7 @@ only in someone's shell history does not exist.
 | `kubiq --serve=<addr>` | Same, on a chosen address — a bare port, an `ip:port`, or an ip on the default port |
 | `kubiq --bind <addr>` | The address to listen on, on its own or refining a `--serve` value |
 | `kubiq --port <n>` | The port to listen on, likewise |
+| `kubiq mcp-tool [<server>[.<tool>] ['<json>']]` | List, show or call the Kubiq tools of a run. Only an agent whose definition names `kubiq-cli` can use it, from its own shell (`D333`) |
 
 **A served run opens no window.** It is the machine's host, not a copy of the interface. It keeps
 its terminal, logs to standard error like `just dev`, and runs until stopped. It takes no part in
@@ -172,7 +173,7 @@ It also links `libX11-xcb.so` into `target/headless-libs/` when only `libX11-xcb
 because GPUI links `-lX11-xcb`. The first run compiles GPUI. A later run takes about 20 seconds. To
 photograph another state, add its host messages to `seed` and a `shot` or `crop` call to `capture`.
 The connectors, the project providers and the Tasks mode over them have their own scenes, in
-`tests/capture/providers.rs` (`providers_capture`) and `tests/capture/work.rs` (`work_capture`).
+`agent_family_capture` (agents that work with other agents), `tests/capture/providers.rs` (`providers_capture`) and `tests/capture/work.rs` (`work_capture`).
 It is tested on Linux only.
 
 ### Screenshots on macOS

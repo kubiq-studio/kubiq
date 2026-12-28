@@ -94,7 +94,10 @@ impl Call {
         let Some(row) = file.link(mission).filter(|row| row.way == Way::LocalSteps) else {
             return;
         };
-        let (_, tasks) = self.shared.work.lock().tasks(self.project);
+        let (_, mut tasks) = self.shared.work.lock().tasks(self.project);
+        // The oldest first. The list itself changes when a step moves, and a pass that stops at the
+        // first step must stop at the same one each time.
+        tasks.sort_by_key(|task| task.id);
         // Before that the steps are a draft, and the planner still changes them.
         let approved = tasks.iter().any(|task| {
             task.id == mission

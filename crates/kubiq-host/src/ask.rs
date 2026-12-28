@@ -157,6 +157,11 @@ impl Asks {
         true
     }
 
+    /// Whether a call of this conversation is parked, so its dialog is on screen.
+    pub fn waits_for(&self, agent: AgentId) -> bool {
+        self.lock().values().any(|parked| parked.agent == agent)
+    }
+
     /// The conversation that parked the call `ask_id`. `None` when it is not being held.
     pub fn owner(&self, ask_id: AskId) -> Option<AgentId> {
         self.lock().get(&ask_id).map(|parked| parked.agent)
@@ -240,6 +245,7 @@ mod tests {
                 },
             ],
             multi_select: false,
+            fields: Vec::new(),
         }
     }
 
@@ -249,6 +255,7 @@ mod tests {
             chosen: vec![label.to_string()],
             other: None,
             notes: None,
+            fields: Vec::new(),
         }])
     }
 

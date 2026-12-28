@@ -42,14 +42,13 @@ use crate::ids::{
     AiProviderId, AnnotationId, AskId, BlockId, BrowserReqId, CloneId, CommentId, ConnectId,
     ConnectionId, DbConnId, DbExportId, DbPlanId, DbProbeId, DbQueryId, DbSessionId, KbSourceId,
     McpSignInId, NavId, NotificationId, OauthAppId, PaneId, ProjectId, PublishId, RemoteCallId,
-    RepoQueryId, SearchId, SessionId, ShareId, SpawnId, SshProfileId, StepId, StoreConnId,
+    RepoQueryId, SearchId, SessionId, ShareId, SshProfileId, StepId, StoreConnId,
     StoreTransferId, SuggestId, TaskId, TaskSrcQueryId, ToolId,
 };
 use crate::kb::{KbSource, KbSourceState, KbSourceStatus};
 use crate::mcp::{McpAuthStatus, McpInfo, McpSignInStage};
 use crate::mission::{
-    HistoryEntry, LaunchOutcome, LaunchRequest, MissionAction, MissionField, MissionSnapshot,
-    MissionTaskAction, NewMission,
+    HistoryEntry, MissionAction, MissionField, MissionSnapshot, MissionTaskAction, NewMission,
 };
 use crate::nav::{KindHint, NavHit, NavTarget};
 use crate::notifications::{
@@ -1417,6 +1416,20 @@ pub enum Message {
     // ── Project family: UI → host ───────────────────────────────────
     /// Every project in the catalogue, probed. Answered with [`Message::ProjectList`].
     ListProjects,
+    /// The projects this window holds now, whole each time it changes. No answer. The host learns
+    /// only the project on screen from everything else a window sends, and an agent whose reach is
+    /// [`AgentReach::Kubiq`] sees the agents of open projects and of no other. The host forgets a
+    /// window's list when the window goes.
+    ///
+    /// The other two facts are what the host needs to start an agent for this window (`D327`):
+    /// the window's own session, and the saved remote of each project that a drone serves. Only a
+    /// window knows which drone it is attached to.
+    ProjectsHeld {
+        projects: Vec<ProjectId>,
+        session_id: SessionId,
+        #[serde(default)]
+        remotes: Vec<(ProjectId, String)>,
+    },
     /// Take a folder into the catalogue. A path that does not exist is refused; no folder is ever
     /// created. A folder already in the catalogue resolves to the project that is there. A
     /// temporary folder is never written to the catalogue and is forgotten once it closes.
@@ -1569,6 +1582,32 @@ pub enum Message {
     /// A window pointed at a project. The host decides what that means and stamps it.
     OpenedProject {
         project_id: ProjectId,
+    },
+    /// Host → UI: open this project in the window, behind the project on screen (`D328`). The user
+    /// accepted the proposal of an agent of this window. `To::Client`, never broadcast. A project
+    /// that some window holds stays where it is. Answered with [`Message::ProjectOpenedBehind`].
+    OpenProjectBehind {
+        project_id: ProjectId,
+    },
+    /// UI → host: the answer to [`Message::OpenProjectBehind`], after the
+    /// [`Message::ProjectsHeld`] that names the project. `error` says why it is not open.
+    ProjectOpenedBehind {
+        project_id: ProjectId,
+        error: Option<String>,
+    },
+    /// UI → host: the user opened the page of the Kubiq agent, or pressed its Start (`D329`). The
+    /// host makes the system project and the definition when they are absent. With `start` it also
+    /// starts the agent, so the window must hold the project first. Answered with
+    /// [`Message::KubiqAgent`].
+    OpenKubiqAgent {
+        start: bool,
+    },
+    /// Host → UI: the answer to [`Message::OpenKubiqAgent`], to the window that asked. It comes
+    /// after the [`Message::ProjectAdded`] of a new system project, and after the
+    /// [`Message::ConversationStarted`] of a start. `error` says why there is no agent.
+    KubiqAgent {
+        project_id: Option<ProjectId>,
+        error: Option<String>,
     },
     /// Take over every pane and every conversation running in a project, from whichever window
     /// owned them until now.
@@ -4264,7 +4303,7 @@ pub enum Message {
     // [`Message::MissionDeleted`] go to every window and each filters by project itself — `D120`'s
     // existing cost, followed rather than fixed. A [`Message::MissionList`], a
     // [`Message::MissionHistory`] and a [`Message::MissionError`] go only to whoever asked, and a
-    // [`Message::MissionLaunch`] to exactly one client.
+    // [`Message::MissionPlannerStarted`] to exactly one client.
     /// Every mission in one project, as snapshots. Answered with [`Message::MissionList`]. Creates
     /// nothing.
     ListMissions {
@@ -4311,17 +4350,6 @@ pub enum Message {
         project_id: ProjectId,
         task_id: TaskId,
     },
-    /// What the window did with a [`Message::MissionLaunch`]. `task_id` is the mission.
-    ///
-    /// **Send this after the launch.** On [`LaunchOutcome::Launched`] the agent id must be one the
-    /// window has already minted and sent a [`Message::StartConversation`] (or a revive) for. An
-    /// `id` the host no longer holds is discarded.
-    MissionLaunched {
-        project_id: ProjectId,
-        task_id: TaskId,
-        id: SpawnId,
-        outcome: LaunchOutcome,
-    },
     /// Something happened to `task_id` that the mission runner may care about.
     ///
     /// **The host's wake to itself, not the interface's message.** The runner runs on the
@@ -4338,16 +4366,12 @@ pub enum Message {
     },
 
     // ── Mission family: host → UI ───────────────────────────────────
-    /// The host asks a window to launch an agent, because only a window can start a conversation.
-    ///
-    /// **`To::Client`, never broadcast**: one window launches, and a broadcast would have every
-    /// window with the project open start its own agent. The window resolves `definition` (or the
-    /// project's default for the role), starts or revives the conversation, assigns it, prompts it
-    /// and answers with [`Message::MissionLaunched`].
-    MissionLaunch {
+    /// The host started or revived the planner of a mission for this window, which now owns the
+    /// mission: it opens the plan. `To::Client`, never broadcast.
+    MissionPlannerStarted {
         project_id: ProjectId,
         task_id: TaskId,
-        request: Box<LaunchRequest>,
+        agent_id: AgentId,
     },
     /// A mission's history, **newest first**, whole (no paging), sent only to whoever asked.
     MissionHistory {
@@ -4434,8 +4458,7 @@ pub enum Message {
         /// The agent that asked for this one. It becomes [`crate::work::WorkAgent::parent`], which
         /// the Teams spawn connector draws off. Always `None` from a mission launch.
         ///
-        /// It is a fact about who asked, not about who the agent works for:
-        /// `Work::assign_agent` clears `parent` on every reassignment.
+        /// It stays through an assignment: the parent gets the reports, whatever the task (`D326`).
         #[serde(default)]
         spawned_by: Option<AgentId>,
         /// Extra folders this one launch may write when isolation is on, on top of the
@@ -4592,6 +4615,42 @@ pub enum Message {
     SetConversationAcceptAll {
         agent_id: AgentId,
         accept_all: bool,
+    },
+    /// Take over an agent that works for another agent, or give it back (`D326`). `false` stops the
+    /// automatic report at the end of each turn. No effect on an agent that no agent started. The
+    /// answer is an `AgentChanged`.
+    SetConversationBackground {
+        agent_id: AgentId,
+        background: bool,
+    },
+    /// End every approval with a time limit that this agent holds
+    /// ([`AgentControl::leases`](crate::work::AgentControl::leases)). The answer is an
+    /// `AgentChanged`.
+    RevokeAgentLeases {
+        agent_id: AgentId,
+    },
+    /// The user's answer for an agent that used up its token budget
+    /// ([`AgentControl::budget`](crate::work::AgentControl::budget)). `true` adds one more budget
+    /// from what is spent now. `false` stops the agent and every agent under it. No effect on an
+    /// agent under its budget. The answer is an `AgentChanged`.
+    AnswerAgentBudget {
+        agent_id: AgentId,
+        go_on: bool,
+    },
+    /// Stop this agent and every agent under it: the running turns are cancelled, and no message of
+    /// another agent starts one again before the user prompts that agent (`D334`).
+    StopAgentFamily {
+        agent_id: AgentId,
+    },
+    /// Ask what an agent does now. The answer is an `AgentInspected`, or nothing for an agent that
+    /// this window does not drive.
+    InspectAgent {
+        agent_id: AgentId,
+    },
+    /// Host → UI: the answer to [`Message::InspectAgent`].
+    AgentInspected {
+        agent_id: AgentId,
+        inspection: Box<crate::work::AgentInspection>,
     },
     /// Give a conversation a new name, from a window that asked to. Written onto
     /// [`WorkAgent::title`](crate::work::WorkAgent::title) on the host's live record and broadcast
@@ -5315,6 +5374,8 @@ impl Message {
             | Message::ProjectStorageMoved { project_id, .. }
             | Message::ProjectStorageError { project_id, .. }
             | Message::OpenedProject { project_id, .. }
+            | Message::OpenProjectBehind { project_id }
+            | Message::ProjectOpenedBehind { project_id, .. }
             | Message::AdoptProject { project_id, .. }
             | Message::RefreshProject { project_id, .. }
             | Message::ServeProject { project_id, .. }
@@ -5598,9 +5659,8 @@ impl Message {
             | Message::MissionTask { project_id, .. }
             | Message::AddGuidance { project_id, .. }
             | Message::LoadHistory { project_id, .. }
-            | Message::MissionLaunched { project_id, .. }
             | Message::MissionSchedule { project_id, .. }
-            | Message::MissionLaunch { project_id, .. }
+            | Message::MissionPlannerStarted { project_id, .. }
             | Message::MissionHistory { project_id, .. }
             | Message::MissionList { project_id, .. }
             | Message::MissionChanged { project_id, .. }
@@ -5818,9 +5878,8 @@ impl Message {
             | Message::MissionTask { project_id, .. }
             | Message::AddGuidance { project_id, .. }
             | Message::LoadHistory { project_id, .. }
-            | Message::MissionLaunched { project_id, .. }
             | Message::MissionSchedule { project_id, .. }
-            | Message::MissionLaunch { project_id, .. }
+            | Message::MissionPlannerStarted { project_id, .. }
             | Message::MissionHistory { project_id, .. }
             | Message::MissionList { project_id, .. }
             | Message::MissionChanged { project_id, .. }
@@ -6248,11 +6307,65 @@ pub struct AgentDefinition {
     /// without it gets a refusal from that tool.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub may_create_workspace: bool,
+    /// Which agents its runs see through the `kubiq-agents` MCP server. The host caps a
+    /// definition that belongs to a project at [`AgentReach::Project`].
+    #[serde(default, skip_serializing_if = "AgentReach::is_default")]
+    pub reach: AgentReach,
+    /// The definitions, by id, whose agents its runs may ask to start through `agent_start`. Empty
+    /// is none. The user approves each start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delegates: Vec<String>,
+    /// The tokens that one of its runs and every agent under it may spend together. Over it, the host
+    /// starts no more of them and delivers no message until the user decides (`D330`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_budget: Option<u64>,
     /// When true, the agent prompt replaces the harness system prompt where the harness allows
     /// it (see [`AgentTypeInfo::system_prompt`]), and is appended to it otherwise. Default off:
     /// the prompt is appended.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub override_system_prompt: bool,
+}
+
+/// Which other agents an agent sees through the `kubiq-agents` MCP server.
+///
+/// Ordered from the narrowest to the widest, so a cap is a `min`.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub enum AgentReach {
+    /// Itself, the agents that started it, and the agents that it started.
+    #[default]
+    Family,
+    /// Every agent of its project.
+    Project,
+    /// Every agent of every open project. Only a global definition can have it: a project
+    /// definition can come from a cloned repository.
+    Kubiq,
+}
+
+impl AgentReach {
+    pub const ALL: [Self; 3] = [Self::Family, Self::Project, Self::Kubiq];
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The word a definition's record holds.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Family => "family",
+            Self::Project => "project",
+            Self::Kubiq => "kubiq",
+        }
+    }
+
+    /// The value of a record's word. An unknown word is the narrowest reach.
+    pub fn parse(word: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|reach| reach.as_str() == word.trim())
+            .unwrap_or_default()
+    }
 }
 
 /// How a prompt joins the harness system prompt. The proto-side twin of the library's
@@ -6270,6 +6383,48 @@ pub enum SystemPromptMode {
 pub struct SystemPromptPick {
     pub text: String,
     pub mode: SystemPromptMode,
+}
+
+impl SystemPromptPick {
+    /// The [`agent_preamble`] of a run as a harness system prompt, when the harness takes one.
+    /// Override on picks Replace, and only with an agent prompt: Replace wipes the harness prompt,
+    /// and the subagent directive alone would leave the harness with nothing else. `None` means
+    /// that the text goes with the first turn.
+    pub fn of(
+        max_subagents: Option<u8>,
+        prompt: &str,
+        replace: bool,
+        support: SystemPromptSupportInfo,
+    ) -> Option<Self> {
+        let mode = if replace && support.replace && !prompt.trim().is_empty() {
+            SystemPromptMode::Replace
+        } else if support.append {
+            SystemPromptMode::Append
+        } else {
+            return None;
+        };
+        Some(Self {
+            text: agent_preamble(max_subagents, prompt)?,
+            mode,
+        })
+    }
+}
+
+/// What a run has to say to the harness before anybody speaks: the subagent ceiling as a directive,
+/// and then the agent prompt. `None` when there is neither.
+pub fn agent_preamble(max_subagents: Option<u8>, prompt: &str) -> Option<String> {
+    let directive = max_subagents.map(subagent_directive);
+    let prompt = Some(prompt.trim().to_string()).filter(|it| !it.is_empty());
+    let parts: Vec<String> = directive.into_iter().chain(prompt).collect();
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
+}
+
+pub const DIRECTIVE_HEAD: &str = "**IMPORTANT: RUN AT MOST ";
+pub const DIRECTIVE_TAIL: &str = " SUBAGENTS AT THE SAME TIME.**";
+
+/// The subagent ceiling as the directive that [`agent_preamble`] opens on.
+pub fn subagent_directive(max: u8) -> String {
+    format!("{DIRECTIVE_HEAD}{max}{DIRECTIVE_TAIL}")
 }
 
 /// Which system-prompt modes a harness accepts on its structured (chat) launch.

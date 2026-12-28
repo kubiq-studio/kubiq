@@ -653,6 +653,9 @@ mod tests {
     fn definition(id: &str, project: Option<ProjectId>) -> AgentDefinition {
         AgentDefinition {
             may_create_workspace: false,
+            reach: Default::default(),
+            delegates: Default::default(),
+            token_budget: None,
             override_system_prompt: false,
             id: id.to_string(),
             description: None,
@@ -965,6 +968,7 @@ mod tests {
             colour: 3,
             custom_colour: None,
             temporary: false,
+            system: false,
             created_at: chrono::Utc::now(),
             last_opened_at: None,
             search_excludes: vec![],

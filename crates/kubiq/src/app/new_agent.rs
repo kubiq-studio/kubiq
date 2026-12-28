@@ -12,7 +12,7 @@ use crate::state::new_agent::{
     task_feedback_prefix,
 };
 use crate::state::prefs::LastStart;
-use kubiq_proto::messages::{TAG_COORDINATOR, TAG_WORKER};
+use kubiq_proto::messages::{AgentReach, TAG_COORDINATOR, TAG_WORKER};
 use kubiq_proto::workspace::{BranchSpec, NewWorkspace, WorkspaceBinding, WorkspaceRefusal};
 
 impl AppState {
@@ -665,6 +665,18 @@ impl AppState {
         self.close_new_agent_list(window, cx);
     }
 
+    pub fn pick_new_agent_token_budget(
+        &mut self,
+        budget: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(form) = self.new_agent_form_mut() {
+            form.token_budget = budget;
+        }
+        self.close_new_agent_list(window, cx);
+    }
+
     /// Bind this start to an attached remote (`Some(save_id)`), or back to local (`None`).
     pub fn pick_new_agent_remote(
         &mut self,
@@ -718,6 +730,23 @@ impl AppState {
     pub fn toggle_new_agent_may_create_workspace(&mut self, cx: &mut Context<Self>) {
         if let Some(form) = self.new_agent_form_mut() {
             form.may_create_workspace = !form.may_create_workspace;
+        }
+        cx.notify();
+    }
+
+    /// Pick the definition form's **Agents it can see** row.
+    pub fn set_new_agent_reach(&mut self, reach: AgentReach, cx: &mut Context<Self>) {
+        if let Some(form) = self.new_agent_form_mut() {
+            form.reach = reach;
+        }
+        cx.notify();
+    }
+
+    /// Tick or untick one definition of the definition form's **Agents it can start** row. The list
+    /// stays down, like the MCP one.
+    pub fn toggle_new_agent_delegate(&mut self, id: String, cx: &mut Context<Self>) {
+        if let Some(form) = self.new_agent_form_mut() {
+            form.toggle_delegate(&id);
         }
         cx.notify();
     }

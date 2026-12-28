@@ -171,6 +171,7 @@ fn a_project() -> ProjectSnapshot {
             custom_colour: None,
             storage: Default::default(),
             temporary: false,
+            system: false,
             created_at: Utc::now(),
             last_opened_at: None,
             search_excludes: Vec::new(),
@@ -219,6 +220,7 @@ fn an_agent(id: AgentId, name: &str) -> WorkAgent {
         debug_dump: None,
         run_dir: None,
         config_dir: None,
+        control: Default::default(),
         thread: Vec::new(),
     }
 }
@@ -1105,4 +1107,57 @@ fn transcript_find_matches_prose_and_skips_folded_blocks() {
     assert_eq!(position_label("parser", 4, Some(3)), "4 of 4");
     assert_eq!(position_label("zzz", 0, None), "no matches");
     assert_eq!(position_label("  ", 0, None), "");
+}
+
+/// An agent that another agent started was asked for by no click: it takes no claim that waits for
+/// the user's own start, moves no tab and opens no panel. The window lists it as any agent.
+#[gpui::test]
+fn an_agent_that_an_agent_started_takes_no_focus_and_no_claim(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let boss = AgentId::generate();
+    fixture.started(an_agent(boss, "boss"), cx);
+    let before = fixture.state.update(cx, |state, cx| {
+        let chats = state.open_project(cx).unwrap().chats.clone();
+        state.pending_chat_attach = Some(chats[0].id);
+        state.pending_chat_open = true;
+        state.sink.messages.pending_attach = true;
+        chats
+    });
+
+    let child = AgentId::generate();
+    let mut started = an_agent(child, "child");
+    started.parent = Some(boss);
+    started.control.background = true;
+    fixture.started(started, cx);
+
+    fixture.state.read_with(cx, |state, cx| {
+        assert_eq!(state.pending_chat_attach, Some(before[0].id));
+        assert!(state.pending_chat_open, "the user's own start still waits");
+        assert!(state.sink.messages.pending_attach);
+        let open = state.open_project(cx).unwrap();
+        assert_eq!(open.chats.len(), before.len(), "no tab was made");
+        assert_eq!(open.chats[0].attached, Some(boss), "and none was moved");
+        assert!(!open.agents.on_screen(child), "no column shows it");
+        assert!(open.agents.is_live(child), "the sidebar lists it");
+        let picks = state.chat_picks(before[0].id, cx);
+        assert!(
+            picks.labels.iter().any(|label| label == "child"),
+            "the chat menu lists it: {:?}",
+            picks.labels
+        );
+    });
+
+    // The mark goes to the agent that it names.
+    fixture
+        .state
+        .update(cx, |state, cx| state.go_to_agent(child, cx));
+    cx.run_until_parked();
+    assert!(fixture.state.read_with(cx, |state, cx| {
+        state
+            .open_project(cx)
+            .unwrap()
+            .chats
+            .iter()
+            .any(|tab| tab.attached == Some(child))
+    }));
 }

@@ -1,9 +1,9 @@
 //! What is known about one conversation, in one panel.
 //!
-//! **A reading, not a form.** Every line here is something the host already said — the work record
-//! it broadcasts and the conversation state the transcript is drawn from — so nothing in this file
-//! sends a message, and a conversation that has not launched yet simply has fewer answers to give
-//! rather than a panel that waits for them.
+//! **A reading, not a form.** Every line here is something the host said: the work record it
+//! broadcasts, the conversation state the transcript is drawn from, and under **Now** the answer to
+//! the question that the window repeats while this panel is up (`D335`). A conversation that has
+//! not launched yet has fewer answers to give, and the panel does not wait for them.
 //!
 //! The three buttons at the foot are the exception, and they are still not questions: a path the
 //! host reported is handed to the desktop's own file manager. Kubiq names none of them and reads
@@ -16,7 +16,7 @@ use gpui::{
 };
 use gpui_component::IconName;
 
-use kubiq_proto::work::WorkAgent;
+use kubiq_proto::work::{AgentInspection, WorkAgent};
 
 use crate::app::AppState;
 use crate::state::conversation::Conversation;
@@ -24,6 +24,7 @@ use crate::theme;
 use crate::theme::{Family, Role};
 use crate::ui::handler;
 use crate::ui::kit::{elided, ghost_button, icon_button, modal, section_label};
+use crate::ui::stats::{humanise, plural, uptime};
 
 /// How wide a row's label column is. One number so every section's values line up down the panel,
 /// which is the whole reason a reading like this is readable at a glance.
@@ -55,6 +56,12 @@ pub fn render(
         .flex_col()
         .gap_3()
         .pt_3()
+        .children(
+            app.inspection
+                .as_ref()
+                .filter(|(agent, _)| *agent == id)
+                .map(|(_, inspection)| now(inspection)),
+        )
         .child(definition(conversation, record))
         .child(account(conversation, record))
         .child(tokens(conversation, record))
@@ -71,6 +78,85 @@ pub fn render(
         handler(&entity, |this, _, cx| this.dismiss_conversation_info(cx)),
         window,
     )
+}
+
+/// What the agent does now. An agent gets the same facts from `agent_inspect`. A line that nobody
+/// reported is not drawn, because most of them are true only of an agent that works.
+fn now(it: &AgentInspection) -> AnyElement {
+    let mut state = it.state.replace('_', " ");
+    if let Some(seconds) = it.turn_seconds {
+        state.push_str(&format!(", turn of {}", lasted(seconds)));
+    }
+    if let Some(seconds) = it.last_event_seconds {
+        state.push_str(&format!(", last event {} ago", lasted(seconds)));
+    }
+    let mut section = group("Now").child(row("info-state", "State", state));
+    for (at, tool) in it.open_tools.iter().enumerate() {
+        let who = if tool.by_subagent { ", subagent" } else { "" };
+        let title = tool.title.lines().next().unwrap_or_default();
+        section = section.child(row(
+            ("info-tool", at),
+            "Runs",
+            format!("{title} ({}{who})", lasted(tool.seconds)),
+        ));
+    }
+    if let Some(error) = &it.last_error {
+        section = section.child(row("info-error", "Last error", error.clone()));
+    }
+    if let Some(process) = &it.process {
+        section = section.child(row(
+            "info-process",
+            "Process",
+            format!(
+                "{} {}, {:.0}% CPU, {}, {} {}, up {}",
+                process.name,
+                process.pid,
+                process.cpu_percent,
+                humanise(process.memory_bytes),
+                process.child_count,
+                plural(process.child_count, "child", "children"),
+                lasted(process.uptime_seconds),
+            ),
+        ));
+    }
+    if let Some(folder) = &it.folder {
+        section = section.child(row("info-folder", "Folder", folder.clone()));
+    }
+    if let Some(branch) = &it.branch {
+        let changes = match it.uncommitted_files {
+            Some(0) | None => String::new(),
+            Some(files) => format!(
+                ", {files} uncommitted {}",
+                plural(files as usize, "file", "files")
+            ),
+        };
+        section = section.child(row("info-branch", "Branch", format!("{branch}{changes}")));
+    }
+    if let Some(task) = &it.task {
+        section = section.child(row("info-task", "Task", task.clone()));
+    }
+    if let Some((done, all)) = it.todo {
+        section = section.child(row("info-todo", "To-do", format!("{done} of {all} done")));
+    }
+    if it.compactions > 0 {
+        section = section.child(row(
+            "info-compactions",
+            "Compactions",
+            it.compactions.to_string(),
+        ));
+    }
+    if let Some(cost) = it.cost_usd {
+        section = section.child(row("info-cost", "Cost", format!("${cost:.2}")));
+    }
+    section.into_any_element()
+}
+
+/// `40s`, `3m 05s`, `2h 10m`.
+fn lasted(seconds: u64) -> String {
+    match seconds {
+        0..60 => format!("{seconds}s"),
+        _ => uptime(seconds),
+    }
 }
 
 /// Which harness answers this conversation, as what, and under which permission mode.

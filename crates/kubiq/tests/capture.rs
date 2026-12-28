@@ -111,6 +111,7 @@ fn snapshot() -> ProjectSnapshot {
             custom_colour: None,
             storage: Default::default(),
             temporary: false,
+            system: false,
             created_at: Utc::now(),
             last_opened_at: None,
             search_excludes: Vec::new(),
@@ -263,6 +264,7 @@ fn agent(
         debug_dump: None,
         run_dir: None,
         config_dir: None,
+        control: Default::default(),
         thread: Vec::new(),
     }
 }
@@ -2629,6 +2631,99 @@ fn chat_find_capture() {
         kubiq::ui::conversation::find::step(s, slot, false, cx)
     });
     fx.shot("chat-find-prev");
+}
+
+/// Agents that work with other agents (`D326`): All Teams with the agent over every project on top,
+/// the sidebar with its marks, and the chat of a background agent.
+#[test]
+#[ignore]
+fn agent_family_capture() {
+    use kubiq_proto::conversation::ConvContent;
+    use kubiq_proto::messages::AgentReach;
+    use kubiq_proto::work::{AgentLease, MAIL_PREFIX};
+    let mut fx = open_sized(1500., 900.);
+    let p = fx.project;
+    let session = WorkSession {
+        id: SessionId::generate(),
+        name: "kubiq".to_string(),
+        branch: "main".to_string(),
+        worktree: false,
+    };
+    let make = |name: &str, activity| agent(name, session.id, "main", activity, "Claude Code");
+    let mut boss = make("coordinator", Activity::Thinking);
+    let mut parser = make("parser", Activity::Writing);
+    let mut tests = make("tests", Activity::Writing);
+    let peer = make("reviewer", Activity::Thinking);
+    let alone = make("alone", Activity::Thinking);
+    boss.control.reach = AgentReach::Kubiq;
+    boss.control.leases = vec![AgentLease {
+        what: "Messages from coordinator to reviewer".to_string(),
+        to: Some(peer.id),
+        until: Utc::now().timestamp_millis() + 3_600_000,
+    }];
+    for child in [&mut parser, &mut tests] {
+        child.parent = Some(boss.id);
+    }
+    parser.control.background = true;
+    parser.control.waiting = 2;
+    let mut tasks = Vec::new();
+    for (key, title, owner) in [
+        ("K-1", "Fix the parser", &mut parser),
+        ("K-2", "Cover it with tests", &mut tests),
+    ] {
+        let task = a_task(key, title, Status::InProgress);
+        owner.task = Some(task.id);
+        tasks.push(task);
+    }
+    let agents = vec![boss, parser.clone(), tests, peer, alone];
+    for agent in &agents {
+        fx.send(Message::ConversationStarted {
+            project_id: p,
+            agent: Box::new(agent.clone()),
+            session: session.clone(),
+            accepts_input: true,
+        });
+    }
+    fx.send(Message::WorkList {
+        project_id: p,
+        sessions: vec![session],
+        agents,
+        tasks,
+    });
+    let head = "(project kubiq, the agent that you work for). This is not from the user.";
+    for (seq, content) in [
+        format!("{MAIL_PREFIX}coordinator\" {head}\n\nThe parser drops the last line. Fix it."),
+        "The loop exits before it reads the tail. I will fix it.".to_string(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let content = ConvContent::Text(content);
+        let update = match seq {
+            0 => ConvUpdate::UserChunk {
+                content,
+                message_id: Some("u".to_string()),
+                at: None,
+            },
+            _ => ConvUpdate::AgentChunk {
+                content,
+                message_id: Some("m".to_string()),
+                subagent: None,
+                at: None,
+            },
+        };
+        fx.send(Message::ConversationUpdate {
+            agent_id: parser.id,
+            seq: seq as u64 + 1,
+            update: Box::new(update),
+            raw: None,
+        });
+    }
+    fx.mode(RailMode::TEAMS_ALL);
+    fx.shot("family-all-teams");
+    fx.mode(RailMode::AGENTS);
+    update(&mut fx, |s, _, cx| s.go_to_agent(parser.id, cx));
+    fx.shot("family-agents");
 }
 
 /// A window with one agent whose conversation is empty.

@@ -103,6 +103,10 @@ impl ProcessKill {
 }
 
 impl crate::io::AgentKill for ProcessKill {
+    fn pid(&self) -> Option<u32> {
+        Some(self.pid)
+    }
+
     fn kill(&self) -> Result<()> {
         let pid = self.pid.to_string();
         #[cfg(unix)]

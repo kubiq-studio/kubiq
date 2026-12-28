@@ -864,7 +864,9 @@ fn a_space_calls_the_tools_of_the_agents() {
         }
         let line = window.line(&format!("{name} "));
         assert!(line.contains(want), "{line}");
-        assert!(!line.contains(".sqlite") && !line.contains('#'), "{line}");
+        // A page of the help has headings, and it is there only in a build inside the repository.
+        let clean = name == "help" || !line.contains('#');
+        assert!(!line.contains(".sqlite") && clean, "{line}");
         all.push(line);
     }
     // The dialog of the space for a handler that asks. A real agent has none of it.

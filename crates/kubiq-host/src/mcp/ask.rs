@@ -63,6 +63,7 @@ impl From<Asked> for AskQuestion {
             header: asked.header,
             options: asked.options,
             multi_select: asked.multi_select,
+            fields: Vec::new(),
         }
     }
 }
@@ -342,6 +343,7 @@ mod tests {
             chosen: vec!["Left".to_string()],
             other: None,
             notes: None,
+            fields: Vec::new(),
         }])
     }
 
@@ -432,6 +434,7 @@ mod tests {
                 chosen: vec!["Left".to_string()],
                 other: None,
                 notes: Some("but only for now".to_string()),
+                fields: Vec::new(),
             }])
         ));
 
@@ -504,6 +507,7 @@ mod tests {
                 chosen: vec!["Left".to_string()],
                 other: None,
                 notes: None,
+                fields: Vec::new(),
             }]),
         ) {
             crate::armed::Answering::Settled(settled) => settled,

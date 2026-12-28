@@ -21,6 +21,7 @@ mod fence;
 pub mod figure;
 pub mod find;
 pub mod info;
+pub mod lineage;
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -45,7 +46,7 @@ use kubiq_proto::conversation::{
 };
 use kubiq_proto::figure::FigureState;
 use kubiq_proto::quota::QuotaSnapshot;
-use kubiq_proto::work::{Activity, AgentId};
+use kubiq_proto::work::{Activity, AgentBudget, AgentId, mail_sender};
 
 use crate::app::AppState;
 use crate::state::conversation::{
@@ -55,7 +56,7 @@ use crate::state::conversation::{
 use crate::state::figures::Home;
 use crate::state::file_picker::{SizeReading, size_label, size_reading};
 use crate::state::settings::snapshot_from_rate_limit;
-use crate::state::transcript_find::user_markdown;
+use crate::state::transcript_find::user_source;
 use crate::state::work::format_tokens;
 use crate::state::{AttachmentPreview, MenuId};
 use crate::theme;
@@ -147,6 +148,7 @@ pub fn render(
         // caller that sets `view.header`, has no equivalent of the chat panel's chevron to pass.
         root = root.child(lifecycle_header(app, conversation, &view, None, cx));
     }
+    root = root.children(lineage::head_line(app, id, &view, cx));
     if let Some(subagent) = conversation.viewing_subagent() {
         let tab = subagents.iter().find(|tab| tab.id == subagent);
         root = root.child(reading_strip(
@@ -165,6 +167,9 @@ pub fn render(
             &view,
             cx,
         ));
+    }
+    if let Some(budget) = conversation.budget.filter(AgentBudget::over) {
+        root = root.child(budget_strip(id, &budget, &view, cx));
     }
     if let Some(error) = &conversation.error {
         // The sentence wraps rather than running off the edge (`T-326`): a launch failure is an
@@ -227,7 +232,7 @@ pub fn render(
         // nothing is added to the layout and the row below does not move to make room for a
         // handle. Only where there is a field to resize: a footer on its own has no height to
         // give.
-        if view.composer && conversation.accepts_input {
+        if view.composer && conversation.accepts_input && !app.in_background(id, cx) {
             bottom = bottom.child(composer_grip(&view, cx));
         }
         // Above the activity bar, the footer and the composer: what is queued is not part of the
@@ -306,6 +311,10 @@ pub fn lifecycle(conversation: &Conversation) -> Lifecycle {
 /// is the position-matching skew the list itself exists to prevent. It moves whenever a row or a
 /// separator is added above it, which is the other half of why it is not a literal.
 pub const LIFECYCLE_DUMP_ROW: usize = 9;
+
+/// Which row of [`lifecycle_menu_rows`] is the rule above Hide and Close. The rows of
+/// [`lineage::menu_rows`] go in front of it.
+pub const LIFECYCLE_CLOSING_RULE: usize = 10;
 
 /// The rows the lifecycle menu draws, in order, each with whether it applies — a pure reading of
 /// the conversation's own state, pulled out of [`lifecycle_header`] so the enable/disable rule is
@@ -527,6 +536,26 @@ pub fn lifecycle_menu(
         }
     }
 
+    // What the agent has to do with the other agents goes above the closing pair, under a rule of
+    // its own. The rows come and go, so [`lifecycle_menu_rows`] does not count them: the pick below
+    // answers them from this same list, and hands every other row on at its own index.
+    let lineage = app
+        .teams_agent(id, cx)
+        .map(|agent| {
+            let controller = app.controller_of(agent).map(|it| it.name.as_str());
+            lineage::menu_rows(
+                agent,
+                controller,
+                app.leads_agents(id),
+                chrono::Utc::now().timestamp_millis(),
+            )
+        })
+        .unwrap_or_default();
+    items.splice(
+        LIFECYCLE_CLOSING_RULE..LIFECYCLE_CLOSING_RULE,
+        lineage.iter().map(lineage::LineageRow::item),
+    );
+
     let mut row = div().flex().flex_none().items_center().child(
         div()
             .id(view.eid("lifecycle"))
@@ -558,7 +587,11 @@ pub fn lifecycle_menu(
             point(px(at.0), px(at.1)),
             items,
             indexed(&entity, move |this, index, _window, cx| {
-                this.pick_conversation_menu(id, index, cx);
+                match index.checked_sub(LIFECYCLE_CLOSING_RULE) {
+                    Some(at) if at < lineage.len() => lineage::run(this, id, lineage[at].verb, cx),
+                    Some(_) => this.pick_conversation_menu(id, index - lineage.len(), cx),
+                    None => this.pick_conversation_menu(id, index, cx),
+                }
             }),
             handler(&entity, |this, _, cx| this.dismiss_conversation_menu(cx)),
         ));
@@ -1745,6 +1778,9 @@ fn transcript(
             if forced && let Some(scroll) = scroll {
                 scroll.report_force_result(again);
             }
+            if again && let Some(scroll) = scroll {
+                scroll.note_remeasured();
+            }
             // The window starts the renders a frame asks for before this list is laid out, so a
             // picture first asked for here waits for one more frame.
             again |= app.diagrams_wanted();
@@ -2116,8 +2152,9 @@ fn user_turn(
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     // The same markdown path an agent's body takes; only the text differs, in that a typed line
-    // break stays a line break (see [`user_markdown`]).
-    let source = SharedString::from(user_markdown(text));
+    // break stays a line break, and the header of another agent's message is left out (see
+    // [`user_source`]).
+    let source = SharedString::from(user_source(text));
     let markdown = match body_cache {
         Some((scroll, key)) => {
             let state = scroll.body(key, &source, cx);
@@ -2126,20 +2163,32 @@ fn user_turn(
         }
         None => TextView::markdown(view.eid(&format!("md-{ix}")), source),
     };
+    // A turn that another agent sent has its sender's name, and neither the accent nor the indent of
+    // the user's own.
+    let sender = mail_sender(text);
+    let (fill, edge) = match sender {
+        Some(_) => (theme::surface(), theme::border()),
+        None => (theme::accent_soft(), theme::accent()),
+    };
     let mut said = div()
         .p_2()
-        .bg(theme::accent_soft())
+        .bg(fill)
         .border_l(px(theme::accent_edge()))
-        .border_color(theme::accent())
+        .border_color(edge)
         .text_size(theme::font(theme::Family::Conversation, theme::Role::Body))
         .text_color(theme::text())
+        .children(sender.map(lineage::sender))
         .child(code_copy(markdown, view, ix).on_link_click(on_agent_link(root.clone(), agent)));
 
     if !files.is_empty() {
         said = said.child(sent_attachment_tags(agent, ix, files, preview, view, cx));
     }
 
-    div().pl_6().flex_none().child(said).into_any_element()
+    div()
+        .when(sender.is_none(), |this| this.pl_6())
+        .flex_none()
+        .child(said)
+        .into_any_element()
 }
 
 /// Resolve the conversation's owner when clicked, rather than the window's active project.
@@ -2974,6 +3023,73 @@ fn fenced(text: &str) -> String {
     format!("{fence}text\n{text}\n{fence}")
 }
 
+/// The strip of an agent that used up its token budget (`D330`). It stays after **Stop**, because
+/// nothing under the agent moves until the user allows more.
+fn budget_strip(
+    agent: AgentId,
+    budget: &AgentBudget,
+    view: &ConversationView,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let (soft, edge) = match budget.asks() {
+        true => (theme::warning_soft(), theme::warning()),
+        false => (theme::pane_bg(), theme::border()),
+    };
+    div()
+        .id(view.eid("budget"))
+        .px_3()
+        .py_1p5()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .bg(soft)
+        .border_l(px(theme::accent_edge()))
+        .border_color(edge)
+        .child(
+            mono(budget_line(budget), theme::text())
+                .flex_1()
+                .min_w(px(0.))
+                .whitespace_normal()
+                .text_size(theme::font(theme::Family::Conversation, theme::Role::Label)),
+        )
+        .children(budget.asks().then(|| {
+            div()
+                .flex_none()
+                .debug_selector(|| "budget-stop".to_string())
+                .child(ghost_button(
+                    view.eid("budget-stop"),
+                    None,
+                    "Stop",
+                    cx.listener(move |this, _, _, cx| this.answer_agent_budget(agent, false, cx)),
+                ))
+        }))
+        .child(
+            div()
+                .flex_none()
+                .debug_selector(|| "budget-more".to_string())
+                .child(primary_button(
+                    view.eid("budget-more"),
+                    None,
+                    format!("Allow {} more", format_tokens(budget.step)),
+                    cx.listener(move |this, _, _, cx| this.answer_agent_budget(agent, true, cx)),
+                )),
+        )
+        .into_any_element()
+}
+
+fn budget_line(budget: &AgentBudget) -> String {
+    let spent = format!(
+        "This agent and the agents it started spent {} of {} tokens.",
+        format_tokens(budget.spent),
+        format_tokens(budget.limit)
+    );
+    match budget.asks() {
+        true => format!("{spent} No more of them start, and their messages wait for you."),
+        false => format!("{spent} You stopped them."),
+    }
+}
+
 /// That something is waiting, kept in view above the footer while the prompt itself is anywhere in
 /// the transcript.
 ///
@@ -3684,11 +3800,15 @@ fn composer(
             .into_any_element();
     }
 
+    let id = conversation.id;
+    if let Some(closed) = lineage::closed_composer(app, id, cx) {
+        return closed;
+    }
+
     let Some(input) = app.column_inputs.get(view.slot).cloned() else {
         return div().into_any_element();
     };
     let entity = cx.entity();
-    let id = conversation.id;
     let slot = view.slot;
     // Attachments alone are something to send: the prompt that goes out is what was typed *plus*
     // every attached path as a mention, so a turn that is only files is not an empty one.
@@ -4549,6 +4669,7 @@ fn queue_list(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::transcript_find::user_markdown;
     use kubiq_proto::conversation::{ConvContent, ConvUpdate, ToolCallPatch};
     use kubiq_proto::work::AgentId;
 
@@ -4577,6 +4698,16 @@ mod tests {
         );
         assert_eq!(user_markdown("a\r\nb\r\n\r\nc"), "a  \nb\n\nc");
         assert_eq!(user_markdown("```code```\na\nb"), "```code```  \na  \nb");
+    }
+
+    /// The header the host writes on another agent's message is not drawn, and the same words from
+    /// the user are.
+    #[test]
+    fn the_header_of_an_agents_message_is_left_out() {
+        let mail = "[Kubiq] Message from agent \"boss\" (project a). This is not from the user.";
+        assert_eq!(user_source(&format!("{mail}\n\nhello")), "hello");
+        assert_eq!(user_source(mail), "");
+        assert_eq!(user_source("hello\n\nthere"), "hello\n\nthere");
     }
 
     fn conversation() -> Conversation {

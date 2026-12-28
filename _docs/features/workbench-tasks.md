@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The rail's Tasks mode — a column per status, a card per task, what a drag means, the labels and the filter that narrow it, missions — a parent task worked by a deterministic runner — and the children they spawn, the task panel that reports one task whole and edits it a field at a time, the plan a mission opens as a tab, and the project providers — their settings pages, the Work items and Pull requests tabs, the preview, the dialogs and the review draft.
 read_when: you are changing the tasks board — its columns, its cards, what a drag means, the task panel, a task's attachments or labels, a mission, the plan surface and its annotations, or what Kubiq does with a work item or a pull request of a project provider
-updated: 2026-12-24
+updated: 2026-12-28
 verified: 2026-12-15
 code_anchors: [crates/kubiq/src/state/board.rs, crates/kubiq/src/app/board.rs, crates/kubiq/src/ui/board/mod.rs, crates/kubiq/src/state/tasksrc.rs, crates/kubiq/src/app/tasksrc.rs, crates/kubiq/src/ui/tasksrc.rs, crates/kubiq/tests/tasksrc.rs, crates/kubiq/src/ui/board/detail.rs, crates/kubiq/src/ui/board/form.rs, crates/kubiq/tests/board.rs, crates/kubiq/src/state/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-host/src/store/file.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/plan/service.rs, crates/kubiq-host/src/plan/queue.rs, crates/kubiq-host/src/plan/blocks.rs, crates/kubiq-proto/src/blocks.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq/src/app/plan.rs, crates/kubiq/src/app/editor.rs, crates/kubiq/src/state/plan.rs, crates/kubiq/src/state/document.rs, crates/kubiq/src/ui/document.rs, crates/kubiq/src/ui/mdview/annotation.rs, crates/kubiq/tests/plan.rs, crates/kubiq/src/state/new_mission.rs, crates/kubiq/src/app/new_mission.rs, crates/kubiq/src/ui/new_mission.rs, crates/kubiq/tests/new_mission.rs, crates/kubiq/src/state/mission.rs, crates/kubiq/src/app/mission.rs, crates/kubiq/src/ui/mission/mod.rs, crates/kubiq/src/ui/mission/panel.rs, crates/kubiq/src/ui/mission/full.rs, crates/kubiq/src/ui/mission/wbs.rs, crates/kubiq/src/ui/mission/settings.rs, crates/kubiq/src/ui/mission/menu.rs, crates/kubiq/src/ui/mission/note.rs, crates/kubiq/src/state/wbs.rs, crates/kubiq/src/app/wire.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mission/prompts.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/providers.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-host/src/tasksrc/mod.rs, crates/kubiq-host/src/tasksrc/forge.rs, crates/kubiq-host/src/tasksrc/rights.rs, crates/kubiq-host/src/tasksrc/line.rs, crates/kubiq-host/src/tasksrc/wire.rs, crates/kubiq-host/src/tasksrc/store.rs, crates/kubiq-host/src/tasksrc/sync.rs, crates/kubiq-host/src/tasksrc/outbound.rs, crates/kubiq-host/src/tasksrc/service.rs, crates/kubiq-host/src/tasksrc/trello.rs, crates/kubiq-host/src/tasksrc/github/mod.rs, crates/kubiq-host/src/tasksrc/github/api.rs, crates/kubiq-host/src/tasksrc/projects/mod.rs, crates/kubiq-host/src/tasksrc/projects/memory.rs, crates/kubiq-host/src/tasksrc/projects/local.rs, crates/kubiq-host/src/tasksrc/projects/view.rs, crates/kubiq-host/src/tasksrc/projects/verbs.rs, crates/kubiq-host/src/tasksrc/projects/steps.rs, crates/kubiq-host/src/tasksrc/projects/copies.rs, crates/kubiq-host/src/tasksrc/projects/asks.rs, crates/kubiq-host/src/tasksrc/projects/agents.rs, crates/kubiq/src/state/providers.rs, crates/kubiq/src/app/providers.rs, crates/kubiq/src/state/providers_page.rs, crates/kubiq/src/app/providers_page.rs, crates/kubiq/src/ui/providers/page.rs, crates/kubiq/src/ui/providers/ways.rs, crates/kubiq/src/state/items.rs, crates/kubiq/src/app/items.rs, crates/kubiq/src/app/items_verbs.rs, crates/kubiq/src/state/items_dialogs.rs, crates/kubiq/src/ui/items/mod.rs, crates/kubiq/src/ui/items/preview.rs, crates/kubiq/src/ui/items/dialogs.rs, crates/kubiq/src/state/pulls.rs, crates/kubiq/src/app/pulls.rs, crates/kubiq/src/ui/pulls/mod.rs, crates/kubiq/src/ui/pulls/draft.rs, crates/kubiq/src/ui/board/linked.rs, crates/kubiq/tests/providers.rs, crates/kubiq/tests/work_items.rs, crates/kubiq/tests/pull_requests.rs]
 depends_on: [feat-workbench, tech-ui]
@@ -279,9 +279,9 @@ runner does the rest — unless the driver is `coordinator`, the one mode with a
    and `manage-kubiq-tasks` can be assigned; replacing it stops the old one). It reads
    `mission_overview` and starts tasks with `start_task`, which only it may call and only while
    the mission runs. Whenever a task changes column, becomes ready, loses its worker or cannot be
-   started, or the phase moves, a *Mission update* is written to the mission's coordinator inbox
-   and given to it as its next turn; a coordinator that has stopped is revived with every update it
-   missed. While Running without a live coordinator, Needs you shows **Coordinator stopped** with
+   started, or the phase moves, the coordinator gets a *Mission update* as its next turn. One that
+   has stopped comes back for it. The coordinator is the parent of the workers and the reviewers
+   (`D327`): it can write to each one, and they report to it, with no approval. While Running without a live coordinator, Needs you shows **Coordinator stopped** with
    **Start coordinator**, which carries the waiting updates too. A worker moves its task to `in review`: with
    `approve` off the task counts as satisfied, with it on the task waits for **Confirm** (`done`) or
    **Reject…** (the feedback is recorded as a comment and sent to the live worker as its next turn,
@@ -1156,10 +1156,10 @@ reaches only whoever asked. The window keeps what it is told in a per-project
 `MissionView::selected` pointed at the task that was removed. The full family and its payloads are in
 [`../tech/transport-contract.md`](../tech/transport-contract.md).
 
-**The runner's one request of a window is a launch.** The host posts `MissionLaunch`, addressed to
-one client, carrying a `LaunchRequest` (role, task, definition, MCP servers, prompt, for a
-planner the conversation to resume, and the workspace `root` to start in); the window starts or revives the conversation, assigns it,
-prompts it and answers `MissionLaunched` naming the same `SpawnId`. `Message::MissionSchedule` is the
+**The host starts the mission's agents (`D327`).** The runner decides a `Launch`, and
+`coordinator/crew.rs` starts it with the code that starts an agent for another agent. The window of the
+mission gets a `ConversationStarted` for each one, and `MissionPlannerStarted` for the planner.
+`Message::MissionSchedule` is the
 host's own wake to the runner, named on the wire because it crosses the same coordinator inbox every
 other message does, though no window sends one.
 
@@ -1472,10 +1472,10 @@ The new-mission dialog is three modules on the New agent form's own division: `s
 the mutators and `start_new_mission()`, which sends one `CreateMission`. The host does everything
 else — `Missions::create` (`crates/kubiq-host/src/mission/mod.rs`) makes the parent, writes the brief
 (the requirements are its `description`, the attachments its `attachments`), adopts the included
-tasks, saves the initial plan as revision one, reading a picked file itself, and posts the planner's
-`MissionLaunch`. The driver is three pills (*Auto*, *Manual*, *Coordinator*); the planner, worker and
+tasks, saves the initial plan as revision one, reading a picked file itself, and launches the
+planner. The driver is three pills (*Auto*, *Manual*, *Coordinator*); the planner, worker and
 — under *Coordinator* only — coordinator pickers list every agent definition the project can see
-(`SettingsState::definitions_in`); `None` leaves the choice to the window's default for the role.
+(`SettingsState::definitions_in`); `None` leaves the choice to the default for the role (`mission::default_definition`).
 Assigning an open agent as the coordinator is the mission's Settings tab (*Coordinator agent*,
 `AppState::coordinator_candidates`), not the dialog.
 `Layer::NewMission` raises the dialog over the board.
@@ -1680,16 +1680,15 @@ saying which are live and what the rest wait on. `app/mission.rs` carries the re
 (`AppState::mission`, `AppState::mission_view`, `AppState::open_missions` for the `+` menu's
 *Missions* stage), the window edits (`open_mission_panel`/`open_mission_full`/`open_mission_modal`/
 `open_mission_tab` choose the shape and queue a `PanelEdit::Reveal`; `open_mission_tasks` is what a
-progress-bar segment calls) and every gesture as one message. **`launch_for_mission` is the one thing
-only a window can do**: it answers a `MissionLaunch` by starting or reviving the conversation
-(`compose_mission_launch`) and sending `MissionLaunched`. `ui/mission/panel.rs::render` draws the side
+progress-bar segment calls) and every gesture as one message. `own_mission` answers
+`MissionPlannerStarted`: the window opens the plan once the mission is planning. `ui/mission/panel.rs::render` draws the side
 panel's fixed chrome, its foldable sections (`MissionSection`) and the guidance composer;
 `ui/mission/full.rs::modal`/`tab` are the two frames over the shared `body()`, with `TABS` the five
 tabs; `ui/mission/menu.rs`, `settings.rs`, `wbs.rs` and `note.rs` are the `⋯`, the Settings tab, the
 Tasks tab and the note dialog. `ui/board/detail.rs` draws the Mission block and `ui/board/mod.rs` the
 card chips. `crate::state::work::WorkProjection::work_state` and `work_state_counts` are the derivation
 the progress bar and the Tasks tab read. `app/wire.rs`'s `MissionList`/`MissionChanged`/
-`MissionDeleted`/`MissionHistory`/`MissionError`/`MissionLaunch` arms are the receive path.
+`MissionDeleted`/`MissionHistory`/`MissionError`/`MissionPlannerStarted` arms are the receive path.
 
 `crate::mission::Missions` (`crates/kubiq-host/src/mission/mod.rs`) is the family's own service,
 reached the way `Plans` reaches its store and held behind a `Handle` so the coordinator and the
@@ -1703,12 +1702,11 @@ task's worker, abandon an orphaned review); `needs_you()` and `snapshot()` deriv
 draws from the same inputs. `Missions` carries the steps out on the coordinator's thread, writing
 each transition as a `RunEvent` comment (`CommentAuthor::Kubiq`) on the task it concerns. The
 coordinator wakes it (`Coordinator::wake_runner`) on a task change, an agent's end, a setting
-change, `MissionLaunched` and `MissionSchedule`; it keeps no thread and no timer. `AUTO_FAIL_CAP` is
+change, the end of a launch and `MissionSchedule`; it keeps no thread and no timer. `AUTO_FAIL_CAP` is
 two. `mission/prompts.rs` composes what the runner says to the agents it launches: a worker gets the
 task, the plan and the guidance inline, because it has no mission server; the planner and the mission
 reviewer carry `kubiq-mission` and `kubiq-doc` and are pointed at the tools. Everything held only in
-memory — launches in flight, the window to address, failed launches, feedback waiting on a busy
-worker — is lost on a restart, and the first pass afterwards marks tasks with no live worker as gone.
+memory — launches in flight, the window to address, failed launches — is lost on a restart, and the first pass afterwards marks tasks with no live worker as gone.
 
 **A launch runs in the workspace `MissionSettings::workspace` names** (`D252`).
 `Missions::placement` picks a binding and a branch. `Main` picks none, and the launch goes out at
@@ -1774,7 +1772,7 @@ the mission's own.
 | A mission panel or full view is open for a task whose `TaskRecord` has not arrived yet | Both draw a "Loading" empty page — a frame, not a state, since the task and its `MissionSnapshot` answer separately |
 | A `MissionDeleted` names the task a `MissionView` is selected on | The selection clears. The snapshot leaves `OpenProject::missions`, so a panel or a full view still open for that task falls back to the "not held" empty page above rather than reporting a stale mission |
 | A mission action is asked outside the phase it belongs to, or **Approve plan** with an empty plan | `MissionError` with a sentence; nothing is written |
-| A launch fails — no definition tagged for the role, or the definition is gone | `MissionLaunched` carries `Failed`, the runner writes a `LaunchFailed` comment, and the task waits for **Start** or **Retry** rather than relaunching |
+| A launch fails — no definition tagged for the role, or the definition is gone | The runner writes a `LaunchFailed` comment, and the task waits for **Start** or **Retry** rather than relaunching |
 | The workspace a launch needs cannot be made — its branch exists or is checked out elsewhere | Nothing launches. The runner writes a `LaunchFailed` comment naming the refusal, and the task waits for **Start** or **Retry** |
 | A worker exits, or is stopped, with its task still `in progress` | The task shows **⚠ worker gone** and **Retry**; nothing restarts on its own, and the same holds after a restart of the app |
 | A reviewer fails the same task twice in a row | The loop stops and the task shows in Needs you with **Confirm anyway** |

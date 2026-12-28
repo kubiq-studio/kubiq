@@ -1058,6 +1058,7 @@ fn record_for(root: &Root) -> ProjectRecord {
         // host delete the folder on Forget. Neither is true here — a drone writes nothing down
         // and deletes nothing — so the honest value is the plain one.
         temporary: false,
+        system: false,
         created_at: chrono::Utc::now(),
         last_opened_at: None,
         search_excludes: Vec::new(),
@@ -1124,6 +1125,11 @@ fn refusal(message: &Message) -> Option<Message> {
         | ResumeConversation { agent_id }
         | SetConversationPersistent { agent_id, .. }
         | SetConversationAcceptAll { agent_id, .. }
+        | SetConversationBackground { agent_id, .. }
+        | RevokeAgentLeases { agent_id }
+        | AnswerAgentBudget { agent_id, .. }
+        | StopAgentFamily { agent_id }
+        | InspectAgent { agent_id }
         | SetConversationDebugDump { agent_id, .. }
         | ReviveConversation { agent_id, .. } => ConversationError {
             agent_id: *agent_id,
@@ -1309,6 +1315,10 @@ fn refusal(message: &Message) -> Option<Message> {
         | SetProjectToolsShell { .. }
         | LocateProject { .. }
         | OpenedProject { .. }
+        | OpenProjectBehind { .. }
+        | ProjectOpenedBehind { .. }
+        | OpenKubiqAgent { .. }
+        | KubiqAgent { .. }
         | RefreshProject { .. }
         | GetPreferences { .. }
         | SetPreferences { .. } => ProjectError {

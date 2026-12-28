@@ -531,6 +531,7 @@ fn a_live_agent(work: &mut Work, project: ProjectId, parent: Option<AgentId>) ->
         debug_dump: None,
         run_dir: None,
         config_dir: None,
+        control: Default::default(),
         thread: Vec::new(),
     };
     work.add_live_agent(
@@ -1453,7 +1454,7 @@ fn nothing_in_the_work_family_is_broadcast() {
 }
 
 #[test]
-fn moving_an_agent_to_another_task_clears_its_parent() {
+fn moving_an_agent_to_another_task_keeps_its_parent() {
     let (_store, mut work, project) = unseeded();
     let elsewhere = created(&work.create(project, "somewhere to put it".to_string(), None));
     let lead = a_live_agent(&mut work, project, None);
@@ -1462,9 +1463,8 @@ fn moving_an_agent_to_another_task_clears_its_parent() {
     let after = moved_agent(&work.assign_agent(project, child.id, Some(elsewhere.id)));
 
     assert_eq!(after.task, Some(elsewhere.id));
-    // An agent that moved to another task no longer answers to whoever spawned it there, so the
-    // connector to its old parent must not be drawn any more.
-    assert_eq!(after.parent, None);
+    // The agent that started it still gets its reports, whatever task it works on (`D326`).
+    assert_eq!(after.parent, Some(lead.id));
 
     // Dropping a card back where it already is costs no redraw.
     let replies = work.assign_agent(project, child.id, Some(elsewhere.id));

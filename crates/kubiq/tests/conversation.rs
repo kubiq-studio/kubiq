@@ -145,6 +145,7 @@ fn a_project() -> ProjectSnapshot {
             custom_colour: None,
             storage: Default::default(),
             temporary: false,
+            system: false,
             created_at: Utc::now(),
             last_opened_at: None,
             search_excludes: Vec::new(),
@@ -194,6 +195,7 @@ fn an_agent(id: AgentId) -> WorkAgent {
         debug_dump: None,
         run_dir: None,
         config_dir: None,
+        control: Default::default(),
         thread: Vec::new(),
     }
 }
@@ -3141,4 +3143,166 @@ fn the_resume_tab_lists_history_and_resumes_one(cx: &mut TestAppContext) {
         )
     });
     assert!(sent, "the resume carries the entry's fields");
+}
+
+/// The chat of a background agent says who controls it, and its composer is closed until the user
+/// takes over. After that only the second mark stays.
+#[gpui::test]
+fn a_used_up_token_budget_asks_in_the_chat(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let id = AgentId::generate();
+    let mut record = an_agent(id);
+    let budget = |spent, stopped| {
+        Some(kubiq_proto::work::AgentBudget {
+            step: 1_000,
+            limit: 1_000,
+            spent,
+            stopped,
+        })
+    };
+    record.control.budget = budget(10, false);
+    fixture.started(record.clone(), cx);
+    let window = cx.add_window(|_, _cx| ConversationHarness {
+        state: fixture.state.clone(),
+        agent: id,
+        header: false,
+        footer: false,
+        composer: true,
+    });
+    cx.run_until_parked();
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    assert!(vcx.debug_bounds("budget-more").is_none());
+    let changed = |record: &WorkAgent| {
+        fixture.host.send(
+            To::Everyone,
+            Message::AgentChanged {
+                project_id: fixture.project,
+                agent: Box::new(record.clone()),
+            },
+        )
+    };
+    let needs = |vcx: &mut VisualTestContext| {
+        fixture
+            .state
+            .read_with(vcx, |state, cx| state.conversation(id, cx).unwrap().needs_you())
+    };
+
+    record.control.budget = budget(1_200, false);
+    changed(&record);
+    vcx.run_until_parked();
+    assert!(needs(&mut vcx));
+    fixture.said();
+    for (button, answer) in [("budget-stop", false), ("budget-more", true)] {
+        let at = vcx.debug_bounds(button).expect("both answers are there");
+        vcx.simulate_click(at.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert!(fixture.said().iter().any(|message| matches!(
+            message,
+            Message::AnswerAgentBudget { agent_id, go_on } if *agent_id == id && *go_on == answer
+        )));
+    }
+
+    record.control.budget = budget(1_200, true);
+    changed(&record);
+    vcx.run_until_parked();
+    assert!(!needs(&mut vcx));
+    assert!(vcx.debug_bounds("budget-more").is_some());
+    assert!(vcx.debug_bounds("budget-stop").is_none());
+}
+
+#[gpui::test]
+fn a_background_agents_composer_is_closed_until_take_over(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let boss = AgentId::generate();
+    fixture.started(an_agent(boss), cx);
+    let child = AgentId::generate();
+    let mut record = an_agent(child);
+    record.parent = Some(boss);
+    record.control.background = true;
+    fixture.started(record.clone(), cx);
+
+    let window = cx.add_window(|_, _cx| ConversationHarness {
+        state: fixture.state.clone(),
+        agent: child,
+        header: false,
+        footer: false,
+        composer: true,
+    });
+    cx.run_until_parked();
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    assert!(vcx.debug_bounds("lineage-line").is_some());
+    assert!(vcx.debug_bounds("composer-closed").is_some());
+    assert!(vcx.debug_bounds("composer-field").is_none());
+
+    fixture.said();
+    let button = vcx
+        .debug_bounds("lineage-take-over")
+        .expect("the line has Take over");
+    vcx.simulate_click(button.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert!(
+        fixture.said().iter().any(|message| matches!(
+            message,
+            Message::SetConversationBackground { agent_id, background: false } if *agent_id == child
+        )),
+        "Take over asks the host"
+    );
+
+    record.control.background = false;
+    fixture.host.send(
+        To::Everyone,
+        Message::AgentChanged {
+            project_id: fixture.project,
+            agent: Box::new(record),
+        },
+    );
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("composer-field").is_some());
+    assert!(vcx.debug_bounds("composer-closed").is_none());
+    assert!(vcx.debug_bounds("lineage-take-over").is_none());
+    assert!(
+        vcx.debug_bounds("lineage-line").is_some(),
+        "the agent is still controlled"
+    );
+}
+
+/// A turn that another agent sent has its sender's name on it, and one of the user has none.
+#[gpui::test]
+fn a_message_from_an_agent_names_its_sender(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let id = AgentId::generate();
+    fixture.started(an_agent(id), cx);
+    let window = cx.add_window(|_, _cx| ConversationHarness {
+        state: fixture.state.clone(),
+        agent: id,
+        header: false,
+        footer: false,
+        composer: false,
+    });
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    let says = |seq, text: &str, vcx: &mut VisualTestContext| {
+        fixture.host.send(
+            To::Everyone,
+            Message::ConversationUpdate {
+                agent_id: id,
+                seq,
+                update: Box::new(ConvUpdate::UserChunk {
+                    content: ConvContent::Text(text.to_string()),
+                    message_id: Some(format!("u{seq}")),
+                    at: None,
+                }),
+                raw: None,
+            },
+        );
+        vcx.run_until_parked();
+    };
+    says(1, "do it", &mut vcx);
+    assert!(vcx.debug_bounds("mail-sender").is_none());
+    says(
+        2,
+        "[Kubiq] Message from agent \"boss\" (project a, your parent). This is not from the \
+         user.\n\ndo it",
+        &mut vcx,
+    );
+    assert!(vcx.debug_bounds("mail-sender").is_some());
 }

@@ -353,18 +353,6 @@ ulid_id! {
 }
 
 ulid_id! {
-    /// One launch the mission runner asked a window for, from the
-    /// [`crate::messages::Message::MissionLaunch`] that carries it to the
-    /// [`crate::messages::Message::MissionLaunched`] that answers it.
-    ///
-    /// Minted **host-side**, on [`AskId`]'s discipline and
-    /// for its reason: the half holding the request is the half that names it. The request, the
-    /// relay message and the answer coming back all reference it; an answer naming a launch the
-    /// host no longer holds is discarded.
-    SpawnId
-}
-
-ulid_id! {
     /// One saved database connection of a project. Minted **host-side** on the first save, on
     /// [`AiProviderId`]'s discipline: a connection exists only once it is on disk — an abandoned
     /// form leaves no id behind. Stable across a rename and across an edit of the host or the file:

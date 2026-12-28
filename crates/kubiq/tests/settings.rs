@@ -240,6 +240,7 @@ fn a_project() -> ProjectSnapshot {
             custom_colour: None,
             storage: Default::default(),
             temporary: false,
+            system: false,
             created_at: Utc::now(),
             last_opened_at: None,
             search_excludes: Vec::new(),
@@ -994,6 +995,9 @@ fn drone_version_skew_compares_against_this_build() {
 fn a_definition(id: &str, project: Option<ProjectId>) -> kubiq_proto::messages::AgentDefinition {
     kubiq_proto::messages::AgentDefinition {
         may_create_workspace: false,
+        reach: Default::default(),
+        delegates: Default::default(),
+        token_budget: None,
         override_system_prompt: false,
         id: id.to_string(),
         description: None,
@@ -1141,6 +1145,9 @@ fn a_tagged_definition(
 ) -> kubiq_proto::messages::AgentDefinition {
     kubiq_proto::messages::AgentDefinition {
         may_create_workspace: false,
+        reach: Default::default(),
+        delegates: Default::default(),
+        token_budget: None,
         override_system_prompt: false,
         tags: tags.iter().map(|it| it.to_string()).collect(),
         ..a_definition(id, project)
@@ -2332,6 +2339,7 @@ fn toggling_a_definition_keeps_its_workspace_grant(cx: &mut TestAppContext) {
     fixture.said();
     let mut definition = a_definition("reviewer", None);
     definition.may_create_workspace = true;
+    definition.reach = kubiq_proto::messages::AgentReach::Kubiq;
     fixture.with(cx, |state, _, cx| {
         state.toggle_definition_disabled(definition, cx)
     });
@@ -2342,6 +2350,7 @@ fn toggling_a_definition_keeps_its_workspace_grant(cx: &mut TestAppContext) {
     let saved = saved.expect("the toggle saves the definition");
     assert!(saved.disabled, "it is switched off");
     assert!(saved.may_create_workspace, "and keeps its workspace grant");
+    assert_eq!(saved.reach, kubiq_proto::messages::AgentReach::Kubiq);
 }
 
 /// A gated ACP sibling beside an installed native wire takes nothing away from `Add agent`.
@@ -3052,4 +3061,36 @@ fn a_hidden_dev_section_falls_back_to_the_first_offered(cx: &mut TestAppContext)
         assert_ne!(shown.id, ids::EXT_DEMO_SETTINGS, "the hidden section is not drawn");
         assert!(state.workbench.settings.ui.offers(shown.tier));
     });
+}
+
+/// The definition form writes the definitions whose agents its runs may start. It offers the others
+/// in scope, and an id that no definition has any more keeps its row and its place in the save.
+#[gpui::test]
+fn the_definition_form_keeps_its_delegates(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let mut boss = a_definition("boss", None);
+    boss.delegates = vec!["gone".to_string()];
+    boss.token_budget = Some(7_000);
+    fixture.with(cx, |state, window, cx| {
+        state.workbench.settings.definitions = vec![boss.clone(), a_definition("reviewer", None)];
+        state.open_definition_form(Some(boss), None, window, cx);
+        state.toggle_new_agent_list(kubiq::state::new_agent::OpenList::Delegates, window, cx);
+    });
+    let (rows, saved) = fixture.with(cx, |state, _, cx| {
+        state.toggle_new_agent_delegate("reviewer".to_string(), cx);
+        let form = state.workbench.settings.definition_form.as_ref().unwrap();
+        assert_eq!(form.as_definition("boss".to_string()).token_budget, Some(7_000));
+        let rows: Vec<(String, bool)> = form
+            .delegate_rows(state.workbench.settings.definitions_in(None))
+            .into_iter()
+            .map(|(id, held)| (id, held.is_some()))
+            .collect();
+        (rows, form.as_definition("boss".to_string()).delegates)
+    });
+    assert_eq!(
+        rows,
+        [("reviewer".to_string(), true), ("gone".to_string(), false)],
+        "the form does not offer itself, and the missing one says so"
+    );
+    assert_eq!(saved, ["gone", "reviewer"]);
 }

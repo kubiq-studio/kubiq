@@ -33,6 +33,10 @@ pub struct ProjectRecord {
     /// it is gone at the next launch; naming it in project settings is what keeps it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub temporary: bool,
+    /// The project that Kubiq made for its own agent (`D329`). There is one at most. No list of
+    /// projects shows it, and it cannot be forgotten.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub system: bool,
     /// When the project entered the catalogue.
     pub created_at: DateTime<Utc>,
     /// Stamped by the host when a window opens it. Absent until first opened.
@@ -630,6 +634,7 @@ mod tests {
             colour: 3,
             custom_colour: None,
             temporary: false,
+            system: false,
             created_at: Utc::now(),
             last_opened_at: None,
             search_excludes: vec![],

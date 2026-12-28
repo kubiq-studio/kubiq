@@ -5,9 +5,9 @@ kind: feature
 status: draft
 summary: The rail's Agents mode — a row of parallel columns, each a transcript and a composer over one live conversation, tabs that group agents into a column, the bench of agents no column is showing, the sidebar that lists every conversation the window holds, the three-dots menu over a live agent, and the New agent form all three surfaces raise.
 read_when: you are changing the agents screen — its columns, its tabs, what a tab drag means, the bench, the sidebar, a column's composer or footer, or the New agent form
-updated: 2026-12-26
+updated: 2026-12-27
 verified: 2026-12-26
-code_anchors: [crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/agents.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/state/new_agent.rs, crates/kubiq/src/app/new_agent.rs, crates/kubiq/src/ui/new_agent.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/tests/conversation.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/agents/sidebar.rs, crates/kubiq/src/ui/agents/column.rs, crates/kubiq/src/state/status.rs, crates/kubiq/src/ui/work.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/tests/agents.rs, crates/kubiq/src/app/mission.rs]
+code_anchors: [crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/agents.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/state/new_agent.rs, crates/kubiq/src/app/new_agent.rs, crates/kubiq/src/ui/new_agent.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/conversation/lineage.rs, crates/kubiq/tests/conversation.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/agents/sidebar.rs, crates/kubiq/src/ui/agents/column.rs, crates/kubiq/src/state/status.rs, crates/kubiq/src/ui/work.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/tests/agents.rs, crates/kubiq/src/app/mission.rs]
 depends_on: [feat-workbench, tech-ui, feat-chat]
 review_cycle: monthly
 ---
@@ -440,7 +440,11 @@ confirm it raises says *Close conversation* and warns that the transcript and th
 with it and that it cannot be undone.
 
 **Info opens the panel the tools section leads with** — `ui/conversation/info.rs`, a modal over the
-window. It draws only what the window already holds: the harness label, the model and the permission
+window. Under **Now** it shows what the agent does at this moment, from the facts that the tool
+`agent_inspect` answers: the state, each tool call that runs, the last error, the process with its CPU,
+memory and children, the folder, the branch with its uncommitted files, the task and the to-do list.
+The window asks the host every two seconds while the panel is up (`D335`). The rest is what the window
+already holds: the harness label, the model and the permission
 mode; the account, where an account that resolved to nothing reads as *the user's own home* rather
 than as a blank; the token spend, broken down and split by subagent where the harness reported one,
 falling back to `WorkAgent::tokens`; the context percentage and the last usage report; and the
@@ -475,10 +479,22 @@ harness that keeps its sessions outside the run directory (`keeps_sessions`), si
 directory would preserve nothing, while the other two are always enabled because Kubiq answers and
 Kubiq writes, and no harness has to support either.
 
-**Each item disables rather than disappears when it does not apply** — Stop only while a turn runs, Abort and Unload only
+**An agent that works with other agents gets rows of its own above the closing pair** (`D326`). An agent
+in the background gets **Take over**. An agent that the user took over gets **Give back to** and the
+handle of the agent that started it. Each approval with a time limit that still has time gets a row
+with the time left, and **Revoke approvals** ends all of them. An agent with a token budget gets a row
+with what is spent and the limit (`D330`). An agent that started others gets **Stop family**, which
+cancels its turn and the turns of all agents under it. Each of them starts again only when the user
+prompts it (`D334`). An action that an approval with a time limit let run is in the notification
+history, with no sound. These rows come and go, so they are not
+in `lifecycle_menu_rows`. `ui::conversation::lineage::menu_rows` lists them, and the menu puts them at
+`LIFECYCLE_CLOSING_RULE`. The pick answers them from the same list and hands every other row on at its
+own index.
+
+**Each item of the fixed list disables rather than disappears when it does not apply** — Stop only while a turn runs, Abort and Unload only
 while launched, Resume only while it is not, Fork only while nothing is in flight (copying a session
 store mid-append tears the last record), Hide only while a chat tab is attached, Info and Close
-always — so the menu's shape never changes under
+always — so the shape of that list never changes under
 the cursor. The labels and their enablement are one list of pairs,
 `ui::conversation::lifecycle_menu_rows`, because `AppState::pick_conversation_menu` dispatches by
 position and a row in one copy of the list and not another is a menu whose rows do the wrong thing.
@@ -650,6 +666,12 @@ its coloured bar. The main workspace's heading comes first, then the linked ones
 order. A click on the heading's label switches the window to that workspace. A project with no
 linked workspace with agents draws no heading. A session header carries no `WORKTREE` tag: the
 heading says it. **Each agent row carries the hexagon status mark** (`ui::teams::status::status_mark`), a status chip showing the agent's current activity (`status.chip()`) in the status's color, and — for agents with live conversations — the shared three-dots lifecycle menu (`lifecycle_menu`).
+
+**An agent that another agent controls has a line of marks under its row** (`D326`). `Background` says
+that the agent works for another agent and that its composer is closed. `Controlled by boss` names the
+agent that started it, and a click goes to that agent, in another open project too. Each mark is an icon
+and words. An agent that another agent started is listed here as any agent, but its start takes no
+focus, opens no chat and moves no column.
 
 **A Missions section sits above the sessions (M14).** One row per mission not `Done` or
 `Abandoned`, most recently active first — closed ones sort last and draw only once the header's
@@ -837,7 +859,11 @@ panel, drawn in Agents mode with a project and arranged, resized and put away li
 
 `sidebar.rs`'s `agent_row` draws the title (muted if benched), identity, mission chip (if any), the
 status chip (`status.chip()` in the status's card colour), the hexagon status mark, and — for agents
-with live conversations — the three-dots lifecycle menu. `missions_section` (M14) reads `OpenProject::missions` straight, no view of its own
+with live conversations — the three-dots lifecycle menu. `lineage::sidebar_marks`
+(`ui/conversation/lineage.rs`) draws the marks under it. `AppState::controller_of` (`app/agents.rs`)
+finds the agent that started another in every project the window holds, and `go_to_agent` shows it.
+`set_agent_background` and `revoke_agent_leases` send `SetConversationBackground` and
+`RevokeAgentLeases`. `missions_section` (M14) reads `OpenProject::missions` straight, no view of its own
 beyond `AgentsView::mission_expanded`/`is_mission_expanded` (which rows are unfolded) and
 `show_closed_missions`, both toggled from the header; `mission_row` and `mission_roster` draw one
 row and its expansion, and `roster_of` narrows a `MissionSnapshot::agents` to the agents this window

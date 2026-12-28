@@ -33,6 +33,8 @@ pub const MAX_OPTIONS: usize = 4;
 /// The longest a header may be. It is drawn as a tab label, and a tab strip of four sentences is
 /// not a tab strip.
 pub const HEADER_MAX: usize = 12;
+/// The most fields one question may carry.
+pub const MAX_FIELDS: usize = 2;
 
 /// One question, with everything the dialog needs to draw it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +48,17 @@ pub struct AskQuestion {
     /// Whether more than one option may be picked at once.
     #[serde(default)]
     pub multi_select: bool,
+    /// What the user can change before they answer. Only the host fills this in: no agent asks for
+    /// one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<AskField>,
+}
+
+/// One line of text that the user can change, in a question or in its answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskField {
+    pub label: String,
+    pub value: String,
 }
 
 /// One answer a question offers.
@@ -76,6 +89,9 @@ pub struct AskAnswer {
     /// Whatever else the user wanted the agent to know about this question.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+    /// Each field of the question, with the text that the user left in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<AskField>,
 }
 
 /// How an ask ended.
@@ -160,6 +176,9 @@ impl AskQuestion {
                 self.header
             ));
         }
+        if self.fields.len() > MAX_FIELDS {
+            return Err(format!("question `{}` has too many fields", self.header));
+        }
         if self.multi_select && self.options.iter().any(|option| option.preview.is_some()) {
             return Err(format!(
                 "question `{}` is multi-select and carries a preview",
@@ -202,6 +221,7 @@ mod tests {
             header: "Direction".to_string(),
             options: vec![option("Left"), option("Right")],
             multi_select: false,
+            fields: Vec::new(),
         }
     }
 

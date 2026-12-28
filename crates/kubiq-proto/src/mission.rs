@@ -14,7 +14,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{ProjectId, SpawnId, TaskId};
+use crate::ids::{ProjectId, TaskId};
 use crate::plan::PlanRevision;
 use crate::work::{AgentId, Status, TaskRecord};
 
@@ -167,11 +167,6 @@ pub struct MissionSettings {
     /// assigned. The handle a revive goes through.
     #[serde(default)]
     pub coordinator_agent: Option<AgentId>,
-    /// The updates the coordinator has not been given yet, oldest first. Durable, so a stopped
-    /// coordinator, a failed launch or a restart loses none: a line leaves only once it is in a
-    /// turn the coordinator was given. Host-written.
-    #[serde(default)]
-    pub coordinator_inbox: Vec<String>,
     /// Where the mission's agents run (D252). [`MissionWorkspace::Main`] for a
     /// mission written before the field existed.
     #[serde(default)]
@@ -209,7 +204,6 @@ impl Default for MissionSettings {
             planner_agent: None,
             coordinator: None,
             coordinator_agent: None,
-            coordinator_inbox: Vec::new(),
             workspace: MissionWorkspace::Main,
             from_item: false,
         }
@@ -303,48 +297,6 @@ pub enum RunEvent {
     Stopped { agent: AgentId },
     /// A launch failed; the text is the reason.
     LaunchFailed,
-}
-
-/// A launch the host asks a window to perform, because only a window can start a conversation.
-///
-/// Everything in it is decided host-side except which definition runs when `definition` is `None`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LaunchRequest {
-    /// Minted host-side; the window echoes it in [`crate::messages::Message::MissionLaunched`].
-    pub id: SpawnId,
-    pub role: LaunchRole,
-    /// What to assign the new agent to — the mission parent for the planner and the mission
-    /// reviewer, the task itself otherwise.
-    pub task: TaskId,
-    /// The definition to start from. `None` leaves the window to pick the project's default for
-    /// the role.
-    #[serde(default)]
-    pub definition: Option<String>,
-    /// The MCP servers to attach, chosen by the host.
-    #[serde(default)]
-    pub mcps: Vec<String>,
-    /// The opening prompt, composed by the host.
-    #[serde(default)]
-    pub prompt: String,
-    /// The conversation to revive instead of starting a fresh one. Planner only.
-    #[serde(default)]
-    pub resume: Option<AgentId>,
-    /// Whether the conversation stays loaded between turns. True for the planner.
-    #[serde(default)]
-    pub persistent: bool,
-    /// The root the window starts the conversation in: a linked workspace the host created for
-    /// the mission or the task (D252). `None` is the project's main workspace.
-    #[serde(default)]
-    pub root: Option<ProjectId>,
-}
-
-/// What became of a [`LaunchRequest`], as the window reports it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum LaunchOutcome {
-    /// The window launched it. The id is the window's own mint, as every [`AgentId`] is.
-    Launched(AgentId),
-    /// It could not be launched; the sentence is the reason.
-    Failed(String),
 }
 
 /// Something that needs the user, derived from the tree on every pass.

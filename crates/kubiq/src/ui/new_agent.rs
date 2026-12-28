@@ -21,7 +21,7 @@ use gpui::{
 use gpui_component::input::{InputState, Textarea};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::mcp::{McpAuthStatus, McpInfo};
-use kubiq_proto::messages::{AgentTypeInfo, STANDARD_AGENT_TAGS, TAG_DOC};
+use kubiq_proto::messages::{AgentReach, AgentTypeInfo, STANDARD_AGENT_TAGS, TAG_DOC};
 
 use crate::app::{AppState, DialogConfirm, SubmitSearch};
 use crate::state::Layer;
@@ -29,12 +29,13 @@ use crate::state::navigator::subsequence;
 use crate::state::new_agent::{
     NewAgentForm, NewAgentTab, OpenList, Purpose, Target, WorkspaceChoices, WorkspacePick,
 };
+use crate::state::work::format_tokens;
 use crate::state::workbench::HarnessChoice;
 use crate::state::workspace::next_branch_name;
 use crate::theme;
 use crate::ui::kit::menu::{MENU_ANCHOR_UP, MODAL_MENU_LAYER};
 use crate::ui::kit::{
-    Picker, PickerStyle, Status, check_box, choice_pill, elided, field, ghost_button, hint_row,
+    Picker, PickerStyle, Status, check_box, choice_group, choice_pill, elided, field, ghost_button, hint_row,
     label_hint, loading, modal, modal_note, primary_button, prompt_modal, removable_tag,
     section_label, slab, status_line, toggle_pill,
 };
@@ -42,9 +43,36 @@ use crate::ui::project_face::project_face;
 use crate::ui::{eid, handler};
 use kubiq_proto::workspace::WorkspaceRefusal;
 
+/// The token budgets that a definition is offered. With re-used context counted, one long run of a
+/// single agent is some millions.
+const TOKEN_BUDGETS: [u64; 7] = [
+    1_000_000,
+    2_000_000,
+    5_000_000,
+    10_000_000,
+    25_000_000,
+    50_000_000,
+    100_000_000,
+];
+
 /// How wide every control in the right-hand column is drawn. One width for all of them, so the
 /// column of pickers reads as a column rather than as a ragged edge.
 const CONTROL_WIDTH: f32 = crate::theme::SETTINGS_CONTROL_WIDTH;
+
+/// What the **Agents it can see** row calls a reach, and its tooltip.
+fn reach_label(reach: AgentReach) -> (&'static str, Option<&'static str>) {
+    match reach {
+        AgentReach::Family => (
+            "Family",
+            Some("Itself, the agents that started it, and the agents that it started."),
+        ),
+        AgentReach::Project => ("Project", Some("Every agent of its project.")),
+        AgentReach::Kubiq => (
+            "Open projects",
+            Some("Every agent of every open project, and what each one said."),
+        ),
+    }
+}
 
 /// The modal. Its body is [`body`]; only the title and the footer are its own.
 pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
@@ -758,6 +786,74 @@ fn policy_panel(app: &AppState, view: &Entity<AppState>) -> AnyElement {
     checklist_panel("new-agent-policies-panel", rows, view)
 }
 
+/// The trigger of the definition form's **Agents it can start** row, with its checklist. The count
+/// rides in the label. A form with no other definition to tick draws it inert.
+fn delegates_button(app: &AppState, live: bool, cx: &mut Context<AppState>) -> AnyElement {
+    let view = cx.entity();
+    let Some(form) = app.new_agent_form() else {
+        return div().into_any_element();
+    };
+    let rows = form.delegate_rows(app.workbench.settings.definitions_in(form.project));
+    let offered = live && !rows.is_empty();
+    let label = match (form.delegates.len(), rows.is_empty()) {
+        (_, true) => "No other definitions".to_string(),
+        (0, false) => "None".to_string(),
+        (n, false) => format!("Agents \u{00b7} {n}"),
+    };
+    let open = form.open == Some(OpenList::Delegates);
+    let toggle = cx.listener(move |this, _, window, cx| {
+        if offered {
+            this.toggle_new_agent_list(OpenList::Delegates, window, cx);
+        }
+    });
+    let button = ghost_button("new-agent-delegates", None, label, toggle).relative();
+
+    div()
+        .when(!offered, |this| this.opacity(0.5))
+        .child(match offered && open {
+            true => button.child(delegates_panel(form, rows, &view)),
+            false => button,
+        })
+        .into_any_element()
+}
+
+/// The checklist of the other definitions in scope. A ticked one that is not there says so, and a
+/// click on it removes the tick.
+fn delegates_panel(
+    form: &NewAgentForm,
+    offered: Vec<(String, Option<kubiq_proto::messages::AgentDefinition>)>,
+    view: &Entity<AppState>,
+) -> AnyElement {
+    let rows = offered
+        .into_iter()
+        .map(|(id, definition)| {
+            let description = match definition {
+                Some(definition) => definition
+                    .description
+                    .unwrap_or_else(|| definition.agent_type.clone()),
+                None => "Missing: no definition has this name here.".to_string(),
+            };
+            let checked = form.delegates.contains(&id);
+            let named = McpInfo {
+                name: id.clone(),
+                title: id,
+                description,
+                tools: Vec::new(),
+            };
+            check_row(
+                "new-agent-delegate",
+                &named,
+                checked,
+                false,
+                ROLE_NOTE,
+                view,
+                |this, id, cx| this.toggle_new_agent_delegate(id, cx),
+            )
+        })
+        .collect();
+    checklist_panel("new-agent-delegates-panel", rows, view)
+}
+
 /// How wide the MCP checklist is drawn. Wider than a dropdown, because its rows carry a sentence.
 const MCP_PANEL_WIDTH: f32 = 340.;
 
@@ -1185,6 +1281,90 @@ pub fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
                     .into_any_element(),
             )),
         );
+
+        // A project definition can come from a cloned repository, so the host caps it at its project,
+        // and the row does not offer more.
+        let offered = match form.project {
+            Some(_) => &AgentReach::ALL[..2],
+            None => &AgentReach::ALL[..],
+        };
+        let labels: Vec<(&str, Option<&str>)> = offered.iter().map(|it| reach_label(*it)).collect();
+        let at = offered.iter().position(|it| *it == form.reach);
+        let view = cx.entity();
+        rows = rows.child(
+            div().when(!live, |this| this.opacity(0.5)).child(hint_row(
+                "new-agent-reach-hint",
+                "Agents it can see",
+                "What its runs read through the kubiq-agents MCP server: state, process, context \
+                 and tasks. Tick that server below to use it. Open projects also lets its runs use \
+                 their servers in each open project. You approve each write there.",
+                div()
+                    .flex()
+                    .flex_none()
+                    .justify_end()
+                    .w(px(CONTROL_WIDTH))
+                    .child(choice_group(
+                        "new-agent-reach",
+                        &labels,
+                        at.unwrap_or(offered.len() - 1),
+                        true,
+                        move |ix, _, cx| {
+                            if live {
+                                view.update(cx, |this, cx| {
+                                    this.set_new_agent_reach(AgentReach::ALL[ix], cx)
+                                });
+                            }
+                        },
+                    ))
+                    .into_any_element(),
+            )),
+        );
+
+        rows = rows.child(
+            div().when(!live, |this| this.opacity(0.5)).child(hint_row(
+                "new-agent-delegates-hint",
+                "Agents it can start",
+                "The definitions its runs may ask to start through the kubiq-agents MCP server. You \
+                 approve each start. Tick that server below to use it.",
+                div()
+                    .flex()
+                    .flex_none()
+                    .justify_end()
+                    .w(px(CONTROL_WIDTH))
+                    .child(delegates_button(app, live, cx))
+                    .into_any_element(),
+            )),
+        );
+
+        let mut budgets = TOKEN_BUDGETS.to_vec();
+        // A definition file can hold any number.
+        budgets.extend(form.token_budget.filter(|it| !TOKEN_BUDGETS.contains(it)));
+        budgets.sort_unstable();
+        let mut budget_rows: Vec<(String, Option<Option<u64>>)> =
+            vec![("No limit".to_string(), Some(None))];
+        budget_rows.extend(
+            budgets
+                .into_iter()
+                .map(|it| (format_tokens(it), Some(Some(it)))),
+        );
+        let view = cx.entity();
+        rows = rows.child(picker_row(
+            app,
+            &view,
+            &form,
+            "new-agent-token-budget",
+            "Token budget",
+            "What a run and the agents it starts may spend together, counted as the chat counts it. \
+             At the limit, no more of them start and their messages wait until you decide.",
+            "No limit",
+            budget_rows,
+            Some(form.token_budget),
+            OpenList::TokenBudget,
+            live,
+            window,
+            cx,
+            |this, budget, window, cx| this.pick_new_agent_token_budget(budget, window, cx),
+        ));
 
         // 5c ─ the tags, then the off switch. Two tags are not only labels: `coordinator` and
         // `worker` each imply MCP servers the host re-adds on every save, so the checklist below

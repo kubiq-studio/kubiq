@@ -65,7 +65,7 @@ use crate::state::sink::{
     ColourField, DroneField, ProjectNav, SettingsMenu, SettingsNav, SinkDoc, SinkModal,
     SinkSection, SinkState,
 };
-use crate::state::stats::{StatsState, StatsTab};
+use crate::state::stats::{KubiqPage, StatsState, StatsTab};
 use crate::state::teams::{
     TeamsHeld, TeamsInspectorTab, TeamsSelection, TeamsSpan, TeamsView, live_work, window_work,
 };
@@ -488,6 +488,13 @@ pub struct OpenProject {
 }
 
 impl OpenProject {
+    /// Copy the token budget of each agent's record to its conversation.
+    fn sync_budgets(&mut self) {
+        for (id, conversation) in &mut self.conversations {
+            conversation.budget = self.work.agent(*id).and_then(|it| it.control.budget);
+        }
+    }
+
     /// The overview of the repository the Git screen is showing.
     pub fn git_overview(&self) -> Option<&RepoOverview> {
         if self.git_repo.is_empty() {
@@ -735,6 +742,9 @@ pub struct AppState {
     projects: HashMap<ProjectId, OpenProject>,
     /// Which project the window was last pointed at, so a switch is noticed exactly once.
     active_seen: Option<ProjectId>,
+    /// What the host was last told by [`Message::ProjectsHeld`]: the held projects, and the saved
+    /// remote of each one that a drone serves.
+    held_said: Option<(Vec<ProjectId>, Vec<(ProjectId, String)>)>,
     /// What a project left behind when it was closed here, so reopening it in the same session
     /// restores its furniture with no round trip and no debounce to race.
     parked: HashMap<ProjectId, prefs::ViewPrefs>,
@@ -1140,6 +1150,9 @@ pub struct AppState {
     /// a project switch that left one standing over a different project's agents would be showing
     /// a conversation nothing on screen holds.
     pub conversation_info: Option<AgentId>,
+    /// What the host last said about the agent of the Info panel. Asked for again while it is up.
+    pub inspection: Option<(AgentId, kubiq_proto::work::AgentInspection)>,
+    inspecting: Option<gpui::Task<()>>,
     /// The conversation whose dump was just asked for and whose file has not been named yet.
     ///
     /// The window asks for a capture with a `bool` and the host answers with a path, so the path a
@@ -1419,6 +1432,8 @@ pub struct AppState {
     /// rather than growing a pool of inputs the size of the ask.
     pub ask_other_input: Entity<InputState>,
     pub ask_notes_input: Entity<TextareaState>,
+    /// What a card lets the user change, in step with the question's own fields.
+    pub ask_field_inputs: [Entity<InputState>; kubiq_proto::ask::MAX_FIELDS],
     /// Where the keyboard rests for the ask modal's option list — up/down/space navigate and pick
     /// against this handle rather than "Other" or "Notes", which keep typing normally while either
     /// of them holds the keyboard instead. See `ui::ask` and `AppState::show_ask`.
@@ -1702,6 +1717,7 @@ mod items_dialogs;
 mod items_edit;
 mod items_verbs;
 mod kb;
+mod kubiq_agent;
 mod mark;
 mod mission;
 pub use mission::OpenMissionRow;

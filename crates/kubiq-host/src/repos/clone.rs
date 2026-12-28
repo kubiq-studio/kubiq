@@ -58,6 +58,7 @@ pub struct Job {
     pub asker: Mailbox,
     /// Where a finished clone is posted, for the coordinator to register.
     pub done: flume::Sender<Registered>,
+    pub failed: flume::Sender<(CloneId, CloneError)>,
 }
 
 /// Start a clone. It ends by itself, and the coordinator learns so when its sender disconnects.
@@ -292,6 +293,7 @@ fn stage(job: &Job, stage: CloneStage) {
 }
 
 fn fail(job: &Job, error: CloneError) {
+    let _ = job.failed.send((job.clone_id, error.clone()));
     job.asker.send(Message::CloneFailed {
         clone_id: job.clone_id,
         error,

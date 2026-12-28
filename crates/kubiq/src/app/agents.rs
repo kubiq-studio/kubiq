@@ -144,6 +144,80 @@ impl AppState {
         }
     }
 
+    // ── agents that another agent started (`D326`) ────────────────────
+
+    /// Whether this agent works for another agent and not for the user, which closes its composer.
+    pub fn in_background(&self, agent: AgentId, cx: &App) -> bool {
+        self.teams_agent(agent, cx)
+            .is_some_and(|agent| agent.control.background)
+    }
+
+    /// The agent that started this one, where this window holds it. It can be in another open
+    /// project, so every project is read.
+    pub fn controller_of(
+        &self,
+        agent: &kubiq_proto::work::WorkAgent,
+    ) -> Option<&kubiq_proto::work::WorkAgent> {
+        let parent = agent.parent?;
+        self.projects
+            .values()
+            .find_map(|open| open.work.agent(parent))
+    }
+
+    /// Show an agent of any project this window holds: on the surface the mode has where the agent
+    /// is in the project on screen, and on the agents screen of its own project where it is not.
+    pub fn go_to_agent(&mut self, agent: AgentId, cx: &mut Context<Self>) {
+        // Focus mode covers the window, so what is revealed would stay behind it.
+        self.close_chat_focus(cx);
+        match self.project_of_agent(agent, cx) {
+            Some(project) if self.project(cx) != Some(project) => {
+                self.navigate(Destination::new(project, View::Agents { agent }), cx)
+            }
+            _ => self.reveal_agent_for_mode(agent, cx),
+        }
+    }
+
+    /// Take over an agent that works for another agent, or give it back. Nothing is drawn
+    /// optimistically: the marks move when the host's record does.
+    pub fn set_agent_background(
+        &mut self,
+        agent_id: AgentId,
+        background: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.bus.send(Message::SetConversationBackground {
+            agent_id,
+            background,
+        });
+        cx.notify();
+    }
+
+    /// End every approval with a time limit that this agent holds.
+    pub fn revoke_agent_leases(&mut self, agent_id: AgentId, cx: &mut Context<Self>) {
+        self.bus.send(Message::RevokeAgentLeases { agent_id });
+        cx.notify();
+    }
+
+    /// Decide for an agent that used up its token budget: allow one more budget, or stop it and the
+    /// agents under it.
+    pub fn answer_agent_budget(&mut self, agent_id: AgentId, go_on: bool, cx: &mut Context<Self>) {
+        self.bus.send(Message::AnswerAgentBudget { agent_id, go_on });
+        cx.notify();
+    }
+
+    /// Whether an agent that this window holds works for `agent`.
+    pub fn leads_agents(&self, agent: AgentId) -> bool {
+        self.projects
+            .values()
+            .any(|open| open.work.agents.iter().any(|it| it.parent == Some(agent)))
+    }
+
+    /// Stop an agent and every agent under it.
+    pub fn stop_agent_family(&mut self, agent_id: AgentId, cx: &mut Context<Self>) {
+        self.bus.send(Message::StopAgentFamily { agent_id });
+        cx.notify();
+    }
+
     /// Add an agent to one column's strip. What a column's `+` does — grouping it with whatever is
     /// already there rather than widening the row.
     pub fn group_agent_into(&mut self, column: usize, agent: AgentId, cx: &mut Context<Self>) {
@@ -358,6 +432,9 @@ impl AppState {
         if slot == crate::state::agents::SINK_SLOT {
             return self.sink_agent();
         }
+        if slot == crate::state::agents::KUBIQ_SLOT {
+            return self.kubiq_agent(cx);
+        }
         if slot >= COLUMNS_MAX {
             return self
                 .open_project(cx)?
@@ -494,7 +571,7 @@ impl AppState {
         let Some(conversation) = self.teams_conversation(agent_id, cx) else {
             return;
         };
-        if !conversation.accepts_input {
+        if !conversation.accepts_input || self.in_background(agent_id, cx) {
             return;
         }
         // Attachments are composed into the one prompt text as `@path` mentions — nothing new
@@ -526,6 +603,10 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The composer of a background agent is closed, and its Enter key too.
+        if self.in_background(agent_id, cx) {
+            return;
+        }
         // A harness that steers (`AgentTypeInfo::steers`) takes the prompt into the turn in flight,
         // so a running turn is no reason to hold it: it goes out now, exactly as an idle send does.
         let working = self
@@ -1048,16 +1129,45 @@ impl AppState {
     /// Raise the Info panel over one conversation: what it is running as, what it has spent, and
     /// the three directories it lives in.
     ///
-    /// Reads nothing and asks nothing. Everything it draws is already in the window — the work
-    /// record the host broadcasts and the conversation's own state — so opening it is a flag, and
-    /// a conversation that has not launched yet simply has fewer answers to give.
+    /// Most of it is already in the window: the work record the host broadcasts and the
+    /// conversation's own state. What the agent does now is asked for every two seconds while the
+    /// panel is up, because the process and the folder change with no message.
     pub fn open_conversation_info(&mut self, agent_id: AgentId, cx: &mut Context<Self>) {
         self.conversation_info = Some(agent_id);
+        self.inspection = None;
         cx.notify();
+        self.inspecting = Some(cx.spawn(async move |this: gpui::WeakEntity<Self>, cx| {
+            loop {
+                let asked = this.update(cx, |this, _| {
+                    let up = this.conversation_info == Some(agent_id);
+                    if up {
+                        this.bus.send(Message::InspectAgent { agent_id });
+                    }
+                    up
+                });
+                if !matches!(asked, Ok(true)) {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+            }
+        }));
+    }
+
+    pub(super) fn agent_inspected(
+        &mut self,
+        agent_id: AgentId,
+        inspection: kubiq_proto::work::AgentInspection,
+        cx: &mut Context<Self>,
+    ) {
+        if self.conversation_info == Some(agent_id) {
+            self.inspection = Some((agent_id, inspection));
+            cx.notify();
+        }
     }
 
     pub fn dismiss_conversation_info(&mut self, cx: &mut Context<Self>) {
         self.conversation_info = None;
+        self.inspecting = None;
         cx.notify();
     }
 

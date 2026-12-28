@@ -543,6 +543,9 @@ fn steps() -> Vec<Step> {
         s.set_rail_mode(RailMode::CONTROL, cx);
         s.set_stats_tab(StatsTab::Tokens, cx);
     }));
+    steps.push(step("rail-control-kubiq-agent", |s, _, cx| {
+        s.show_kubiq_agent(cx);
+    }));
 
     for spec in crate::ext::settings::app_sections() {
         let id = spec.id;

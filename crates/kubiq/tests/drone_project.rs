@@ -45,6 +45,7 @@ fn snapshot(id: ProjectId, name: &str, runs_on: Option<DroneOrigin>) -> ProjectS
             custom_colour: None,
             storage: Default::default(),
             temporary: false,
+            system: false,
             created_at: chrono::Utc::now(),
             last_opened_at: None,
             search_excludes: Vec::new(),

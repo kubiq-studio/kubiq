@@ -449,6 +449,7 @@ fn canvas(
     // The points are the state's: the same route the Teams canvas draws for the same blocks.
     for edge in &drawing.edges {
         board.wire(Wire {
+            dashed: false,
             points: edge
                 .via
                 .iter()

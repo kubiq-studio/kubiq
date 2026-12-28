@@ -42,7 +42,12 @@ database service: `mod.rs` `Db`, `store.rs`, `secrets.rs`, `session.rs`, `jobs.r
 | `conversations`, `conversation_owners`, `pending_conversations` | The agents skill's; the same two routing reasons as panes |
 | `logins: HashMap<PaneId, PendingLogin>` | Whether an account's sign-in worked (`D194`) is only answerable once its process exits — the pending entry carries the harness, the account and its home |
 | `active_searches`, `active_suggests`, `active_navs` | `Arc<AtomicBool>` cancel flags, doubling as "this is over" — the worker sets the flag on its way out. The next request reaps set entries; `active_navs` is also reaped every turn of the run loop (`reap_navs`) |
-| `workspace_asks`, `code_asks` | Channels from the MCP listener's call threads to the run loop: `project-info`'s workspace tools and `kubiq-nav`'s scope ask, drained every turn (`collect_workspace_asks`, `collect_code_asks`) |
+| `workspace_asks`, `agents_asks`, `code_asks` | Channels from the MCP listener's call threads to the run loop: `project-info`'s workspace tools and `kubiq-nav`'s scope ask, drained every turn (`collect_workspace_asks`, `collect_code_asks`) |
+| `held_projects: HashMap<ClientId, Vec<ProjectId>>` | The projects each window holds (`ProjectsHeld`, `D325`). `watchers` knows only the one on screen |
+| `digests: HashMap<AgentId, digest::Shared>` | What each conversation does now, for `kubiq-agents`. It outlives the process and goes with the conversation |
+| `window_facts` | The session and the serving remotes of each window, from `ProjectsHeld`: what the host needs to start an agent for it |
+| `crew: Crew` | The agents that work with other agents (`crew.rs`, `D326`): who started whom, each inbox, the cards that wait and the leases. `coordinator/crew.rs` runs the acts, `flush_mail` and `report_ended_turns` on each pass. `start_agent` is the one start, for `agent_start` and for a mission (`D327`) |
+| `proposed`, `cross` | An agent over several projects (`coordinator/cross.rs`, `D328`): the projects that a window must still open or clone for one, and what runs an accepted call in another project. The table of what crosses is `mcp/cross.rs`: a read at once, a write with a card, data with a card also for a read (`D331`) |
 | `started: Instant` | Uptime, measured from the coordinator's thread rather than from `main` |
 | `agents_this_run: usize` | A counter, not a length: what it counts has gone |
 | `usage: Option<Arc<Usage>>` | `None` when the database would not open — an unwritable root costs token history, never the session |

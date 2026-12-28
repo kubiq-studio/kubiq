@@ -8,8 +8,8 @@
 use kubiq_proto::conversation::ConfigChoice;
 use kubiq_proto::ids::{ProjectId, TaskId};
 use kubiq_proto::messages::{
-    AgentDefinition, AgentTypeInfo, CatalogueModel, SystemPromptMode, SystemPromptPick,
-    SystemPromptSupportInfo, TAG_COORDINATOR, TAG_DOC, TAG_WORKER,
+    AgentDefinition, AgentReach, AgentTypeInfo, CatalogueModel, DIRECTIVE_HEAD, DIRECTIVE_TAIL,
+    SystemPromptPick, SystemPromptSupportInfo, TAG_COORDINATOR, TAG_DOC, TAG_WORKER, agent_preamble,
 };
 use kubiq_proto::settings::Grant;
 use kubiq_proto::work::AgentId;
@@ -92,6 +92,7 @@ pub enum OpenList {
     Thinking,
     Mode,
     Subagents,
+    TokenBudget,
     /// The saved remote a start is bound to (`StartConversation::remote`).
     Remote,
     /// The one list here that is not a picker: several servers may be ticked at once, so it is a
@@ -102,6 +103,8 @@ pub enum OpenList {
     Skills,
     /// The sandbox policies checklist, on the MCP one's terms.
     Policies,
+    /// The **Agents it can start** checklist, on the MCP one's terms.
+    Delegates,
     /// The workspace a start runs in (D252).
     Workspace,
     /// The project a start is aimed at. Drawn only when [`NewAgentForm::pick_project`] is set.
@@ -116,7 +119,10 @@ impl OpenList {
     /// field would be — so opening it must leave the keyboard where it was: focusing a field
     /// nothing draws is a keyboard nobody owns, and the window's own Escape never arrives at it.
     pub fn has_filter(self) -> bool {
-        !matches!(self, Self::Mcps | Self::Skills | Self::Policies)
+        !matches!(
+            self,
+            Self::Mcps | Self::Skills | Self::Policies | Self::Delegates
+        )
     }
 }
 
@@ -158,6 +164,13 @@ pub struct NewAgentForm {
     /// MCP server — [`AgentDefinition::may_create_workspace`] (D252). Drawn only under
     /// [`Purpose::AgentDefinition`].
     pub may_create_workspace: bool,
+    /// Which agents this definition's runs see through the `kubiq-agents` MCP server —
+    /// [`AgentDefinition::reach`]. Drawn only under [`Purpose::AgentDefinition`].
+    pub reach: AgentReach,
+    /// The definitions whose agents its runs may ask to start: [`AgentDefinition::delegates`].
+    pub delegates: Vec<String>,
+    /// [`AgentDefinition::token_budget`].
+    pub token_budget: Option<u64>,
     /// Whether the agent prompt replaces the harness system prompt —
     /// [`AgentDefinition::override_system_prompt`]. Drawn only under [`Purpose::AgentDefinition`];
     /// a start carries the definition's answer.
@@ -495,6 +508,9 @@ impl NewAgentForm {
             remote: None,
             mission_assistant: false,
             may_create_workspace: false,
+            reach: Default::default(),
+            delegates: Default::default(),
+            token_budget: None,
             override_system_prompt: false,
             tags: Vec::new(),
             disabled: false,
@@ -567,6 +583,9 @@ impl NewAgentForm {
             prompt: definition.prompt.clone().unwrap_or_default(),
             mission_assistant: definition.mission_assistant.unwrap_or(false),
             may_create_workspace: definition.may_create_workspace,
+            reach: definition.reach,
+            delegates: definition.delegates.clone(),
+            token_budget: definition.token_budget,
             override_system_prompt: definition.override_system_prompt,
             tags: definition.tags.clone(),
             disabled: definition.disabled,
@@ -586,6 +605,9 @@ impl NewAgentForm {
     pub fn as_definition(&self, id: String) -> AgentDefinition {
         AgentDefinition {
             may_create_workspace: self.may_create_workspace,
+            reach: self.reach,
+            delegates: self.delegates.clone(),
+            token_budget: self.token_budget,
             override_system_prompt: self.override_system_prompt,
             id,
             description: (!self.description.trim().is_empty())
@@ -674,6 +696,40 @@ impl NewAgentForm {
             }
             None => self.skills.push(id.to_string()),
         }
+    }
+
+    /// Tick or untick one definition whose agents the runs may ask to start, by id. Ticked order is
+    /// kept, like [`Self::mcps`].
+    pub fn toggle_delegate(&mut self, id: &str) {
+        match self.delegates.iter().position(|it| it == id) {
+            Some(at) => {
+                self.delegates.remove(at);
+            }
+            None => self.delegates.push(id.to_string()),
+        }
+    }
+
+    /// The rows of the **Agents it can start** checklist: the other definitions in `scope`, then
+    /// each ticked id that `scope` does not hold, with `None`. A definition that is gone or renamed
+    /// keeps its row, so a save does not drop it without a word.
+    pub fn delegate_rows(
+        &self,
+        scope: Vec<AgentDefinition>,
+    ) -> Vec<(String, Option<AgentDefinition>)> {
+        let missing: Vec<_> = self
+            .delegates
+            .iter()
+            .filter(|id| !scope.iter().any(|it| &it.id == *id))
+            .map(|id| (id.clone(), None))
+            .collect();
+        scope
+            .into_iter()
+            .filter(|it| {
+                self.original_id.as_ref() != Some(&it.id) || self.delegates.contains(&it.id)
+            })
+            .map(|it| (it.id.clone(), Some(it)))
+            .chain(missing)
+            .collect()
     }
 
     /// Tick or untick one policy, by name. Ticked order is kept, like [`Self::mcps`].
@@ -772,51 +828,23 @@ impl NewAgentForm {
     /// there. Otherwise it is held, and [`fold_preamble`] puts it in front of the first thing
     /// the user actually sends — the harness reads it, the transcript does not show it.
     pub fn preamble(&self) -> Option<String> {
-        let mut turn = String::new();
-        if let Some(max) = self.max_subagents {
-            turn.push_str(&subagent_directive(max));
-        }
-        let prompt = self.prompt.trim();
-        if !prompt.is_empty() {
-            if !turn.is_empty() {
-                turn.push_str("\n\n");
-            }
-            turn.push_str(prompt);
-        }
-        (!turn.is_empty()).then_some(turn)
+        agent_preamble(self.max_subagents, &self.prompt)
     }
 
     /// The [`preamble`](Self::preamble) text as a harness system prompt, when the harness takes
-    /// one. Override on picks Replace when the agent prompt is not empty, then Append. Override off picks Append only. `None` means
-    /// the text stays a first-turn preamble.
+    /// one ([`SystemPromptPick::of`]). `None` means the text stays a first-turn preamble.
     pub fn system_prompt_pick(&self, support: SystemPromptSupportInfo) -> Option<SystemPromptPick> {
-        // Replace wipes the harness prompt, so it needs an agent prompt to put there: with only the
-        // subagent directive the text would leave the harness with nothing else.
-        let has_prompt = !self.prompt.trim().is_empty();
-        let mode = if self.override_system_prompt && support.replace && has_prompt {
-            SystemPromptMode::Replace
-        } else if support.append {
-            SystemPromptMode::Append
-        } else {
-            return None;
-        };
-        Some(SystemPromptPick {
-            text: self.preamble()?,
-            mode,
-        })
+        SystemPromptPick::of(
+            self.max_subagents,
+            &self.prompt,
+            self.override_system_prompt,
+            support,
+        )
     }
 }
 
 /// What the subagent picker opens on. Three is the working default the directive is written for.
 pub const DEFAULT_SUBAGENTS: u8 = 3;
-
-const DIRECTIVE_HEAD: &str = "**IMPORTANT: RUN AT MOST ";
-const DIRECTIVE_TAIL: &str = " SUBAGENTS AT THE SAME TIME.**";
-
-/// The subagent ceiling as the directive [`NewAgentForm::preamble`] opens a run's first turn on.
-pub fn subagent_directive(max: u8) -> String {
-    format!("{DIRECTIVE_HEAD}{max}{DIRECTIVE_TAIL}")
-}
 
 /// `text` without a leading [`subagent_directive`], for any ceiling — what lets a turn the
 /// harness hands back with the directive still on it (a `session/load` replay, where no send of
@@ -847,6 +875,7 @@ pub fn fold_preamble(preamble: &str, typed: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kubiq_proto::messages::{SystemPromptMode, subagent_directive};
     use kubiq_proto::quota::QuotaSource;
 
     fn choice(value: &str) -> ConfigChoice {
@@ -1113,6 +1142,9 @@ mod tests {
     fn a_definition(mission_assistant: Option<bool>) -> AgentDefinition {
         AgentDefinition {
             may_create_workspace: false,
+            reach: Default::default(),
+            delegates: Default::default(),
+            token_budget: None,
             override_system_prompt: false,
             id: "reviewer".to_string(),
             description: None,
@@ -1139,8 +1171,10 @@ mod tests {
     fn saving_a_definition_carries_the_workspace_grant_forward() {
         let mut definition = a_definition(None);
         definition.may_create_workspace = true;
+        definition.reach = AgentReach::Project;
         let form = NewAgentForm::from_definition(&definition, Purpose::AgentDefinition);
         assert!(form.may_create_workspace);
+        assert_eq!(form.as_definition("a".to_string()).reach, AgentReach::Project);
         assert!(
             form.as_definition("reviewer".to_string())
                 .may_create_workspace

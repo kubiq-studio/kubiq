@@ -32,15 +32,28 @@ pub struct WindowSlot {
     pub projects: Vec<ProjectId>,
     /// Which of `projects` the window is currently pointed at.
     pub active: usize,
+    /// The project of the Kubiq agent, when this window holds it (`D329`). It is not one of
+    /// `projects`, so no list draws it.
+    pub system: Option<ProjectId>,
+    /// The window points at [`Self::system`], for its board or its wiki (`D336`). `active` keeps
+    /// the project to go back to.
+    pub on_system: bool,
 }
 
 impl WindowSlot {
     pub fn active_project(&self) -> Option<ProjectId> {
-        self.projects.get(self.active).copied()
+        self.system
+            .filter(|_| self.on_system)
+            .or_else(|| self.projects.get(self.active).copied())
     }
 
     pub fn holds(&self, project: ProjectId) -> bool {
         self.projects.contains(&project)
+    }
+
+    /// Every project that the window keeps open: the ones it lists, and then the system project.
+    pub fn held(&self) -> Vec<ProjectId> {
+        self.projects.iter().copied().chain(self.system).collect()
     }
 }
 
@@ -88,11 +101,11 @@ impl WindowRegistry {
 
     /// Whether the host has told us about any project at all.
     pub fn is_empty(&self) -> bool {
-        self.projects.is_empty()
+        self.len() == 0
     }
 
     pub fn len(&self) -> usize {
-        self.projects.len()
+        self.all().count()
     }
 
     /// How many windows are live. The letters only mean anything against this: one window has
@@ -119,7 +132,7 @@ impl WindowRegistry {
         let owner = self.project_of(project);
         self.windows
             .iter()
-            .find(|w| w.projects.iter().any(|p| self.project_of(*p) == owner))
+            .find(|w| w.held().iter().any(|p| self.project_of(*p) == owner))
     }
 
     /// A project's snapshot, or a linked workspace's root snapshot.
@@ -142,16 +155,20 @@ impl WindowRegistry {
         self.projects.contains_key(&id) || self.roots.contains_key(&id)
     }
 
-    /// Every project, in creation order.
+    /// Every project that a list may show, in creation order. The system project is not one.
     pub fn all(&self) -> impl Iterator<Item = &ProjectSnapshot> {
-        self.projects.values()
+        self.projects.values().filter(|it| !it.record.system)
+    }
+
+    /// Whether an id is the project of the Kubiq agent.
+    pub fn is_system(&self, id: ProjectId) -> bool {
+        self.projects.get(&id).is_some_and(|it| it.record.system)
     }
 
     /// The project a window should open on when it is given no choice: the one used most recently,
     /// falling back to the most recently created.
     pub fn most_recent(&self) -> Option<ProjectId> {
-        self.projects
-            .values()
+        self.all()
             .max_by_key(|p| (p.record.last_opened_at, p.record.created_at))
             .map(|p| p.record.id)
     }
@@ -259,6 +276,7 @@ impl WindowRegistry {
                 }
             }
             slot.projects = settled;
+            slot.system = slot.system.filter(|id| projects.contains_key(id));
             slot.active = slot.active.min(slot.projects.len().saturating_sub(1));
         }
     }
@@ -301,6 +319,8 @@ impl WindowRegistry {
             label,
             projects: project.into_iter().collect(),
             active: 0,
+            system: None,
+            on_system: false,
         });
     }
 
@@ -314,7 +334,7 @@ impl WindowRegistry {
     /// Answers whether it happened: a project the catalogue does not hold cannot be opened, and the
     /// caller must not then tell the host that a window pointed at it.
     pub fn open_in(&mut self, id: WindowId, project: ProjectId) -> bool {
-        if !self.knows(project) {
+        if !self.knows(project) || self.is_system(project) {
             return false;
         }
         self.release(project);
@@ -322,6 +342,30 @@ impl WindowRegistry {
             Some(slot) => {
                 slot.projects.push(project);
                 slot.active = slot.projects.len() - 1;
+                slot.on_system = false;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Open a project in a window behind the one it shows. A project that a window holds stays
+    /// there. False when the catalogue or the registry does not hold one of the two.
+    pub fn hold_in(&mut self, id: WindowId, project: ProjectId) -> bool {
+        if !self.knows(project) {
+            return false;
+        }
+        if self.holder(project).is_some() {
+            return true;
+        }
+        let system = self.is_system(project);
+        match self.windows.iter_mut().find(|w| w.id == id) {
+            Some(slot) if system => {
+                slot.system = Some(project);
+                true
+            }
+            Some(slot) => {
+                slot.projects.push(project);
                 true
             }
             None => false,
@@ -334,6 +378,14 @@ impl WindowRegistry {
             && let Some(at) = slot.projects.iter().position(|p| *p == project)
         {
             slot.active = at;
+            slot.on_system = false;
+        }
+    }
+
+    /// Point a window at the system project it holds, or back at its own.
+    pub fn point_at_system(&mut self, id: WindowId, on: bool) {
+        if let Some(slot) = self.windows.iter_mut().find(|w| w.id == id) {
+            slot.on_system = on && slot.system.is_some();
         }
     }
 
@@ -354,6 +406,7 @@ impl WindowRegistry {
             .position(|p| owners.get(p).copied().unwrap_or(*p) == owner)?;
         let before = std::mem::replace(&mut slot.projects[at], root);
         slot.active = at;
+        slot.on_system = false;
         Some(before)
     }
 
@@ -413,8 +466,7 @@ impl WindowRegistry {
         // Most recently used first, and a project never opened last. With a real catalogue the
         // order things were added is not the order anybody wants to see them in.
         let mut history: Vec<&ProjectSnapshot> = self
-            .projects
-            .values()
+            .all()
             .filter(|p| self.holder(p.record.id).is_none())
             .filter(|p| matches(p.record.id))
             .collect();
@@ -434,8 +486,7 @@ impl WindowRegistry {
     /// window and splits by where each project is open.
     pub fn all_matching(&self, filter: &str) -> Vec<ProjectId> {
         let needle = filter.trim().to_lowercase();
-        self.projects
-            .values()
+        self.all()
             .filter(|snapshot| matches_needle(snapshot, &needle))
             .map(|snapshot| snapshot.record.id)
             .collect()
@@ -456,6 +507,7 @@ impl WindowRegistry {
             for p in held {
                 remove(slot, p);
             }
+            slot.system = slot.system.filter(|id| *id != owner);
         }
     }
 }

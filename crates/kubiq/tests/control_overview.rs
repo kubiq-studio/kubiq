@@ -1,6 +1,7 @@
 //! The Control screen's Overview: how a conversation reads as a row state, how rows are ordered
 //! and filtered, and how times and token counts are printed. Pure helpers, so no frame is needed.
 
+use kubiq::state::ask::AskRecord;
 use kubiq::state::conversation::{ConvBlock, Conversation, Run};
 use kubiq::state::stats::{
     AgentFilter, AgentState, RetryPlan, StopPlan, elapsed, matches_query, relative_time,
@@ -9,6 +10,7 @@ use kubiq::state::stats::{
 use kubiq_proto::conversation::{
     ConvUpdate, StopReason, ToolCallPatch, ToolCallRecord, ToolKind, ToolStatus,
 };
+use kubiq_proto::ids::AskId;
 use kubiq_proto::work::AgentId;
 
 fn conversation() -> Conversation {
@@ -38,6 +40,12 @@ fn a_conversation_reads_as_the_state_its_row_draws() {
     // Stopped or ended cleanly: no harness behind it, so Control does not list it.
     c.stop_reason = Some(StopReason::Cancelled);
     assert_eq!(AgentState::of(&c), None);
+
+    // A question can open after the turn ended.
+    let mut asking = conversation();
+    asking.file_ask(AskRecord::new(AskId::generate(), vec![], 0, None, 0, 0));
+    assert_eq!(AgentState::of(&asking), Some(AgentState::Asking));
+    assert!(AgentState::Asking.needs());
 
     // Unloaded: it started once and has no harness now.
     let mut unloaded = conversation();

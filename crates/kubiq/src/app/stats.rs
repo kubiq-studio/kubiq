@@ -11,6 +11,9 @@ impl AppState {
     /// into Control — where no `set_rail_mode` is ever called — still asks for a reading.
     pub fn set_stats_tab(&mut self, tab: StatsTab, cx: &mut Context<Self>) {
         self.stats.tab = tab;
+        if tab == StatsTab::Kubiq {
+            self.open_kubiq_agent(cx);
+        }
         self.poll_stats(cx);
         cx.notify();
     }
@@ -188,7 +191,7 @@ impl AppState {
     /// [`crate::state::stats::AgentState`] order. Not filtered.
     pub(crate) fn control_agents(&self, cx: &App) -> Vec<ControlAgent> {
         let mut rows = Vec::new();
-        for project in self.window_projects(cx) {
+        for project in self.held_projects(cx) {
             let Some(open) = self.projects.get(&project) else {
                 continue;
             };

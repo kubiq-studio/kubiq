@@ -74,9 +74,14 @@
 //!   round trip to the run loop on a thread of their own; `create_workspace` only for a definition
 //!   that grants `may_create_workspace`
 //!
+//! - `agents`: the `kubiq-agents` server, how one agent sees the others: a list, and one agent's
+//!   runtime, context, tasks and transcript, inside its definition's reach
 //! - `code_nav`: the `kubiq-nav` server, code navigation for every hosted agent —
 //!   `find_definition`, `find_references` and `project_symbols` — answered on the call's own thread
 //!   by [`crate::nav`]'s lookups, against the scope the run loop resolves for the agent's folder
+//!
+//! - `cli`: the `kubiq-cli` server and `kubiq mcp-tool`, the command that calls a run's tools from its
+//!   shell (`D333`)
 //!
 //! - `browser`: the `kubiq-browser` server, driving the project's internal browser tabs: each call
 //!   says [`kubiq_proto::messages::Message::BrowserCommand`], parks on [`crate::browser::Commands`]
@@ -96,14 +101,17 @@
 //! is posted to every window as the same work-family message a click would have produced, so the
 //! board redraws without the coordinator answering a question.
 
+pub mod agents;
 mod archify;
 mod ask;
 pub mod auth;
 mod browser;
 mod canvas;
 pub mod catalogue;
+pub mod cli;
 #[cfg(feature = "index")]
 pub mod code_nav;
+pub mod cross;
 mod discovery;
 pub mod ext;
 mod figure;
@@ -112,6 +120,7 @@ mod kb;
 mod mission;
 mod notebook;
 mod plan;
+pub mod projects;
 pub mod proxy;
 pub mod registry;
 pub mod relay;
@@ -146,6 +155,7 @@ pub use sql::SqlReach;
 #[cfg(not(feature = "db"))]
 pub enum SqlReach {}
 
+pub use agents::{AgentRow, AgentsAsk, reach as agents_reach};
 pub use archify::slug;
 pub use canvas::reach as canvas_reach;
 pub use catalogue::{canonical, catalogue, knows};
@@ -164,6 +174,8 @@ pub use runbook::reach as runbook_reach;
 pub use spaces::reach as spaces_reach;
 pub(crate) use tasks::mutate;
 pub use testing::reach as tests_reach;
+pub use cross::CrossReach;
+pub use projects::reach as projects_reach;
 pub use server::{Serving, start};
 pub use workspaces::{WorkspaceAsk, reach as workspaces_reach};
 
@@ -171,6 +183,7 @@ pub use workspaces::{WorkspaceAsk, reach as workspaces_reach};
 ///
 /// Held by the listener for the life of the process. The handle is the same [`work::Handle`] the
 /// coordinator uses, so an agent and a window never disagree about what the file holds.
+#[derive(Clone)]
 pub struct WorkAccess {
     pub work: work::Handle,
     pub everyone: Mailbox,
@@ -208,6 +221,7 @@ impl WorkAccess {
 /// [`crate::plan::Plans::load`] / [`crate::plan::Plans::save`] and read the refusal, if any, back
 /// out of the [`crate::reply::Reply`] list those already return. On the decision recorded in
 /// `_docs/wip/planning-system.md` — `PlanReach` holds the plan store, not the work handle.
+#[derive(Clone)]
 pub struct PlanReach {
     pub plans: crate::plan::Handle,
     pub everyone: Mailbox,
@@ -240,6 +254,7 @@ pub struct MissionReach {
 /// overrides a fetch writes, so a listener holding its own would answer a state the coordinator
 /// has never heard of. Mutations go through [`crate::kb::ops`], which needs no handle at all —
 /// only the source and the base path [`crate::kb::Kb`] resolves.
+#[derive(Clone)]
 pub struct KbReach {
     pub kb: Arc<crate::kb::Kb>,
     pub everyone: Mailbox,

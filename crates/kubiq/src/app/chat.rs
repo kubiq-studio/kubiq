@@ -161,9 +161,17 @@ impl AppState {
     /// off. The same re-attach a start-up restore sends: the host relaunches the harness and loads
     /// its session, and `ConversationStarted` turns the page into the transcript.
     pub fn restore_stopped_chat(&mut self, agent: AgentId, cx: &mut Context<Self>) {
-        let Some(project) = self.project(cx) else {
-            return;
-        };
+        if let Some(project) = self.project(cx) {
+            self.restore_stopped_chat_in(project, agent, cx);
+        }
+    }
+
+    pub(super) fn restore_stopped_chat_in(
+        &mut self,
+        project: ProjectId,
+        agent: AgentId,
+        cx: &mut Context<Self>,
+    ) {
         let Some(open) = self.projects.get_mut(&project) else {
             return;
         };

@@ -171,6 +171,10 @@ impl AppState {
 
     /// Point this window at a project it already holds.
     pub fn activate_project(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+        if WindowRegistry::read(cx).is_system(project) {
+            self.show_kubiq_agent(cx);
+            return;
+        }
         let id = self.window_id;
         self.ensure_drone(project, cx);
         // The navigation popover belongs to a tab of the project this window leaves.
@@ -228,6 +232,26 @@ impl AppState {
         // reconciliation's, including the `GetPreferences` that asks where it was left.
         self.sync_projects(cx);
         self.close_menu(cx);
+    }
+
+    /// The host asks for a project behind the one on screen, because the user accepted the proposal
+    /// of an agent (`D328`). The menu, the active project and the watch stay as they are.
+    pub(super) fn open_project_behind(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+        let id = self.window_id;
+        let opened = cx.global_mut::<WindowRegistry>().hold_in(id, project);
+        if opened {
+            // One that runs on a drone needs its machine, as in `take_project`.
+            self.ensure_drone(project, cx);
+            // This says `ProjectsHeld`, so the host knows the project is open before the answer.
+            self.sync_projects(cx);
+        }
+        self.bus.send_to(
+            HostRef::Local,
+            Message::ProjectOpenedBehind {
+                project_id: project,
+                error: (!opened).then(|| "the window does not know that project".to_string()),
+            },
+        );
     }
 
     /// Close a project in this window. One with terminals still running, agents still running, or
@@ -1823,7 +1847,7 @@ impl AppState {
                 // already, and reopening the tabs the user has since closed would be worse than
                 // useless.
                 if let Some(view) = restore {
-                    self.restore_chats(id, &view);
+                    self.restore_chats(id, &view, showing);
                     self.restore_files(id, &view, cx);
                     // The old SQL drafts wait for the blob as well as for the store.
                     self.migrate_db_sql_drafts(id);
@@ -1848,7 +1872,7 @@ impl AppState {
     /// other start. Everything in the blob was persistent or restorable when it was written —
     /// [`Self::remember`] writes nothing else down — so every id here is one the host still has a
     /// row for, unless the retention window has since collected it.
-    fn restore_chats(&mut self, project: ProjectId, view: &prefs::ViewPrefs) {
+    fn restore_chats(&mut self, project: ProjectId, view: &prefs::ViewPrefs, showing: bool) {
         if view.chats.is_empty() {
             return;
         }
@@ -1885,7 +1909,11 @@ impl AppState {
                 remote: remote.clone(),
             });
         }
-        self.sync_chat_panels(project);
+        // The dock holds the panels of the project on screen. One behind it gets its own when the
+        // window shows it.
+        if showing {
+            self.sync_chat_panels(project);
+        }
     }
 
     /// Send the revives a restore held back for a drone-pinned project, once its drone serves it

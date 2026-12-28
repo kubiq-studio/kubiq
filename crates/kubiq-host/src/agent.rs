@@ -36,8 +36,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use kubiq_proto::conversation::ConfigChoice;
 use kubiq_proto::ids::{PaneId, ProjectId};
 use kubiq_proto::messages::{
-    AccountInfo, AgentDefinition, AgentTypeInfo, LoginStatus, TAG_COORDINATOR, TAG_DOC,
-    TAG_PLANNER, TAG_WORKER,
+    AccountInfo, AgentDefinition, AgentReach, AgentTypeInfo, LoginStatus, SystemPromptSupportInfo,
+    TAG_COORDINATOR, TAG_DOC, TAG_PLANNER, TAG_WORKER,
 };
 use kubiq_proto::projects::{TrustKind, UntrustedItem};
 use kubiq_proto::settings::{AgentHome, DefaultAgent, Grant};
@@ -52,6 +52,33 @@ use crate::mcp::catalogue;
 /// The ids of the definitions a fresh install is seeded with
 /// ([`Agents::ensure_default_definitions`]) — the ones [`Agents::set_default_agent`] re-points.
 pub const DEFAULT_DEFINITIONS: [&str; 3] = ["Coordinator", "Kubiq helper", "Worker"];
+
+/// The id of the definition that the Kubiq agent runs ([`Agents::ensure_kubiq_definition`]).
+pub const KUBIQ_DEFINITION: &str = "Kubiq";
+
+const KUBIQ_PROMPT: &str = "\
+You are the Kubiq agent. You coordinate the work in every open project of the user, and you do not \
+do the work of a project yourself.
+
+- You run in a project of your own, with no code. Do not edit the files of another project.
+- To learn what happens, use agent_list, agent_inspect and project_overview, and read the tasks \
+and the wiki of a project with the `project` argument.
+- To get work done, write it as a task in the right project. Then start an agent there with \
+agent_start, or send a message to one that works there with agent_send. The user must approve \
+each of these.
+- End your turn when you wait for an approval or for the result of an agent. The answer arrives \
+as your next message. Do not poll.
+- Only open projects answer. project_list also names the closed ones. Propose to open one with \
+project_open, or to make one with project_create.
+- Say which project and which agent you talk about. Be brief.";
+
+fn prompt_support(harness: &dyn agent_manager::harness::Harness) -> SystemPromptSupportInfo {
+    let support = harness.system_prompt_support(&agent_manager::spec::IoModes::Structured);
+    SystemPromptSupportInfo {
+        replace: support.replace,
+        append: support.append,
+    }
+}
 
 /// Where agent definitions live, under the config root and under a project's own folder.
 pub const DEFINITIONS_DIR: &str = "agent-definitions";
@@ -260,6 +287,16 @@ fn canonical_mcps(saved: Vec<String>) -> Vec<String> {
         }
     }
     out
+}
+
+/// The reach a record asks for. `in_project` is a definition that belongs to a project: it can come
+/// from a cloned repository, so it never reaches another project.
+fn capped_reach(word: Option<&str>, in_project: bool) -> AgentReach {
+    let reach = word.map(AgentReach::parse).unwrap_or_default();
+    match in_project {
+        true => reach.min(AgentReach::Project),
+        false => reach,
+    }
 }
 
 fn apply_role_mcps(definition: &mut AgentDefinition) {
@@ -761,14 +798,7 @@ impl Agents {
                     steers: harness.io_support().multi_turn && harness.io_support().steer,
                     device_login: harness.shares_home() && harness.device_login(),
                     native_logout: harness.native_logout().is_some(),
-                    system_prompt: {
-                        let support = harness
-                            .system_prompt_support(&agent_manager::spec::IoModes::Structured);
-                        kubiq_proto::messages::SystemPromptSupportInfo {
-                            replace: support.replace,
-                            append: support.append,
-                        }
-                    },
+                    system_prompt: prompt_support(&*harness),
                 }
             })
             .collect()
@@ -809,6 +839,13 @@ impl Agents {
     /// question does not arise.
     pub fn multi_turn(&self, agent_type: &str) -> bool {
         harness::resolve(agent_type).is_some_and(|harness| harness.io_support().multi_turn)
+    }
+
+    /// Which system prompts `agent_type` takes on its structured launch.
+    pub fn system_prompt_support(&self, agent_type: &str) -> SystemPromptSupportInfo {
+        harness::resolve(agent_type)
+            .map(|harness| prompt_support(&*harness))
+            .unwrap_or_default()
     }
 
     /// The binary `agent_type` launches as — `claude`, `codex` — which is what a conversation is
@@ -1098,6 +1135,9 @@ impl Agents {
                     tags: record.tags,
                     disabled: record.disabled.unwrap_or(false),
                     may_create_workspace: record.may_create_workspace.unwrap_or(false),
+                    reach: capped_reach(record.reach.as_deref(), project.is_some()),
+                    delegates: record.delegates.clone().unwrap_or_default(),
+                    token_budget: record.token_budget,
                     override_system_prompt: record.override_system_prompt.unwrap_or(false),
                     grants: record
                         .extra_rw
@@ -1219,6 +1259,35 @@ impl Agents {
         let store =
             ScopedProfileStore::new(&global, scoped.as_ref().map(|it| it as &dyn ProfileStore));
         flattened(&store, id).is_some_and(|record| record.may_create_workspace == Some(true))
+    }
+
+    /// Which agents a run of a definition sees through `kubiq-agents`. The definition is found as
+    /// the run finds it: the project's own, then a harness agent in `local`, then the global one.
+    /// The narrowest reach for an id that no store holds.
+    pub fn definition_reach(
+        &self,
+        id: &str,
+        project: Option<ProjectId>,
+        local: Option<&Path>,
+    ) -> AgentReach {
+        let global = self.definition_store();
+        let scoped = project.map(|project| self.project_definition_store(project));
+        let in_store = scoped
+            .as_ref()
+            .is_some_and(|store| !matches!(store.profile(id), Ok(None)));
+        if !in_store
+            && let Some(record) = crate::trust::local_records(local, &[])
+                .into_iter()
+                .find(|record| record.id == id)
+        {
+            return capped_reach(record.reach.as_deref(), true);
+        }
+        // A global definition reads its whole `extends` chain from the global store: a parent that a
+        // project shadows must not widen it.
+        let scoped = scoped.as_ref().filter(|_| in_store);
+        let store = ScopedProfileStore::new(&global, scoped.map(|it| it as &dyn ProfileStore));
+        let reach = flattened(&store, id).and_then(|record| record.reach);
+        capped_reach(reach.as_deref(), in_store)
     }
 
     /// The named definition with its `extends` chain folded in, through the run's scope. `None` for
@@ -1741,6 +1810,14 @@ impl Agents {
                 tags: definition.tags,
                 disabled: definition.disabled.then_some(true),
                 may_create_workspace: definition.may_create_workspace.then_some(true),
+                reach: Some(capped_reach(
+                    Some(definition.reach.as_str()),
+                    definition.project.is_some(),
+                ))
+                .filter(|reach| !reach.is_default())
+                .map(|reach| reach.as_str().to_string()),
+                delegates: Some(definition.delegates.clone()).filter(|ids| !ids.is_empty()),
+                token_budget: definition.token_budget,
                 override_system_prompt: definition.override_system_prompt.then_some(true),
                 extra_rw: definition
                     .grants
@@ -1903,15 +1980,9 @@ impl Agents {
         if !store.profiles().unwrap_or_default().is_empty() {
             return Ok(false);
         }
-        let types = self.types();
-        let (harness, model) =
-            match default.filter(|it| types.iter().any(|t| t.available && t.id == it.agent_type)) {
-                Some(it) => (it.agent_type.clone(), it.model.clone()),
-                None => match types.into_iter().find(|it| it.available) {
-                    Some(it) => (it.id, None),
-                    None => return Ok(false),
-                },
-            };
+        let Some((harness, model)) = self.shipped_harness(default) else {
+            return Ok(false);
+        };
         for (id, description, tags, mcps) in [
             (
                 "Coordinator",
@@ -1941,6 +2012,9 @@ impl Agents {
         ] {
             self.save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
+                delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 id: id.to_string(),
                 description: Some(description.to_string()),
@@ -1966,6 +2040,84 @@ impl Agents {
         Ok(true)
     }
 
+    /// The harness and the model of a definition that Kubiq ships: `default` when this machine can
+    /// start it, else the first harness that it can.
+    fn shipped_harness(&self, default: Option<&DefaultAgent>) -> Option<(String, Option<String>)> {
+        let types = self.types();
+        match default.filter(|it| types.iter().any(|t| t.available && t.id == it.agent_type)) {
+            Some(it) => Some((it.agent_type.clone(), it.model.clone())),
+            None => types
+                .into_iter()
+                .find(|it| it.available)
+                .map(|it| (it.id, None)),
+        }
+    }
+
+    /// The definition of the Kubiq agent (`D329`), written when there is none. It is an ordinary
+    /// global definition: what the user changed in it stays. The answer says if it is new.
+    ///
+    /// It is written at the first use and not at the first start of Kubiq, so an install that never
+    /// opens the page has no agent that reaches every project. It may start the definitions that
+    /// are tagged as workers.
+    pub fn ensure_kubiq_definition(
+        &self,
+        default: Option<&DefaultAgent>,
+    ) -> Result<(AgentDefinition, bool)> {
+        let definitions = self.definitions()?;
+        if let Some(it) = definitions.iter().find(|it| it.id == KUBIQ_DEFINITION) {
+            return Ok((it.clone(), false));
+        }
+        let (agent_type, model) = self
+            .shipped_harness(default)
+            .ok_or_else(|| anyhow!("no harness is installed on this machine"))?;
+        let workers = definitions
+            .iter()
+            .filter(|it| !it.disabled && it.tags.iter().any(|tag| tag == TAG_WORKER));
+        let definition = AgentDefinition {
+            id: KUBIQ_DEFINITION.to_string(),
+            description: Some(
+                "Coordinates the agents and the tasks of every open project. It runs on the \
+                 Kubiq agent page of the Dashboard."
+                    .to_string(),
+            ),
+            agent_type,
+            account: None,
+            model,
+            mode: None,
+            thinking: None,
+            max_subagents: None,
+            prompt: Some(KUBIQ_PROMPT.to_string()),
+            mcps: [
+                catalogue::KUBIQ_AGENTS,
+                catalogue::KUBIQ_PROJECTS,
+                catalogue::MANAGE_KUBIQ_TASKS,
+                catalogue::KUBIQ_KB,
+                catalogue::KUBIQ_DOC,
+                catalogue::PROJECT_INFO,
+                catalogue::KUBIQ_TESTS,
+                catalogue::KUBIQ_HELP,
+            ]
+            .map(str::to_string)
+            .to_vec(),
+            skills: Vec::new(),
+            mission_assistant: None,
+            tags: Vec::new(),
+            disabled: false,
+            project: None,
+            grants: Vec::new(),
+            policies: Vec::new(),
+            local: None,
+            may_create_workspace: false,
+            reach: AgentReach::Kubiq,
+            delegates: workers.map(|it| it.id.clone()).collect(),
+            token_budget: None,
+            override_system_prompt: false,
+        };
+        self.save_definition(definition.clone())
+            .context("writing the definition of the Kubiq agent")?;
+        Ok((definition, true))
+    }
+
     /// Point the definitions [`Self::ensure_default_definitions`] seeds at `default` — the
     /// onboarding's **Default agent** step. Seeds them first when the global root holds none;
     /// otherwise rewrites whichever of [`DEFAULT_DEFINITIONS`] still exist globally, and nothing
@@ -1985,7 +2137,7 @@ impl Agents {
         for mut definition in self
             .definitions()?
             .into_iter()
-            .filter(|it| DEFAULT_DEFINITIONS.contains(&it.id.as_str()))
+            .filter(|it| it.id == KUBIQ_DEFINITION || DEFAULT_DEFINITIONS.contains(&it.id.as_str()))
         {
             if definition.agent_type != default.agent_type {
                 definition.agent_type = default.agent_type.clone();
@@ -2915,6 +3067,18 @@ impl Agents {
         // whole environment, and `CLAUDE_CONFIG_DIR` and its siblings are what pin a run to its
         // throwaway configuration.
         self.add_machine_env(&mut provisioned.launch);
+        // The command that calls this run's own servers from its shell, for a definition that
+        // names `kubiq-cli` (`D333`).
+        let vars = crate::mcp::cli::VARS.map(str::to_string);
+        provisioned.launch.env_remove.extend(vars);
+        if let Some(base) = &self.mcp_base {
+            let url = format!("{base}/mcps/{key}");
+            provisioned.launch.env.extend(crate::mcp::cli::env(
+                &url,
+                &self.mcp_agents.token(key),
+                &injected,
+            ));
+        }
         // A registry agent is often a script whose interpreter (node, python) lives on the
         // user's real `PATH`, so it gets that `PATH` once a registry check has asked for it —
         // unless the machine's own variables already named one.
@@ -3846,6 +4010,9 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
+                delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 project: Some(project),
                 ..a_definition("taken2")
@@ -3903,6 +4070,9 @@ mod tests {
 
         let info = |id: &str, project: Option<ProjectId>| AgentDefinition {
             may_create_workspace: false,
+            reach: Default::default(),
+            delegates: Default::default(),
+            token_budget: None,
             override_system_prompt: false,
             project,
             ..a_definition(id)
@@ -3974,6 +4144,9 @@ mod tests {
 
         let info = |mcps: &[&str], project: Option<ProjectId>| AgentDefinition {
             may_create_workspace: false,
+            reach: Default::default(),
+            delegates: Default::default(),
+            token_budget: None,
             override_system_prompt: false,
             mcps: mcps.iter().map(|it| it.to_string()).collect(),
             project,
@@ -4017,6 +4190,9 @@ mod tests {
         };
         let info = |paths: &[&str], project: Option<ProjectId>| AgentDefinition {
             may_create_workspace: false,
+            reach: Default::default(),
+            delegates: Default::default(),
+            token_budget: None,
             override_system_prompt: false,
             grants: paths.iter().map(|path| grant(path)).collect(),
             project,
@@ -4062,6 +4238,9 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
+                delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 project: Some(project),
                 ..a_definition("review")
@@ -4100,6 +4279,9 @@ mod tests {
         let folder = Path::new("/work/demo");
         let definition = AgentDefinition {
             may_create_workspace: false,
+            reach: Default::default(),
+            delegates: Default::default(),
+            token_budget: None,
             override_system_prompt: false,
             grants: ["/work/demo/target", "/data/a"]
                 .iter()
@@ -4143,6 +4325,9 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
+                delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 skills: vec!["pdf".to_string(), "review".to_string()],
                 ..a_definition("wrote")
@@ -4151,6 +4336,9 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
+                delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 skills: vec!["local".to_string()],
                 project: Some(project),
@@ -4211,6 +4399,9 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
+                delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 skills: vec!["review".to_string()],
                 ..a_definition("setup")
@@ -4351,6 +4542,9 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
+                delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 skills: vec!["x".to_string()],
                 ..a_definition("parent")
@@ -4448,6 +4642,9 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
+                delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 tags: vec![
                     TAG_COORDINATOR.to_string(),
@@ -4485,6 +4682,9 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
+                delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 tags: vec![TAG_DOC.to_string()],
                 mcps: vec!["kubiq-help".to_string()],
@@ -4506,6 +4706,9 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
+                delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 description: Some("Reviews pull requests against the style guide.".to_string()),
                 ..a_definition("reviewer")
@@ -4537,6 +4740,9 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
+                delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 disabled: true,
                 ..a_definition("retired")
@@ -4544,6 +4750,41 @@ mod tests {
             .unwrap();
 
         assert!(agents.definitions().unwrap()[0].disabled);
+    }
+
+    /// A definition that belongs to a project can come from a cloned repository: whatever its file
+    /// says, and whatever it shadows, its runs never see another project.
+    #[test]
+    fn only_a_global_definition_reaches_every_open_project() {
+        let root = tempfile::TempDir::new().unwrap();
+        let agents = with_a_harness(root.path());
+        let project = ProjectId::generate();
+        let record = |id: &str, reach: Option<&str>, extends: Option<&str>| DefinitionRecord {
+            id: id.to_string(),
+            reach: reach.map(str::to_string),
+            extends: extends.map(str::to_string),
+            ..Default::default()
+        };
+        let global = agents.definition_store();
+        let scoped = agents.project_definition_store(project);
+        global.save(&record("wide", Some("kubiq"), None)).unwrap();
+        global.save(&record("base", None, None)).unwrap();
+        global.save(&record("child", None, Some("base"))).unwrap();
+        // The project's own files: one that asks for everything, one that inherits it, and one that
+        // shadows the parent of a global definition.
+        scoped.save(&record("greedy", Some("kubiq"), None)).unwrap();
+        scoped.save(&record("heir", None, Some("wide"))).unwrap();
+        scoped.save(&record("base", Some("kubiq"), None)).unwrap();
+
+        let reach = |id| agents.definition_reach(id, Some(project), None);
+        assert_eq!(reach("wide"), AgentReach::Kubiq);
+        assert_eq!(reach("greedy"), AgentReach::Project);
+        assert_eq!(reach("heir"), AgentReach::Project);
+        assert_eq!(reach("child"), AgentReach::Family);
+        assert_eq!(reach("nobody"), AgentReach::Family);
+        // The interface reads the capped value too.
+        let listed = agents.project_definitions(project, None);
+        assert!(listed.iter().flatten().all(|it| it.reach <= AgentReach::Project));
     }
 
     /// `may_create_workspace` is kept like `disabled`, and the run's MCP facts read it (D252).
@@ -4555,6 +4796,9 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: true,
+                reach: Default::default(),
+                delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 ..a_definition("builder")
             })
@@ -4585,6 +4829,9 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
+                delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 mcps: vec!["kubiq-kb".to_string()],
                 tags: vec![TAG_WORKER.to_string()],
@@ -4737,6 +4984,9 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
+                delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 mode: Some("plan".to_string()),
                 ..worker
@@ -5236,6 +5486,9 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
+                delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 disabled: true,
                 ..scoped[0].clone()
@@ -5272,6 +5525,9 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
+                delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 project: Some(project),
                 prompt: Some("be brief".to_string()),
@@ -5289,6 +5545,9 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
+                delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 project: Some(project),
                 agent_type: "codex".to_string(),
@@ -5310,6 +5569,9 @@ mod tests {
     fn a_definition(id: &str) -> AgentDefinition {
         AgentDefinition {
             may_create_workspace: false,
+            reach: Default::default(),
+            delegates: Default::default(),
+            token_budget: None,
             override_system_prompt: false,
             id: id.to_string(),
             description: None,
@@ -5488,6 +5750,9 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                reach: Default::default(),
+                delegates: Default::default(),
+                token_budget: None,
                 override_system_prompt: false,
                 grants: vec![Grant {
                     path: at("from-definition"),
@@ -6239,6 +6504,38 @@ mod tests {
             assert!(names(root.path(), "/kubiq-nav"), "the others stay");
             assert_eq!(names(root.path(), "/kubiq-figure"), on);
         }
+    }
+
+    /// The token is in the environment only of a run whose definition names the server (`D333`).
+    #[test]
+    fn a_run_calls_its_tools_from_a_shell_only_when_its_definition_says_so() {
+        use crate::mcp::{catalogue::KUBIQ_CLI, cli};
+        let cwd = tempfile::TempDir::new().unwrap();
+        let root = tempfile::TempDir::new().unwrap();
+        let mut agents = with_a_harness(root.path());
+        agents.set_mcp("http://127.0.0.1:1".to_string(), Default::default());
+        let run = |mcps: Vec<String>| {
+            let key = AgentId::generate().to_string();
+            let options = ConverseOptions {
+                mcps,
+                ..Default::default()
+            };
+            let io = IoModes::Structured;
+            let composed = agents
+                .compose_run(&key, "claude-code", cwd.path(), Vec::new(), io, options)
+                .unwrap();
+            let launch = composed.provisioned.launch;
+            assert!(cli::VARS.iter().all(|var| launch.env_remove.iter().any(|it| it == var)));
+            let env: BTreeMap<String, String> = launch.env.into_iter().collect();
+            (key, env)
+        };
+        let (_, without) = run(Vec::new());
+        assert!(!without.keys().any(|name| name.starts_with("KUBIQ_CLI")));
+        let (key, with) = run(vec![KUBIQ_CLI.to_string()]);
+        assert_eq!(with[cli::URL_VAR], format!("http://127.0.0.1:1/mcps/{key}"));
+        assert_eq!(with[cli::AUTH_VAR], agents.mcp_agents.token(&key));
+        let servers: Vec<&str> = with[cli::SERVERS_VAR].split(',').collect();
+        assert!(servers.contains(&"kubiq-nav") && !servers.contains(&KUBIQ_CLI));
     }
 
     /// The canvas server needs its setting and a transcript. Its page server goes to nobody but the

@@ -1026,6 +1026,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             vec![rig.reach.clone()],
         )
         .unwrap();

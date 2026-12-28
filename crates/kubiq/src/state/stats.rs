@@ -26,14 +26,16 @@ pub enum StatsTab {
     /// What runs now and what needs the user: tiles, the live agents, projects, activity.
     #[default]
     Overview,
+    /// The chat of the agent that coordinates every open project (`D329`).
+    Kubiq,
     /// What the agents have spent, day by day, by project and by model.
     Tokens,
 }
 
 impl StatsTab {
-    /// The two, in the order the strip draws them.
+    /// The three, in the order the strip draws them.
     pub fn all() -> &'static [StatsTab] {
-        &[StatsTab::Overview, StatsTab::Tokens]
+        &[StatsTab::Overview, StatsTab::Kubiq, StatsTab::Tokens]
     }
 
     /// What the strip's tab says.
@@ -48,8 +50,9 @@ impl StatsTab {
 }
 
 /// The tab and the line beside it, one row per [`StatsTab`], in variant order.
-const TAB_COPY: [(&str, &str); 2] = [
+const TAB_COPY: [(&str, &str); 3] = [
     ("Overview", "What runs now, and what needs you."),
+    ("Kubiq agent", "One agent over every open project."),
     ("Token usage", "What the agents have spent, by day."),
 ];
 
@@ -179,6 +182,16 @@ pub struct StatsState {
     /// When a login's plan was last asked for again, in unix seconds, by `(harness, account)`. See
     /// [`StatsState::quota_due`].
     pub quota_asked_at: HashMap<(String, String), i64>,
+    pub kubiq: KubiqPage,
+}
+
+/// What the Kubiq agent's page waits for. The agent itself is a conversation of the system project.
+#[derive(Clone, Debug, Default)]
+pub struct KubiqPage {
+    /// The page asked the host for the project, or for a start, and has no answer.
+    pub waiting: bool,
+    /// Why there is no project or no agent.
+    pub error: Option<String>,
 }
 
 /// How old a plan reading or its error gets before the Dashboard asks the provider again, in
@@ -255,6 +268,8 @@ pub fn now_ms() -> i64 {
 pub enum AgentState {
     /// It waits for a permission answer.
     Waiting,
+    /// It asked something, and the answer is in its chat: a question or an approval.
+    Asking,
     /// Its last turn or its start failed.
     Error,
     /// Its harness has not reported `Started` yet.
@@ -278,6 +293,9 @@ impl AgentState {
         }
         if !conversation.pending.is_empty() {
             return Some(AgentState::Waiting);
+        }
+        if conversation.needs_you() {
+            return Some(AgentState::Asking);
         }
         if conversation.run == Run::Working {
             return Some(AgentState::Running);
@@ -309,7 +327,7 @@ impl AgentState {
     /// over.
     pub fn status(self) -> Status {
         match self {
-            AgentState::Waiting => Status::new(Lifecycle::Waiting, Doing::NeedsYou),
+            AgentState::Waiting | AgentState::Asking => Status::new(Lifecycle::Waiting, Doing::NeedsYou),
             AgentState::Error => Status::new(Lifecycle::Ended, Doing::Failed),
             AgentState::Starting => Status::new(Lifecycle::Starting, Doing::Unknown),
             // The three ways of working have one colour, so any of them is the mark.
@@ -322,7 +340,7 @@ impl AgentState {
     /// The text beside the state mark. Always drawn, so colour is never the only cue.
     pub fn label(self) -> &'static str {
         match self {
-            AgentState::Waiting => "Needs you",
+            AgentState::Waiting | AgentState::Asking => "Needs you",
             AgentState::Error => "Failed",
             AgentState::Starting => "Starting\u{2026}",
             AgentState::Running => "Working",
@@ -341,7 +359,10 @@ impl AgentState {
 
     /// Whether the agent needs the user: a permission to answer, or a failure to look at.
     pub fn needs(self) -> bool {
-        matches!(self, AgentState::Waiting | AgentState::Error)
+        matches!(
+            self,
+            AgentState::Waiting | AgentState::Asking | AgentState::Error
+        )
     }
 
     /// Whether the filter shows an agent in this state.

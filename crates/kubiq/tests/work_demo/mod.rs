@@ -776,6 +776,7 @@ impl Demo {
                 debug_dump: None,
                 run_dir: None,
                 config_dir: None,
+                control: Default::default(),
                 thread: Vec::new(),
             };
             let agent_id = agent.id;

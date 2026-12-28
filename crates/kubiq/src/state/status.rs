@@ -228,7 +228,7 @@ pub fn conversation_status(conversation: &Conversation) -> Status {
         };
         return Status::new(Lifecycle::Ended, doing);
     }
-    if !conversation.pending.is_empty() {
+    if conversation.needs_you() {
         return Status::new(Lifecycle::Waiting, Doing::NeedsYou);
     }
     if conversation.run == Run::Working {

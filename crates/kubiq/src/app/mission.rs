@@ -7,16 +7,14 @@
 //! `MissionTask` for one subtask, `AddGuidance`, `SetMissionField` — and nothing is decided on this
 //! side: the window asks, the host acts and `MissionChanged` comes back.
 //!
-//! **The one thing only a window can do is start a conversation**, so the host asks for it
-//! (`MissionLaunch`, addressed to one client) and [`AppState::launch_for_mission`] answers with
-//! `MissionLaunched`.
+//! The host starts a mission's agents itself (`D327`). This window hears of the planner, because it
+//! opens the mission's plan ([`AppState::own_mission`]).
 
 use gpui::{Context, Window};
 use kubiq_proto::ids::{ProjectId, TaskId};
 use kubiq_proto::messages::Message;
 use kubiq_proto::mission::{
-    Driver, LaunchOutcome, LaunchRequest, LaunchRole, MissionAction, MissionField, MissionSnapshot,
-    MissionTaskAction, Phase,
+    Driver, MissionAction, MissionField, MissionSnapshot, MissionTaskAction, Phase,
 };
 use kubiq_proto::work::AgentId;
 
@@ -604,38 +602,18 @@ impl AppState {
         cx.notify();
     }
 
-    // ── answering the host's launch request ─────────────────────────
+    // ── the planner the host started ────────────────────────────────
 
-    /// The host asks this window to start a conversation for a mission. Starts it through the
-    /// ordinary path and answers with `MissionLaunched` — the agent's id on success, the reason on
-    /// failure.
-    pub(super) fn launch_for_mission(
+    /// The host started a mission's planner for this window, which owns the mission now: its plan
+    /// opens in this window once the mission is planning.
+    pub(super) fn own_mission(
         &mut self,
         project_id: ProjectId,
         task_id: TaskId,
-        request: LaunchRequest,
         cx: &mut Context<Self>,
     ) {
-        // The message lands in the root this window shows (D250), which holds the state. The
-        // conversation starts in the root the host chose (D252): a linked workspace for a
-        // `PerMission` or `PerTask` mission, else the main workspace. The host hears the owner.
-        let owner = self.project_of(project_id, cx);
-        let outcome = match self.compose_mission_launch(project_id, owner, &request) {
-            Ok(agent) => LaunchOutcome::Launched(agent),
-            Err(reason) => LaunchOutcome::Failed(reason),
-        };
-        // The window that launches a mission's planner owns the mission, and its plan opens in
-        // this window once the mission is planning.
-        if request.role == LaunchRole::Planner && matches!(outcome, LaunchOutcome::Launched(_)) {
-            self.owned_missions.insert(task_id);
-            self.settle_mission_plan(project_id, task_id, cx);
-        }
-        self.bus.send(Message::MissionLaunched {
-            project_id: owner,
-            task_id,
-            id: request.id,
-            outcome,
-        });
+        self.owned_missions.insert(task_id);
+        self.settle_mission_plan(project_id, task_id, cx);
         cx.notify();
     }
 
@@ -678,127 +656,5 @@ impl AppState {
             }
             Some(_) => {}
         }
-    }
-
-    /// Start (or revive) the conversation one request asks for, assign it to its task, mark it
-    /// persistent if asked and send the host-composed prompt as its first turn.
-    ///
-    /// **Order is the contract's**: `StartConversation` first — the window mints the `AgentId` — then
-    /// the assignment (parked until the `WorkAgent` exists), then `SetConversationPersistent`, then
-    /// the prompt.
-    ///
-    /// `project_id` is the root that holds the window's state. `owner` is the id the host hears.
-    /// The conversation starts in `request.root` when the host chose a linked workspace, else in
-    /// `owner`.
-    fn compose_mission_launch(
-        &mut self,
-        project_id: ProjectId,
-        owner: ProjectId,
-        request: &LaunchRequest,
-    ) -> Result<AgentId, String> {
-        let root = request.root.unwrap_or(owner);
-        // A planner resumed after a restart: the same conversation, revived, if this window knows
-        // it. One it has never heard of falls through to a fresh start.
-        if let Some(agent) = request.resume {
-            let known = self
-                .projects
-                .get(&project_id)
-                .is_some_and(|open| open.work.agent(agent).is_some());
-            if known {
-                if !self.conversation_live(agent) {
-                    self.bus.send(Message::ReviveConversation {
-                        source: agent,
-                        agent_id: agent,
-                        project_id: root,
-                        session_id: self.session,
-                        remote: self.drone_binding(owner),
-                    });
-                }
-                self.bus.send(Message::AssignAgent {
-                    project_id: owner,
-                    agent_id: agent,
-                    task_id: Some(request.task),
-                });
-                if request.persistent {
-                    self.bus.send(Message::SetConversationPersistent {
-                        agent_id: agent,
-                        persistent: true,
-                    });
-                }
-                // A known agent may be mid-turn: held behind it rather than refused by the wire.
-                self.prompt_or_hold(project_id, agent, request.prompt.clone());
-                return Ok(agent);
-            }
-        }
-
-        let definitions = self.workbench.settings.definitions_in(Some(owner));
-        let definition = match request.definition.as_deref() {
-            Some(id) => definitions.iter().find(|definition| definition.id == id),
-            None => default_definition(&definitions, request.role),
-        }
-        .cloned()
-        .ok_or_else(|| match request.definition.as_deref() {
-            Some(id) => format!("the agent definition \u{201c}{id}\u{201d} is gone"),
-            None => "no agent definition is tagged for this role — set one in settings".to_string(),
-        })?;
-
-        let agent_id = AgentId::generate();
-        self.bus.send(Message::StartConversation {
-            agent_id,
-            project_id: root,
-            session_id: self.session,
-            rel_path: None,
-            agent_type: definition.agent_type.clone(),
-            account: definition.account.clone(),
-            definition: Some(definition.id.clone()),
-            model: definition.model.clone(),
-            thinking: None,
-            mode: definition.mode.clone(),
-            mcps: request.mcps.clone(),
-            skills: Vec::new(),
-            grants: Vec::new(),
-            policies: definition.policies.clone(),
-            // Bound to the drone serving the project, when one does — the harness runs here and
-            // the folder is on the far machine (`R7`).
-            remote: self.drone_binding(owner),
-            // The host's launch, not an agent's: nothing spawned this one.
-            spawned_by: None,
-            workspace: None,
-            system_prompt: None,
-        });
-        // An assignment needs a `WorkAgent`, which exists only once the host has handled the
-        // start — parked, and sent from the `ConversationStarted` arm.
-        self.workbench
-            .agent_assignments
-            .insert(agent_id, (owner, request.task));
-        if request.persistent {
-            self.bus.send(Message::SetConversationPersistent {
-                agent_id,
-                persistent: true,
-            });
-        }
-        self.send_prompt(agent_id, request.prompt.clone());
-        Ok(agent_id)
-    }
-}
-
-/// The definition a role runs when the mission names none: the planner tag, then the old
-/// coordinator tag, then anything ticked as a mission assistant; a coordinator takes the
-/// coordinator tag, then the planner one; workers and reviewers take the worker tag.
-fn default_definition(
-    definitions: &[kubiq_proto::messages::AgentDefinition],
-    role: LaunchRole,
-) -> Option<&kubiq_proto::messages::AgentDefinition> {
-    use kubiq_proto::messages::{TAG_COORDINATOR, TAG_PLANNER, TAG_WORKER};
-    let live = || definitions.iter().filter(|definition| !definition.disabled);
-    match role {
-        LaunchRole::Planner | LaunchRole::MissionReviewer => live()
-            .find(|d| d.has_tag(TAG_PLANNER))
-            .or_else(|| live().find(|d| d.has_tag(TAG_COORDINATOR)))
-            .or_else(|| live().find(|d| d.mission_assistant == Some(true))),
-        LaunchRole::Coordinator => live()
-            .find(|d| d.has_tag(TAG_COORDINATOR))
-            .or_else(|| live().find(|d| d.has_tag(TAG_PLANNER))),
-        LaunchRole::Worker | LaunchRole::Reviewer => live().find(|d| d.has_tag(TAG_WORKER)),
     }
 }

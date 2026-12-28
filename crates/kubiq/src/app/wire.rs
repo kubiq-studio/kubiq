@@ -540,6 +540,7 @@ impl AppState {
             let key = crate::app::host_secrets::key_for(&save_id, &address);
             self.workbench.settings.reconnects.remove(&key);
         }
+        self.say_held_again(cx);
         cx.notify();
         label
     }
@@ -1951,6 +1952,7 @@ impl AppState {
                 self.workbench.work_error = None;
                 let open = self.projects.get_mut(&project_id)?;
                 open.work.replace_all(sessions, agents, tasks);
+                open.sync_budgets();
                 // A restored filter naming a session, label or mission this project no longer has
                 // would hide every card with nothing in the toolbar to say why (`T-169`). This is
                 // the first moment there is anything to check it against, and the check is cheap
@@ -2068,6 +2070,7 @@ impl AppState {
                     |agent: &kubiq_proto::work::WorkAgent| (agent.persistent, agent.restorable);
                 let rekept = open.work.agent(agent.id).map(kept) != Some(kept(&agent));
                 open.work.apply_agent(*agent);
+                open.sync_budgets();
                 open.teams
                     .absorb_new(&live_work(&open.work, &open.agents.live));
                 if rekept {
@@ -2124,29 +2127,22 @@ impl AppState {
                 cx.notify();
             }
 
-            // The host asks this window to start a conversation for a mission (addressed to one
-            // client, never broadcast). The window starts it through its ordinary path and answers
-            // with `MissionLaunched`.
-            Message::MissionLaunch {
+            Message::OpenProjectBehind { project_id } => self.open_project_behind(project_id, cx),
+            Message::KubiqAgent { project_id, error } => {
+                self.kubiq_agent_answered(project_id, error, cx)
+            }
+
+            Message::AgentInspected {
+                agent_id,
+                inspection,
+            } => self.agent_inspected(agent_id, *inspection, cx),
+
+            // The host started a mission's planner for this window (addressed to one client).
+            Message::MissionPlannerStarted {
                 project_id,
                 task_id,
-                request,
-            } => {
-                // A window that no longer holds the project still answers, so the host's launch
-                // is not left in flight forever.
-                if !self.projects.contains_key(&project_id) {
-                    self.bus.send(Message::MissionLaunched {
-                        project_id,
-                        task_id,
-                        id: request.id,
-                        outcome: kubiq_proto::mission::LaunchOutcome::Failed(
-                            "this window no longer has the project open".to_string(),
-                        ),
-                    });
-                    return None;
-                }
-                self.launch_for_mission(project_id, task_id, *request, cx);
-            }
+                ..
+            } => self.own_mission(project_id, task_id, cx),
 
             // A mission's computed history, newest first, sent only to whoever asked.
             Message::MissionHistory {
@@ -2677,6 +2673,7 @@ impl AppState {
                 let id = agent.id;
                 let harness = agent.harness.clone();
                 let account = agent.account.clone();
+                let started_by_agent = agent.parent.is_some();
                 // The session first: the sidebar lists agents under one, so an agent applied
                 // before its heading exists is an agent drawn nowhere.
                 open.work.apply_session(session);
@@ -2686,6 +2683,7 @@ impl AppState {
                     .entry(id)
                     .or_insert_with(|| Conversation::new(id, harness, account));
                 conversation.accepts_input = accepts_input;
+                open.sync_budgets();
                 // The agents screen draws only what this window can talk to, and this is the one
                 // place a conversation comes into being — see `AgentsView::live`.
                 open.agents.live = open.conversations.keys().copied().collect();
@@ -2698,40 +2696,50 @@ impl AppState {
                 // agent form aimed the start at itself — see `AppState::aim_start` — and anything
                 // else comes on the agents screen's field rather than onto the bench: unlike an
                 // agent that merely changed, this one was asked for.
-                // An agent that a space started answers no form, so it takes nothing of one.
                 let of_space = self.spaces.agents.remove(&id);
-                let aimed = match of_space {
-                    Some(_) => (None, false, false),
-                    None => (
-                        self.pending_chat_attach.take(),
-                        std::mem::take(&mut self.pending_chat_open),
-                        std::mem::take(&mut self.sink.messages.pending_attach),
-                    ),
-                };
-                match aimed {
-                    // A headless one has no tab. The lists of the agents have it.
-                    _ if of_space == Some(true) => {}
-                    (Some(chat), _, _) => self.attach_chat(chat, Some(id), cx),
-                    // The chat strip's `+`: **this** is where the tab comes into being, so a form
-                    // that was dismissed instead left no empty tab behind.
-                    // A slot band with nothing left in it is not a reason to show nothing: the
-                    // strip's `+` asked for a *new* view and there is no room for one, so the
-                    // conversation takes whatever view the mode can give it instead of vanishing
-                    // (`T-275`).
-                    (None, true, _) => match self.open_chat_tab_now(cx) {
-                        Some(chat) => self.attach_chat(chat, Some(id), cx),
-                        None => self.reveal_agent_for_mode(id, cx),
-                    },
-                    (None, false, true) => self.sink.messages.agent = Some(id),
-                    // Nothing else claimed it — the New agent dialog's own Start, or an
-                    // attach-menu row with no chat asking. `reveal_agent_for_mode` puts it
-                    // wherever the mode on screen can actually show it: the agents columns in
-                    // `RailMode::AGENTS`, a chat panel in the dock otherwise — landing it in the
-                    // columns unconditionally left Start looking like it did nothing in every
-                    // other mode (`T-266`, `T-275`).
-                    (None, false, false) => self.reveal_agent_for_mode(id, cx),
+                //
+                // An agent that another agent started (`D326`) was not asked for by a click. It
+                // takes no claim, because the claim waits for the user's own start, and it is not
+                // revealed: the sidebar and the chat menu list it.
+                if self.is_kubiq_project(root, cx) {
+                    if !started_by_agent {
+                        self.show_as_kubiq_agent(id, cx);
+                    }
+                } else if !started_by_agent {
+                    // An agent that a space started answers no form, so it takes nothing of one.
+                    let aimed = match of_space {
+                        Some(_) => (None, false, false),
+                        None => (
+                            self.pending_chat_attach.take(),
+                            std::mem::take(&mut self.pending_chat_open),
+                            std::mem::take(&mut self.sink.messages.pending_attach),
+                        ),
+                    };
+                    match aimed {
+                        // A headless one has no tab. The lists of the agents have it.
+                        _ if of_space == Some(true) => {}
+                        (Some(chat), _, _) => self.attach_chat(chat, Some(id), cx),
+                        // The chat strip's `+`: **this** is where the tab comes into being, so a
+                        // form that was dismissed instead left no empty tab behind.
+                        // A slot band with nothing left in it is not a reason to show nothing: the
+                        // strip's `+` asked for a *new* view and there is no room for one, so the
+                        // conversation takes whatever view the mode can give it instead of
+                        // vanishing (`T-275`).
+                        (None, true, _) => match self.open_chat_tab_now(cx) {
+                            Some(chat) => self.attach_chat(chat, Some(id), cx),
+                            None => self.reveal_agent_for_mode(id, cx),
+                        },
+                        (None, false, true) => self.sink.messages.agent = Some(id),
+                        // Nothing else claimed it — the New agent dialog's own Start, or an
+                        // attach-menu row with no chat asking. `reveal_agent_for_mode` puts it
+                        // wherever the mode on screen can actually show it: the agents columns in
+                        // `RailMode::AGENTS`, a chat panel in the dock otherwise — landing it in
+                        // the columns unconditionally left Start looking like it did nothing in
+                        // every other mode (`T-266`, `T-275`).
+                        (None, false, false) => self.reveal_agent_for_mode(id, cx),
+                    }
                 }
-                // A launch composed for a mission, or a task assignment's Start, owes one assignment, parked until there is a
+                // A task assignment's Start owes one assignment, parked until there is a
                 // `WorkAgent` to assign — see `WorkbenchState::agent_assignments`. Spent here,
                 // once: an agent reassigned later is the user's own move.
                 if let Some((project, task)) = self.workbench.agent_assignments.remove(&id) {
@@ -2877,10 +2885,10 @@ impl AppState {
                 let on_screen = elsewhere || shown;
                 // Read before `open`'s borrow ends below — the bell, per `G198`. A permission ask
                 // is worth the interruption whoever it is for, a delegate included: it still
-                // blocks a turn somebody has to answer. A turn ending is the *main* agent's alone
-                // — a delegate's turns fold into the transcript rather than closing with their
-                // own `TurnEnded`, so `parent` is what tells the two apart — and it is the bell
-                // for the conversation nobody has on screen.
+                // blocks a turn somebody has to answer. A turn ending is news for the one the
+                // agent works for, so a background agent (`D326`) rings for its parent and not for
+                // the user. After Take over it rings as any agent. It is the bell for the
+                // conversation nobody has on screen.
                 let agent_name = open.work.agent(agent_id).map(|a| {
                     crate::state::work::AgentLabel::of(a, None)
                         .title
@@ -2889,7 +2897,7 @@ impl AppState {
                 let is_delegate = open
                     .work
                     .agent(agent_id)
-                    .is_some_and(|a| a.parent.is_some());
+                    .is_some_and(|a| a.control.background);
                 if on_screen {
                     self.draw_conversation(agent_id, streaming, cx);
                 }

@@ -20,6 +20,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, RwLock};
 
 use kubiq_proto::ids::TaskId;
+use kubiq_proto::messages::AgentReach;
 
 use super::proxy::{ProxyTarget, Upstream};
 use super::space_user::SpaceUser;
@@ -69,6 +70,13 @@ pub struct AgentFacts {
     /// [`kubiq_proto::messages::AgentDefinition::may_create_workspace`]). False for a pane and
     /// for a run with no definition.
     pub may_create_workspace: bool,
+    /// Which agents it sees through `kubiq-agents`
+    /// ([`kubiq_proto::messages::AgentDefinition::reach`]). The narrowest for a pane and for a run
+    /// with no definition.
+    pub reach: AgentReach,
+    /// `project` is not the agent's own: it works there for one call (`D328`). A dialog about that
+    /// call then names the project.
+    pub visits: bool,
     /// The caller is a space, and this is how a handler asks its user. `None` for a real agent.
     pub space_user: Option<SpaceUser>,
 }

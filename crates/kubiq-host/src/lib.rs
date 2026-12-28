@@ -125,6 +125,12 @@ pub mod coordinator;
 pub mod data;
 #[cfg(feature = "db")]
 pub mod db;
+// The coordinator owns it, with the state of agents that work with other agents.
+#[cfg(feature = "full")]
+pub mod crew;
+// The coordinator owns the digests and the conversation pump writes them.
+#[cfg(feature = "full")]
+pub mod digest;
 // It starts an agent and reads the test suites (`tests`): both need the harness.
 #[cfg(feature = "harness")]
 pub mod discovery;

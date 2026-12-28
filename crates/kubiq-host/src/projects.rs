@@ -42,6 +42,10 @@ const PROJECT_COLOUR_COUNT: usize = 16;
 /// any project's `local/` and keeps its own name.
 pub const SHARED_WORKAREA: &str = "ui";
 
+/// The folder and the name of the project that the Kubiq agent runs in, under the config root.
+const SYSTEM_DIR: &str = "kubiq-agent";
+const SYSTEM_NAME: &str = "Kubiq";
+
 /// The interface's own directory, belonging to no project.
 ///
 /// A free function rather than a method on [`Projects`], because there is no project to ask: what
@@ -582,6 +586,7 @@ impl Projects {
             },
             custom_colour: if temporary { None } else { custom_colour },
             temporary,
+            system: false,
             created_at: Utc::now(),
             last_opened_at: None,
             search_excludes: detect_search_excludes(&canonical),
@@ -631,6 +636,45 @@ impl Projects {
         replies
     }
 
+    /// The project of the Kubiq agent, made the first time that somebody asks for it (`D329`). Its
+    /// folder is under the config root. The message is for a project that is new.
+    pub fn system(&mut self) -> Result<(ProjectId, Vec<Reply>), String> {
+        let folder = self.root.join(SYSTEM_DIR);
+        std::fs::create_dir_all(&folder)
+            .map_err(|error| format!("could not make {}: {error}", folder.display()))?;
+        if let Some(record) = self.records.iter().find(|it| it.system) {
+            return Ok((record.id, Vec::new()));
+        }
+        let path = wire_string(&std::fs::canonicalize(&folder).unwrap_or(folder));
+        let mut replies = self.add(
+            &path,
+            Some(SYSTEM_NAME.to_string()),
+            None,
+            None,
+            false,
+            StorageMode::KubiqManaged,
+        );
+        let Some(mut record) = self.records.iter().find(|it| it.path == path).cloned() else {
+            return Err(format!("could not add {path}"));
+        };
+        record.system = true;
+        let project = self.snapshot(&record);
+        let id = record.id;
+        // One message that says all of it: a window must not list the project first.
+        replies.retain(|it| {
+            !matches!(
+                it.message(),
+                kubiq_proto::messages::Message::ProjectAdded { .. }
+            )
+        });
+        replies.insert(
+            0,
+            Reply::Everyone(kubiq_proto::messages::Message::ProjectAdded { project }),
+        );
+        replies.extend(self.keep(record));
+        Ok((id, replies))
+    }
+
     /// Take a folder on a drone's machine into the catalogue, pinned to the origin that reaches it.
     ///
     /// [`Self::add`]'s far twin, and deliberately smaller: the folder is not on this machine, so
@@ -675,6 +719,7 @@ impl Projects {
             },
             custom_colour: if temporary { None } else { custom_colour },
             temporary,
+            system: false,
             created_at: Utc::now(),
             last_opened_at: None,
             search_excludes: Vec::new(),
@@ -786,6 +831,10 @@ impl Projects {
     /// would be a change to the user's repository rather than to what Kubiq remembers. Adding the
     /// folder again as project-managed picks the tasks back up, under a new id.
     pub fn forget(&mut self, id: ProjectId) -> Vec<Reply> {
+        if self.find(id).is_some_and(|record| record.system) {
+            let why = "the project of the Kubiq agent cannot be forgotten";
+            return vec![Reply::Asker(message_error(Some(id), why))];
+        }
         let Some(folder) = self
             .find(id)
             .map(|record| (record.path.clone(), self.ephemeral(record)))

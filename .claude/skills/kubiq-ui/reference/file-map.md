@@ -108,6 +108,7 @@ this far: a pane is an ID, a title, and an emulator reading one end of the bus.
 | `settings.rs` | Application and project settings, connectors, accounts, AI providers |
 | `size.rs` | The two size axes as the window acts on them: the active preset, the saved list, the name prompt, and `sync_size_sliders` |
 | `themes.rs` | Author-made themes as the window acts on them: the fork, the token being written, the hex field, the name prompt, and the delete that falls back to the base (`D152`) |
+| `kubiq_agent.rs` | The Kubiq agent's page and the system project that the window holds for it (`D329`) |
 | `stats.rs` | The Control screen |
 | `sink.rs` | The kitchen sink |
 | `vim.rs` | What turns a keystroke into an edit on whichever input has focus |

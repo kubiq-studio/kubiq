@@ -249,6 +249,27 @@ fn asking(
                 .text_color(theme::text())
                 .child(question.question.clone()),
         )
+        // What the user can change comes before the choice, because the choice accepts it.
+        .children(
+            question
+                .fields
+                .iter()
+                .zip(&app.ask_field_inputs)
+                .map(|(field, input)| {
+                    let focused = input.read(cx).focus_handle(cx).is_focused(window);
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(label_block(&field.label, ""))
+                        .child(
+                            crate::ui::kit::field(theme::border(), focused)
+                                .h(px(28.))
+                                .px_2()
+                                .child(Input::new(input).appearance(false)),
+                        )
+                }),
+        )
         .child(div().flex().flex_col().gap_1p5().children(options))
         // The free-text answer, under the card that turns it on. Drawn only while "Other" is
         // picked: a field that could not be sent is a field that lies about being read.
@@ -419,6 +440,9 @@ fn answer_lines(answer: &AskAnswer) -> Vec<String> {
     let mut lines = Vec::new();
     if !answer.chosen.is_empty() {
         lines.push(answer.chosen.join(", "));
+    }
+    for field in &answer.fields {
+        lines.push(format!("{} \u{b7} {}", field.label, field.value));
     }
     if let Some(other) = &answer.other {
         lines.push(format!("Other \u{b7} {other}"));

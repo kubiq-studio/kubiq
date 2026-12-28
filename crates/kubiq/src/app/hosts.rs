@@ -312,6 +312,11 @@ fn conversation_follow_up(message: &Message) -> Option<AgentId> {
         | Message::RenameConversation { agent_id, .. }
         | Message::SetAgentConfig { agent_id, .. }
         | Message::SetConversationAcceptAll { agent_id, .. }
+        | Message::SetConversationBackground { agent_id, .. }
+        | Message::RevokeAgentLeases { agent_id }
+        | Message::AnswerAgentBudget { agent_id, .. }
+        | Message::StopAgentFamily { agent_id }
+        | Message::InspectAgent { agent_id }
         | Message::SetConversationDebugDump { agent_id, .. }
         | Message::SetConversationPersistent { agent_id, .. }
         | Message::RetryFigure { agent_id, .. }

@@ -192,6 +192,7 @@ fn a_record() -> ProjectRecord {
         custom_colour: None,
         storage: Default::default(),
         temporary: false,
+        system: false,
         created_at: Utc::now(),
         last_opened_at: None,
         search_excludes: Vec::new(),
@@ -426,6 +427,7 @@ fn an_agent(id: AgentId, session: &WorkSession) -> WorkAgent {
         debug_dump: None,
         run_dir: None,
         config_dir: None,
+        control: Default::default(),
         thread: Vec::new(),
     }
 }
@@ -483,121 +485,6 @@ fn an_agent_started_in_a_linked_workspace_lands_in_the_shown_root(cx: &mut TestA
         "the sidebar lists it under its workspace's heading"
     );
     assert!(!linked_open, "the linked root is not opened for it");
-}
-
-/// Send a worker `MissionLaunch` to a window that shows the linked workspace, and read back the
-/// root the window started the conversation in and the id it answered with.
-fn launch_mission(
-    fixture: &Fixture,
-    root: Option<ProjectId>,
-    cx: &mut TestAppContext,
-) -> (Option<ProjectId>, Option<(ProjectId, bool)>) {
-    use kubiq_proto::ids::SpawnId;
-    use kubiq_proto::messages::{AgentDefinition, TAG_WORKER};
-    use kubiq_proto::mission::{LaunchOutcome, LaunchRequest, LaunchRole};
-
-    fixture
-        .window
-        .update(cx, |_, _, cx| {
-            fixture
-                .state
-                .update(cx, |state, cx| state.switch_workspace(fixture.linked, cx))
-        })
-        .expect("the window is open");
-    cx.run_until_parked();
-    fixture.host.send(
-        To::Everyone,
-        Message::AgentDefinitions {
-            definitions: vec![AgentDefinition {
-                may_create_workspace: false,
-                override_system_prompt: false,
-                id: "worker".to_string(),
-                description: None,
-                agent_type: "claude-code".to_string(),
-                account: None,
-                model: None,
-                mode: None,
-                thinking: None,
-                max_subagents: None,
-                prompt: None,
-                mcps: Vec::new(),
-                skills: Vec::new(),
-                mission_assistant: None,
-                tags: vec![TAG_WORKER.to_string()],
-                disabled: false,
-                project: None,
-                grants: Vec::new(),
-                policies: Vec::new(),
-                local: None,
-            }],
-        },
-    );
-    cx.run_until_parked();
-    let _ = fixture.said();
-
-    let task = TaskId::generate();
-    fixture.host.send(
-        To::Everyone,
-        Message::MissionLaunch {
-            project_id: fixture.project,
-            task_id: task,
-            request: Box::new(LaunchRequest {
-                id: SpawnId::generate(),
-                role: LaunchRole::Worker,
-                task,
-                definition: None,
-                mcps: Vec::new(),
-                prompt: "work".to_string(),
-                resume: None,
-                persistent: false,
-                root,
-            }),
-        },
-    );
-    cx.run_until_parked();
-
-    let said = fixture.said();
-    let started = said.iter().find_map(|message| match message {
-        Message::StartConversation { project_id, .. } => Some(*project_id),
-        _ => None,
-    });
-    let answered = said.iter().find_map(|message| match message {
-        Message::MissionLaunched {
-            project_id,
-            outcome,
-            ..
-        } => Some((*project_id, matches!(outcome, LaunchOutcome::Launched(_)))),
-        _ => None,
-    });
-    (started, answered)
-}
-
-/// A mission launch with no root starts its agent in the main workspace, even in a window that
-/// shows a linked one, and the window answers with the owner's id.
-#[gpui::test]
-fn a_mission_agent_starts_in_the_main_workspace(cx: &mut TestAppContext) {
-    let fixture = Fixture::open(cx);
-    let (started, answered) = launch_mission(&fixture, None, cx);
-    assert_eq!(
-        started,
-        Some(fixture.project),
-        "the mission's agent starts in the main workspace"
-    );
-    assert_eq!(answered, Some((fixture.project, true)));
-}
-
-/// A mission launch with a root the host chose (D252) starts its agent in that workspace. The answer
-/// still carries the owner's id.
-#[gpui::test]
-fn a_mission_agent_starts_in_the_root_the_host_chose(cx: &mut TestAppContext) {
-    let fixture = Fixture::open(cx);
-    let (started, answered) = launch_mission(&fixture, Some(fixture.linked), cx);
-    assert_eq!(
-        started,
-        Some(fixture.linked),
-        "the mission's agent starts in the linked workspace"
-    );
-    assert_eq!(answered, Some((fixture.project, true)));
 }
 
 /// Put one task on the project and, when `bound`, a linked workspace bound to it. Answers the task
@@ -762,4 +649,157 @@ fn the_sidebar_groups_by_workspace_once_a_linked_one_has_agents() {
     assert_eq!(groups[0].id, Some(record.id));
     assert_eq!(groups[1].id, Some(record.workspaces[0].id));
     assert_eq!(groups[2].binding, Some(WorkspaceBinding::Task(task)));
+}
+
+/// The Kubiq agent has a page on the Dashboard and a project that no list shows (`D329`).
+#[gpui::test]
+fn the_kubiq_agent_lives_on_its_page_and_in_no_list(cx: &mut TestAppContext) {
+    use kubiq::state::RailMode;
+    use kubiq::state::stats::StatsTab;
+    let fixture = Fixture::open(cx);
+    fixture.said();
+    let asked = |said: Vec<Message>| {
+        said.into_iter().find_map(|message| match message {
+            Message::OpenKubiqAgent { start } => Some(start),
+            _ => None,
+        })
+    };
+    let tell = |cx: &mut TestAppContext, message: Message| {
+        fixture.host.send(bus::To::Everyone, message);
+        cx.run_until_parked();
+    };
+    fixture
+        .state
+        .update(cx, |state, cx| state.show_kubiq_agent(cx));
+    cx.run_until_parked();
+    assert_eq!(asked(fixture.said()), Some(false));
+
+    let mut record = a_record();
+    record.id = ProjectId::generate();
+    record.name = "Kubiq".to_string();
+    record.workspaces.clear();
+    record.system = true;
+    let system = record.id;
+    let project = ProjectSnapshot {
+        record,
+        health: ProjectHealth::Ok,
+        open_panes: 0,
+        ephemeral: false,
+        workarea: "/tmp/kubiq-agent-workarea".to_string(),
+    };
+    tell(cx, Message::ProjectAdded { project });
+    tell(
+        cx,
+        Message::KubiqAgent {
+            project_id: Some(system),
+            error: None,
+        },
+    );
+    let held = fixture
+        .said()
+        .into_iter()
+        .find_map(|message| match message {
+            Message::ProjectsHeld { projects, .. } => Some(projects),
+            _ => None,
+        });
+    assert!(held.unwrap().contains(&system), "the host hears of it");
+    fixture.state.read_with(cx, |state, cx| {
+        let registry = WindowRegistry::read(cx);
+        assert!(!state.window_projects(cx).contains(&system));
+        assert!(state.held_projects(cx).contains(&system));
+        assert!(registry.all().all(|it| it.record.id != system));
+        assert!(!registry.all_matching("").contains(&system));
+        assert_ne!(registry.most_recent(), Some(system));
+        assert!(
+            !state
+                .project_groups_unfiltered(cx)
+                .history
+                .contains(&system)
+        );
+        assert_ne!(state.project(cx), Some(system));
+    });
+
+    fixture
+        .state
+        .update(cx, |state, cx| state.start_kubiq_agent(cx));
+    assert_eq!(asked(fixture.said()), Some(true));
+    let session = a_session("s", "", false);
+    let started = |agent, session: &WorkSession| Message::ConversationStarted {
+        project_id: system,
+        agent: Box::new(agent),
+        session: session.clone(),
+        accepts_input: true,
+    };
+    let agent = AgentId::generate();
+    tell(cx, started(an_agent(agent, &session), &session));
+    // An agent that it starts at home does not take the page.
+    let mut child = an_agent(AgentId::generate(), &session);
+    child.parent = Some(agent);
+    tell(cx, started(child, &session));
+    fixture.state.read_with(cx, |state, cx| {
+        assert_eq!(state.kubiq_agent(cx), Some(agent));
+        assert_eq!(
+            state.agent_for_slot(kubiq::state::agents::KUBIQ_SLOT, cx),
+            Some(agent),
+            "the composer of the page sends to it"
+        );
+    });
+
+    // A link to the project goes to the page, and the window still shows its own project.
+    let before = fixture.state.read_with(cx, |state, cx| state.project(cx));
+    fixture.state.update(cx, |state, cx| {
+        state.set_stats_tab(StatsTab::Overview, cx);
+        state.set_rail_mode(RailMode::IDE, cx);
+        state.activate_project(system, cx);
+    });
+    cx.run_until_parked();
+    fixture.state.read_with(cx, |state, cx| {
+        assert_eq!(state.workbench.rail_mode, RailMode::CONTROL);
+        assert_eq!(state.stats.tab, StatsTab::Kubiq);
+        assert_eq!(state.project(cx), before);
+    });
+
+    // Its board and its wiki are screens of their own (`D336`). Another mode goes back to the
+    // project of the user, in that mode, and no list shows the system project meanwhile.
+    for mode in [RailMode::TASKS, RailMode::KB] {
+        fixture.state.update(cx, |state, cx| {
+            assert!(state.show_kubiq_place(mode, cx));
+        });
+        cx.run_until_parked();
+        fixture.state.read_with(cx, |state, cx| {
+            assert_eq!(state.project(cx), Some(system));
+            assert_eq!(state.workbench.rail_mode, mode);
+            assert!(!state.window_projects(cx).contains(&system));
+        });
+        fixture
+            .state
+            .update(cx, |state, cx| state.set_rail_mode(RailMode::IDE, cx));
+        cx.run_until_parked();
+        fixture.state.read_with(cx, |state, cx| {
+            assert_eq!(state.project(cx), before);
+            assert_eq!(state.workbench.rail_mode, RailMode::IDE);
+        });
+    }
+    fixture.said();
+    fixture.state.update(cx, |state, cx| {
+        state.show_kubiq_place(RailMode::TASKS, cx);
+        state.activate_project(before.unwrap(), cx);
+    });
+    cx.run_until_parked();
+    fixture
+        .state
+        .read_with(cx, |state, cx| assert_eq!(state.project(cx), before));
+    let opened: Vec<ProjectId> = fixture
+        .said()
+        .into_iter()
+        .filter_map(|message| match message {
+            Message::OpenedProject { project_id } => Some(project_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        opened,
+        [system, before.unwrap()],
+        "the host watches the one on screen"
+    );
 }

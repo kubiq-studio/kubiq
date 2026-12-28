@@ -16,6 +16,7 @@ use std::ops::Range;
 use gpui::{Entity, Subscription};
 use gpui_component::input::InputState;
 use kubiq_md::FindOptions;
+use kubiq_proto::work::mail_sender;
 
 use super::conversation::ConvBlock;
 
@@ -105,7 +106,7 @@ impl TranscriptFind {
 /// The markdown a block draws as prose, or `None` for a block the bar does not search.
 pub fn block_source(block: &ConvBlock) -> Option<String> {
     match block {
-        ConvBlock::User { text, .. } => Some(user_markdown(text)),
+        ConvBlock::User { text, .. } => Some(user_source(text)),
         ConvBlock::Agent { body, .. } => Some(body.clone()),
         ConvBlock::Figure(block) => Some(block.figure.title.clone()),
         ConvBlock::Canvas(record) => Some(record.title.clone()),
@@ -153,6 +154,17 @@ pub fn position_label(query: &str, count: usize, current: Option<usize>) -> Stri
         (false, n, Some(c)) => format!("{} of {n}", c + 1),
         (false, n, None) => format!("{n} matches"),
     }
+}
+
+/// The markdown a sent turn draws. A turn that another agent sent loses the header the host wrote
+/// on its first line, because the row says the sender. When the host joined several messages in one
+/// turn, the later headers stay: each one says who wrote the text under it.
+pub fn user_source(text: &str) -> String {
+    let body = match mail_sender(text) {
+        Some(_) => text.split_once('\n').map_or("", |(_, body)| body).trim_start(),
+        None => text,
+    };
+    user_markdown(body)
 }
 
 /// A sent turn's text as markdown that keeps the author's line breaks: every single newline outside

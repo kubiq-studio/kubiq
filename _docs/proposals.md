@@ -5,7 +5,7 @@ kind: meta
 status: current
 summary: The index of every proposal under `inbox/`, grouped by what the tree holds — implemented, partially implemented, or proposed only — with one line on where each one stands.
 read_when: you want to know whether an idea has a proposal, how much of it is built, or which proposal to pick up next
-updated: 2026-12-24
+updated: 2026-12-27
 verified: 2026-12-24
 depends_on: [meta-librarian]
 ---
@@ -18,7 +18,7 @@ The folder states the status:
 | Folder | Status | Documents |
 |---|---|---|
 | `inbox/completed/` | Implemented. The shape can differ from the text | 18, and 21 finished working notes |
-| `inbox/partial/` | Partially implemented. A block at the top lists what is done and what is missing | 45 |
+| `inbox/partial/` | Partially implemented. A block at the top lists what is done and what is missing | 46 |
 | `inbox/backlog/` | Proposed only. No part is in the tree | 16 |
 
 A proposal is a record of a design. It does not own facts about the product. The features and tech
@@ -107,6 +107,7 @@ commit. Then update its row here. When the status changes, move the file and its
 | [An agent graph, workspaces and a PM orchestrator](./inbox/completed/graph-harness-ideas.md) | Raw notes on a graph of cooperating agents. | A capture with no deliverables of its own. The agent graph proposal expands it. Superseded by `inbox-agent-graph-final`. |
 | [Codex converses, but tells Kubiq nothing about tokens, context, delegates or limits](./inbox/completed/codex-app-server-proposal.md) | Drive Codex through its app-server protocol. | Built (D209). Fixtures come from the schema and unauthenticated captures. |
 | [Connectors](./inbox/completed/connectors-proposal.md) | Named authenticated connections to external services, with tokens in the OS keychain and certificate pinning. | Phases 1 to 4 are in the tree. Phase 5 (`kubiq://` as an OS scheme) is conditional and deferred. |
+| [Cross-agent operations, and one Kubiq agent over every project](./inbox/completed/cross-agent-operations-proposal.md) | Hosted agents start, message, inspect and stop each other, as interactive or background children, and one Kubiq-scoped agent reaches the tasks, wiki and agents of each open project, and proposes to open or create others. | All six phases are built (`D325` to `D336`). Its status block lists what differs from the text. |
 | [File viewers and the editor](./inbox/completed/file-viewers-proposal.md) | One panel for each open file, with viewers for Markdown, Mermaid, Excalidraw, images and diffs. | All five phases are in the tree. |
 | [Movable panels and file viewers](./inbox/completed/movable-panels-proposal.md) | A dock tree where every workbench area is a movable, split and persisted panel. | All four phases are in the tree. |
 | [Non-login shell PATH and Shift+Enter in a pane](./inbox/completed/embedded-shell-env-note.md) | Two pane defects: a non-login shell loses the `PATH` setup, and Shift+Enter is sent as Enter. | Both defects are fixed. The note still says that Shift+Enter is open. That is stale. |

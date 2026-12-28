@@ -23,6 +23,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{CommentId, SessionId, StepId, TaskId, WorkspaceId};
+use crate::messages::AgentReach;
 use crate::mission::{MissionSettings, RunEvent, satisfies};
 
 /// One agent, which is one workspace: a single running harness with one terminal.
@@ -873,10 +874,138 @@ pub struct WorkAgent {
     /// all, which a window draws as a dead control rather than an empty one.
     #[serde(default)]
     pub config_dir: Option<String>,
+    /// How this agent stands to the other agents (`D326`).
+    #[serde(default)]
+    pub control: AgentControl,
     /// What has been said to and by this agent. Nothing answers it, which is what the thread says
     /// in as many words: a fabricated reply is the one thing a screen with no live agent must not
     /// draw.
     pub thread: Vec<Turn>,
+}
+
+/// What an agent has to do with the other agents: who it works for, what it may see, and what the
+/// user let it do for a time. [`WorkAgent::parent`] says who controls it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AgentControl {
+    /// It works for its parent and not for the user: a turn that ends without a report gives one
+    /// to the parent. The user can take it over.
+    #[serde(default)]
+    pub background: bool,
+    /// Which agents it sees. [`AgentReach::Kubiq`] is an agent over every open project.
+    #[serde(default)]
+    pub reach: AgentReach,
+    /// The messages from other agents that it has not got yet.
+    #[serde(default)]
+    pub waiting: u32,
+    /// What the user accepted for a time. An entry past its [`AgentLease::until`] allows nothing.
+    #[serde(default)]
+    pub leases: Vec<AgentLease>,
+    /// What it may spend, when its definition has a token budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget: Option<AgentBudget>,
+}
+
+/// The token budget of an agent and every agent under it (`D330`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentBudget {
+    /// The budget of the definition, which is also what the user adds with one answer.
+    pub step: u64,
+    pub limit: u64,
+    pub spent: u64,
+    /// The user chose to stop at the limit.
+    pub stopped: bool,
+}
+
+impl AgentBudget {
+    pub fn over(&self) -> bool {
+        self.spent >= self.limit
+    }
+
+    /// Whether it waits for the user's decision.
+    pub fn asks(&self) -> bool {
+        self.over() && !self.stopped
+    }
+}
+
+/// What an agent does now, for the user to read. The `agent_inspect` tool answers an agent from the
+/// same facts. What nobody reported is empty.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AgentInspection {
+    /// `working`, `idle`, `needs_you`, `failed`, `unloaded`, `starting` or `not_started`.
+    pub state: String,
+    pub turn_seconds: Option<u64>,
+    /// Since the harness last said something.
+    pub last_event_seconds: Option<u64>,
+    pub open_tools: Vec<OpenTool>,
+    pub last_error: Option<String>,
+    pub compactions: u32,
+    pub cost_usd: Option<f64>,
+    pub process: Option<AgentProcess>,
+    pub folder: Option<String>,
+    pub branch: Option<String>,
+    pub uncommitted_files: Option<u64>,
+    /// The title of its task.
+    pub task: Option<String>,
+    /// The entries of its own to-do list that are done, and all of them.
+    pub todo: Option<(u32, u32)>,
+}
+
+/// A tool call that runs now.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OpenTool {
+    pub title: String,
+    pub seconds: u64,
+    pub by_subagent: bool,
+}
+
+/// The process of a harness, with everything it started. The arguments and the environment are
+/// never here, because either can hold a secret.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentProcess {
+    pub pid: u32,
+    pub name: String,
+    pub uptime_seconds: u64,
+    /// Of the whole tree. 100 is one core.
+    pub cpu_percent: f64,
+    /// Of the whole tree.
+    pub memory_bytes: u64,
+    pub child_count: usize,
+    pub children: Vec<ChildProcess>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChildProcess {
+    pub pid: u32,
+    pub name: String,
+    pub cpu_percent: f64,
+    pub memory_bytes: u64,
+}
+
+/// One approval with a time limit. It is in memory only, on the host.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentLease {
+    /// What it allows, for the user to read: `Start agents from "Reviewer"`.
+    pub what: String,
+    /// The agent that it lets this one message, when that is what it allows.
+    #[serde(default)]
+    pub to: Option<AgentId>,
+    /// Unix milliseconds, on the host's clock.
+    pub until: i64,
+}
+
+/// The first words of a turn that another agent sent. The host writes the line, so an agent cannot
+/// pass for the user, and [`mail_sender`] reads the name back.
+pub const MAIL_PREFIX: &str = "[Kubiq] Message from agent \"";
+
+/// The first words of a turn that a mission's runner sent.
+pub const MISSION_PREFIX: &str = "[Kubiq] Message from mission \"";
+
+/// The name of the agent or the mission that sent this turn, or `None` for a turn of the user.
+pub fn mail_sender(text: &str) -> Option<&str> {
+    let named = text
+        .strip_prefix(MAIL_PREFIX)
+        .or_else(|| text.strip_prefix(MISSION_PREFIX))?;
+    Some(named.split_once('"')?.0)
 }
 
 impl WorkAgent {

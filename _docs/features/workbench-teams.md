@@ -29,8 +29,7 @@ holds a step in, so a project with nothing running draws as empty. Each project 
 arrangement in `OpenProject::teams`; the window span has a second arrangement of its own,
 `AppState::teams_window`, which belongs to the window rather than to any project, so the two spans
 are two arrangements over two different sets of cards and switching span hands back the other one
-intact rather than rewriting the one that was up. The earlier graph screen, `[Teams]`
-(`RailMode::TeamsOld`), is gone (`D205`): a saved preference standing in it opens on `Teams`.
+intact rather than rewriting the one that was up. A saved `RailMode::TeamsOld` opens on `Teams` (`D205`).
 
 **The `Teams` screen is scoped by a span, and the span is the window's own fact** — like the zoom,
 read off the rail mode, persisted nowhere and sent nowhere. The arrangement is not: see below.
@@ -55,12 +54,30 @@ are the window's answer to which project the other modes are about, and a span s
 does not rewrite them: the active project keeps its filled badge, and the cross-project canvas is a
 wider view *from* that project rather than a window with no project.
 
+**A card says how its agent stands to the other agents** (`D326`). The marks are an icon and words, in
+the muted colour, because the colours on a card say the activity. `Background` is an agent that works
+for its parent. Its card also has a dashed edge, which shows at a low zoom. `Controlled by <handle>`
+names the parent, and a click selects it and opens its chat. A parent in another project has no card in
+`Teams`, so the click goes to `All Teams`. The two marks take the row of the task's title, because the
+card has a fixed height. The outline round the card has that title. `2 messages waiting` is at the end
+of the second row.
+
+**All Teams puts an overall agent alone on top.** An overall agent is one whose reach is every open
+project (`AgentReach::Kubiq`). It is in no fence, whatever its task. Its card stands above all the
+fences, in the middle, and two or more of them stand in one row. The arrangement packs the other cards
+first, and none of them moves for it. The row moves when a card arrives, until the user drags it. **Fit**
+shows the row with the rest of the graph. **Rearrange** puts the row back. No container
+takes an overall agent, and no filter hides it. `Teams` of one project draws it as an ordinary card.
+
+**A line says who controls whom.** A solid line goes from an agent to each agent that it started, across
+fences and projects. A dashed line goes from an overall agent to each agent that it did not start and
+holds a lease to message. A lease that ended has no line from the next redraw. An agent that it only
+sees has no line, and nor does a hidden card. A dragged fence takes its end of the line with it.
+
 **A hand-over stays inside one project.** Under the window span the canvas draws every held
 project's task containers, but only the carried card's own project's containers light up under it:
 the rest are not drop targets, and a card dropped clear of one keeps the position it was let go at
-and changes hands with nobody. The alternative — a container that accepts a foreign card — sends
-the host an `AssignAgent` naming one project, that project's agent and another project's task, which
-the host refuses after the canvas has already drawn the move.
+and changes hands with nobody. The host refuses an agent for a task of another project.
 
 **A mission has no mark of its own on the canvas.** The canvas draws project fences, task containers,
 agent cards and delegate rings; a mission's parent task is a task container like any other, its
@@ -74,11 +91,9 @@ progress bar and the Tasks tab give that state (M26) — so a stalled branch rea
 than only from a mission surface. A lit or carried container still keeps `accent`: that is the
 answer the canvas is giving for the moment.
 
-**The far end of the toolbar makes something, and it is a split button.** `+ Add agent` is gone;
-in its place is a `+` and a chevron, the titlebar's own new-terminal pattern reused rather than
-built again (§9). The `+` does what `+ Add agent` always did — New agent, asking which
-project when the canvas spans more than one, by a menu whose rows wear the same project face the
-cards do, and going straight to the form when the window holds one. The chevron opens a second
+**The far end of the toolbar makes something, and it is a split button**, as the titlebar's
+new-terminal button is. The `+` is New agent. It asks which project when the canvas spans more than
+one, and goes straight to the form when the window holds one. The chevron opens a second
 menu whose one row is **New agent**, asking the same project question in a second stage before
 raising the standard dialog (`teams_create_overlay()` in `ui/teams/mod.rs`); the chevron's tooltip
 reads "New agent or mission" although no mission row is offered (`G439`). It sits past the flexible gap
@@ -123,10 +138,8 @@ or whose card is fenced alone because no container reaches it, is already outlin
 `card_bounds` — which itself wraps the ring — so `ui/teams/graph.rs`'s render pass tracks which task
 ids a container actually drew (`boxed_tasks`) and skips `state::layout::fence`'s own box for any
 ringed card whose task is boxed, or that the window span's loose fold already reaches; only a ringed
-card neither a container nor a loose fence reaches — no task on the canvas — still gets it. Before
-this a ringed card inside a container drew both the container's own dashed box and the ring's,
-a shade lighter, round the same cards. Where the ring fence *is* drawn it is snug against the card,
-in `theme::fade(theme::accent_muted(), 0.8)` and never `active` — the task container is what lights
+card neither a container nor a loose fence reaches — no task on the canvas — still gets it. Where the
+ring fence *is* drawn it is snug against the card, in `theme::fade(theme::accent_muted(), 0.8)` and never `active` — the task container is what lights
 up as a drop target and draws its own `theme::border()` outline. **`TeamsView::solo_bounds` and
 `bounds_excluding` — the lone card's own fence and the task container's own box — measure their own
 margin off `RING_PAD` rather than `GROUP_PAD`** (T-105): `card_bounds` already wraps a ringed member
@@ -316,10 +329,7 @@ because **a control with none ticked is not filtering**: it means "narrow it to 
 narrowing to nothing is what an untouched control already does — which is why each reads as `all
 sessions`/`all projects` or `all states` when empty. That is what makes an empty canvas honest — it
 means an empty project, never a filter the user cannot find their way back out of. No toolbar
-control puts every filter back at once (`T-258`) — each is already undone where it is set, and the
-one that did that drew and vanished mid-typing, shoving every control to its right sideways under
-the pointer. `AppState::clear_teams_filters` and `TeamsView::filtered` stay, because
-`crates/kubiq/tests/teams.rs` pins the state behaviour they name.
+control puts every filter back at once (`T-258`), because each is undone where it is set.
 
 **The tasks drawer is a flat list of tasks.** A task that is not ready wears the same `waits on`
 mark the board draws.
@@ -421,6 +431,12 @@ project, concatenated into a single `WorkProjection` and returned beside a
 `HashMap<AgentId, ProjectId>` owner map saying which project each merged agent came from. Nothing
 collides, because `AgentId`, `SessionId` and `TaskId` are ULIDs minted per record, so the merge
 renames nothing and `state/layout.rs` knows nothing of the span.
+
+A `TeamsView` knows its span. `TeamsView::over_window()` builds the window's own view, and a project's
+view is the default. `overall()` is the one test for an overall agent, and it is always false in a
+project's view. `relayout()` and `absorb_new()` give the layout the other cards only, and then
+`seat_overall()` places the row from the bounds of those cards. `ties(work, now)` answers the lines
+between the agent cards, and `graph.rs` reads the two ends off the cards in each frame.
 
 `state/layout.rs` holds every position, relative: a task's origin and an agent's offset inside it,
 absolute only for an agent with no task. `at()` resolves the two. `Layout::auto()` is the whole

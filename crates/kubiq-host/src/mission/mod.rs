@@ -7,14 +7,14 @@
 //! on every pass and never stored.
 //!
 //! **The runner is deterministic Kubiq code** ([`runner`]): a pure pass over the tree, carried out
-//! here on the coordinator's thread — no thread, no timer, no LLM coordinator. It cannot start a
-//! conversation (only a window can, and the window mints the [`AgentId`]), so a launch is a
-//! [`Message::MissionLaunch`] addressed to **one** window, answered by
-//! [`Message::MissionLaunched`] (contract §3.3).
+//! here on the coordinator's thread — no thread, no timer, no LLM coordinator. It touches no
+//! conversation: a launch is a [`Launch`] and a message to an agent is a [`Notice`]. The
+//! coordinator does both with the code that serves agents that work with other agents (`D327`,
+//! `coordinator/crew.rs`), and answers a launch with [`Missions::launched`].
 //!
 //! What lives only in memory — the launches in flight, the window to address them to, the tasks
-//! whose launch failed, the feedback waiting for a busy worker, and the last snapshot sent — is
-//! lost on a restart by design: nothing relaunches on its own.
+//! whose launch failed and the last snapshot sent — is lost on a restart by design: nothing
+//! relaunches on its own.
 //!
 //! Like [`crate::plan::Plans`] this is held behind a [`Handle`] so the coordinator and the
 //! `kubiq-mission` MCP listener share one instance (`D120`). Only the coordinator runs passes; the
@@ -25,10 +25,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use kubiq_proto::bus::{ClientId, Voice};
-use kubiq_proto::ids::{ProjectId, SpawnId, TaskId};
-use kubiq_proto::messages::{Message, TaskField};
+use kubiq_proto::ids::{ProjectId, TaskId};
+use kubiq_proto::messages::{
+    AgentDefinition, Message, TAG_COORDINATOR, TAG_PLANNER, TAG_WORKER, TaskField,
+};
 use kubiq_proto::mission::{
-    Driver, HistoryEntry, HistoryKind, InitialPlan, LaunchOutcome, LaunchRequest, LaunchRole,
+    Driver, HistoryEntry, HistoryKind, InitialPlan, LaunchRole,
     MissionAction, MissionField, MissionSnapshot, MissionTaskAction, MissionWorkspace, NewMission,
     Phase, RunEvent, is_human,
 };
@@ -54,7 +56,99 @@ pub const GUIDANCE: &str = "guidance";
 /// move changes what the next pass sees, and a bound keeps a bug from looping the run loop.
 const MAX_PASSES: usize = 6;
 
-/// A launch asked of a window and not answered yet.
+/// One launch, from the moment the runner decides it until [`Missions::launched`] hears how it
+/// went. A launch that needs a workspace waits for git in between.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LaunchId(u64);
+
+impl LaunchId {
+    pub fn next() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
+/// An agent that the runner wants. The coordinator starts it as it starts the agent of another
+/// agent (`D327`), and answers with [`Missions::launched`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Launch {
+    pub id: LaunchId,
+    pub project: ProjectId,
+    pub mission: TaskId,
+    pub role: LaunchRole,
+    /// What to assign the agent to: the parent for the planner, the coordinator and the mission
+    /// reviewer, else the task itself.
+    pub task: TaskId,
+    /// The definition to start from. `None` is the project's default for the role.
+    pub definition: Option<String>,
+    pub mcps: Vec<String>,
+    pub prompt: String,
+    /// The conversation to bring back instead of a new one.
+    pub resume: Option<AgentId>,
+    /// The mission's coordinator, which gets the reports of this agent.
+    pub parent: Option<AgentId>,
+    /// The linked workspace it runs in (D252). `None` is the main one.
+    pub root: Option<ProjectId>,
+}
+
+impl Launch {
+    /// Whether the conversation stays loaded between turns.
+    pub fn persistent(&self) -> bool {
+        matches!(self.role, LaunchRole::Planner | LaunchRole::Coordinator)
+    }
+}
+
+/// The definition a role runs when the mission names none: the planner tag, then the old
+/// coordinator tag, then anything ticked as a mission assistant. A coordinator takes the
+/// coordinator tag, then the planner one. Workers and reviewers take the worker tag.
+pub fn default_definition(
+    definitions: &[AgentDefinition],
+    role: LaunchRole,
+) -> Option<&AgentDefinition> {
+    let live = || definitions.iter().filter(|definition| !definition.disabled);
+    match role {
+        LaunchRole::Planner | LaunchRole::MissionReviewer => live()
+            .find(|d| d.has_tag(TAG_PLANNER))
+            .or_else(|| live().find(|d| d.has_tag(TAG_COORDINATOR)))
+            .or_else(|| live().find(|d| d.mission_assistant == Some(true))),
+        LaunchRole::Coordinator => live()
+            .find(|d| d.has_tag(TAG_COORDINATOR))
+            .or_else(|| live().find(|d| d.has_tag(TAG_PLANNER))),
+        LaunchRole::Worker | LaunchRole::Reviewer => live().find(|d| d.has_tag(TAG_WORKER)),
+    }
+}
+
+/// What became of a [`Launch`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LaunchOutcome {
+    Launched(AgentId),
+    /// The sentence is the reason.
+    Failed(String),
+}
+
+/// A message of the mission to one of its agents. It goes to the agent's inbox, as the message of
+/// another agent does (`D327`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub project: ProjectId,
+    pub mission: TaskId,
+    pub to: AgentId,
+    pub text: String,
+    pub from: Origin,
+}
+
+/// Whose act a [`Notice`] follows from. It decides what a stopped agent does with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// The user's: it starts an agent again that the user stopped.
+    User,
+    /// The runner's: an agent that the user stopped keeps it for later.
+    Runner,
+    /// The restart scan's: it starts nothing.
+    Restart,
+}
+
+/// A launch asked for and not answered yet.
 struct PendingLaunch {
     project: ProjectId,
     mission: TaskId,
@@ -62,9 +156,6 @@ struct PendingLaunch {
     role: LaunchRole,
     retry: bool,
     client: ClientId,
-    /// How many of the coordinator's inbox lines the prompt carries — cleared from the inbox
-    /// once the window says it launched. Zero for every other role.
-    carried: usize,
 }
 
 /// What the coordinator was last told about a mission: each task's status, the ready set and the
@@ -85,12 +176,17 @@ pub struct Ctx<'a> {
 }
 
 /// What a mission operation wants done. [`Reply`]s are addressed as usual; a launch goes to the
-/// one client named beside it; an unload is the coordinator's to perform through the agent's
-/// owner.
+/// window named beside it; an unload is the coordinator's to perform through the agent's
+/// owner, and it empties the agent's inbox.
 #[derive(Default)]
 pub struct Effects {
     pub replies: Vec<Reply>,
-    pub launches: Vec<(ClientId, Message)>,
+    /// A coordinator that takes over from another one: it gets the inbox and the workers.
+    pub handovers: Vec<(AgentId, AgentId)>,
+    pub mail: Vec<Notice>,
+    /// Agents whose waiting mail is of no use any more.
+    pub forget: Vec<AgentId>,
+    pub launches: Vec<(ClientId, Launch)>,
     /// Launches that run in a linked workspace (D252). The coordinator sends each one once the
     /// workspace exists.
     pub provisions: Vec<Provision>,
@@ -98,20 +194,16 @@ pub struct Effects {
 }
 
 /// A launch that waits for a workspace (D252). The coordinator takes the workspace bound to
-/// `binding`, or creates one on `branch`, and then sends `launch` with
-/// [`LaunchRequest::root`] set to it. A refused creation is answered as a failed launch.
+/// `binding`, or creates one on `branch`, and then starts `launch` with
+/// [`Launch::root`] set to it. A refused creation is answered as a failed launch.
 #[derive(Debug)]
 pub struct Provision {
     pub client: ClientId,
-    pub project: ProjectId,
-    pub mission: TaskId,
-    /// The launch's id, for the failure.
-    pub id: SpawnId,
     pub binding: WorkspaceBinding,
     /// The branch a new workspace takes.
     pub branch: String,
-    /// The [`Message::MissionLaunch`], with no root yet.
-    pub launch: Message,
+    /// The launch, with no root yet.
+    pub launch: Launch,
 }
 
 /// The branch of a mission's workspace: [`kubiq_proto::workspace::mission_branch`]. A title whose
@@ -158,13 +250,11 @@ pub struct Missions {
     /// How the MCP listener's half wakes the runner: [`Message::MissionSchedule`] said into the
     /// host's own inbox (`D138`).
     voice: Voice,
-    launches: HashMap<SpawnId, PendingLaunch>,
+    launches: HashMap<LaunchId, PendingLaunch>,
     /// The window that last sent a mission message for each mission.
     launch_client: HashMap<(ProjectId, TaskId), ClientId>,
     /// Tasks whose launch failed, until a manual Start or Retry.
     launch_failed: HashSet<(ProjectId, TaskId)>,
-    /// Feedback and guidance waiting for a live worker to be between turns.
-    feedback_queue: HashMap<AgentId, (ProjectId, Vec<String>)>,
     /// The last snapshot broadcast per mission, so an unchanged one is not sent again.
     sent: HashMap<(ProjectId, TaskId), MissionSnapshot>,
     /// Projects whose restart scan has run.
@@ -174,9 +264,9 @@ pub struct Missions {
     definitions: HashMap<ProjectId, Vec<String>>,
     /// The baseline each coordinator-driven mission's next update is read against.
     reported: HashMap<(ProjectId, TaskId), Reported>,
-    /// Missions whose coordinator inbox may hold lines, with the coordinator to deliver them to —
-    /// what the run loop's flush polls instead of reading every board.
-    inboxes: HashMap<(ProjectId, TaskId), Option<AgentId>>,
+    /// Updates of a mission that has no coordinator yet. In memory: a new coordinator reads the
+    /// state of the mission itself, so a restart costs it only the wording.
+    unheard: HashMap<(ProjectId, TaskId), Vec<String>>,
 }
 
 /// A cloneable handle to [`Missions`], on [`crate::plan::Handle`]'s own footing.
@@ -214,12 +304,11 @@ impl Missions {
             launches: HashMap::new(),
             launch_client: HashMap::new(),
             launch_failed: HashSet::new(),
-            feedback_queue: HashMap::new(),
             sent: HashMap::new(),
             scanned: HashSet::new(),
             definitions: HashMap::new(),
             reported: HashMap::new(),
-            inboxes: HashMap::new(),
+            unheard: HashMap::new(),
         }
     }
 
@@ -293,6 +382,20 @@ impl Missions {
             .and_then(|t| settings_of(t).planner_agent)
     }
 
+    /// What a message to an agent calls the mission. The title of a work item is a text of the
+    /// provider, so it is not used.
+    pub fn label(&self, project: ProjectId, mission: TaskId) -> String {
+        let tasks = self.tasks(project);
+        let Some(parent) = tasks.iter().find(|t| t.id == mission) else {
+            return mission.to_string();
+        };
+        match (&parent.key, settings_of(parent).from_item) {
+            (Some(key), _) => key.clone(),
+            (None, true) => "a work item".to_string(),
+            (None, false) => parent.title.clone(),
+        }
+    }
+
     /// Every mission an agent is the planner, a worker or the final reviewer of.
     pub fn missions_of_agent(&self, project: ProjectId, agent: AgentId) -> Vec<TaskId> {
         let tasks = self.tasks(project);
@@ -352,9 +455,9 @@ impl Missions {
         }
     }
 
-    /// Whether the launch `id` is still waiting for its window's answer. A launch that was
+    /// Whether the launch `id` is still wanted. A launch that was
     /// abandoned, answered or whose window went is not.
-    pub fn launch_pending(&self, id: SpawnId) -> bool {
+    pub fn launch_pending(&self, id: LaunchId) -> bool {
         self.launches.contains_key(&id)
     }
 
@@ -441,34 +544,13 @@ impl Missions {
         self.definitions.clear();
     }
 
-    // ── the feedback queue ──────────────────────────────────────────────
-
-    fn deliver(&mut self, project: ProjectId, agent: AgentId, text: String) {
-        self.feedback_queue
-            .entry(agent)
-            .or_insert_with(|| (project, Vec::new()))
-            .1
-            .push(text);
-    }
-
-    /// Agents with feedback waiting.
-    pub fn queued_agents(&self) -> Vec<AgentId> {
-        self.feedback_queue.keys().copied().collect()
-    }
-
-    /// Take an agent's waiting feedback, to deliver or to drop.
-    pub fn take_feedback(&mut self, agent: AgentId) -> Option<(ProjectId, Vec<String>)> {
-        self.feedback_queue.remove(&agent)
-    }
-
     // ── the listing and the restart scan ────────────────────────────────
 
     /// Every mission in the project, as snapshots — answered to the asker. The first listing of
     /// a project after a start is the restart scan (contract §3.5): a pass with launches off over
     /// every mission, which writes the `Gone` lines and derives *Worker gone* and *Planner
-    /// stopped*; nothing is launched. A coordinator's `Gone` lines go to its inbox, which —
-    /// written before the restart or by the scan — is carried by **Start coordinator** or by the
-    /// next pass that may launch.
+    /// stopped*; nothing is launched. A coordinator's `Gone` lines go to its inbox and wait there for
+    /// **Start coordinator** or for the next pass that may launch.
     pub fn list(&mut self, project: ProjectId, ctx: &Ctx) -> Effects {
         let mut eff = Effects::default();
         let missions: Vec<TaskId> = self
@@ -480,13 +562,6 @@ impl Missions {
         if self.scanned.insert(project) {
             for mission in &missions {
                 self.run_into(&mut eff, project, *mission, ctx, false);
-            }
-            for parent in self.tasks(project) {
-                let settings = settings_of(&parent);
-                if missions.contains(&parent.id) && !settings.coordinator_inbox.is_empty() {
-                    self.inboxes
-                        .insert((project, parent.id), settings.coordinator_agent);
-                }
             }
         }
         let tasks = self.tasks(project);
@@ -762,8 +837,8 @@ impl Missions {
         eff.unload.push(agent);
     }
 
-    /// Ask a window to launch an agent. Nothing happens without a window to address: the task
-    /// stays ready and the next message from a window retries.
+    /// Ask for an agent. Nothing happens without a window that shows it: the task stays ready and the
+    /// next message from a window retries.
     #[allow(clippy::too_many_arguments)]
     fn launch(
         &mut self,
@@ -782,7 +857,7 @@ impl Missions {
             tracing::debug!(%project, %task, "no window to launch a mission agent in");
             return false;
         };
-        let id = SpawnId::generate();
+        let id = LaunchId::next();
         let mcps = match role {
             LaunchRole::Planner => catalogue::LAUNCH_PLANNER_MCPS,
             LaunchRole::Coordinator => catalogue::LAUNCH_COORDINATOR_MCPS,
@@ -798,30 +873,34 @@ impl Missions {
                 role,
                 retry,
                 client,
-                carried: 0,
             },
         );
-        let launch = Message::MissionLaunch {
-            project_id: project,
-            task_id: mission,
-            request: Box::new(LaunchRequest {
-                id,
-                role,
-                task,
-                definition,
-                mcps: mcps.iter().map(|m| (*m).to_string()).collect(),
-                prompt,
-                resume,
-                persistent: matches!(role, LaunchRole::Planner | LaunchRole::Coordinator),
-                root: None,
-            }),
+        let tasks = self.tasks(project);
+        let parent = tasks
+            .iter()
+            .find(|t| t.id == mission)
+            .map(settings_of)
+            .filter(|it| {
+                it.driver == Driver::Coordinator
+                    && !matches!(role, LaunchRole::Planner | LaunchRole::Coordinator)
+            })
+            .and_then(|it| it.coordinator_agent);
+        let launch = Launch {
+            id,
+            project,
+            mission,
+            role,
+            task,
+            definition,
+            mcps: mcps.iter().map(|m| (*m).to_string()).collect(),
+            prompt,
+            resume,
+            parent,
+            root: None,
         };
         match self.placement(project, mission, task, role) {
             Some((binding, branch)) => eff.provisions.push(Provision {
                 client,
-                project,
-                mission,
-                id,
                 binding,
                 branch,
                 launch,
@@ -868,14 +947,13 @@ impl Missions {
         }
     }
 
-    /// A launch whose workspace could not be made (D252): answered as the window answers a launch
-    /// that failed, so it is a `LaunchFailed` line and, under the coordinator driver, a line in
-    /// its inbox.
+    /// A launch whose workspace could not be made (D252): answered as a launch that
+    /// failed, so it is a `LaunchFailed` line and, under the coordinator driver, an update to it.
     pub fn provision_failed(
         &mut self,
         project: ProjectId,
         mission: TaskId,
-        id: SpawnId,
+        id: LaunchId,
         reason: String,
         ctx: &Ctx,
     ) -> Effects {
@@ -971,7 +1049,13 @@ impl Missions {
         line: String,
     ) {
         match settings_of(parent).planner_agent.filter(|a| (ctx.live)(*a)) {
-            Some(agent) => self.deliver(project, agent, line),
+            Some(to) => eff.mail.push(Notice {
+                project,
+                mission: parent.id,
+                to,
+                text: line,
+                from: Origin::User,
+            }),
             None => {
                 let brief = self.brief(project, parent, tasks);
                 let prompt = prompts::planner_with_brief(&line, &brief);
@@ -988,10 +1072,9 @@ impl Missions {
         })
     }
 
-    /// Open the coordinator — reviving (and re-assigning) the one the mission has, an open agent
-    /// the user assigned included — with its brief and every update in its inbox. A launch in
-    /// flight is not asked again: what it does not carry stays in the inbox for the flush. False
-    /// when no window could be addressed; the inbox keeps its lines either way.
+    /// Open the coordinator with its brief: bring back (and assign) the one that the mission has, an
+    /// open agent that the user assigned included. A launch in flight is not asked again. False when
+    /// no window could be addressed.
     fn launch_coordinator(
         &mut self,
         eff: &mut Effects,
@@ -1004,28 +1087,18 @@ impl Missions {
         }
         let settings = settings_of(parent);
         self.launch_failed.remove(&(project, parent.id));
-        let prompt = prompts::coordinator_launch(parent, &settings.coordinator_inbox);
-        if !self.launch(
+        self.launch(
             eff,
             ctx,
             project,
             parent.id,
             parent.id,
             LaunchRole::Coordinator,
-            prompt,
+            prompts::coordinator(parent),
             settings.coordinator,
             settings.coordinator_agent,
             false,
-        ) {
-            return false;
-        }
-        let carried = settings.coordinator_inbox.len();
-        if let Some(pending) = self.launches.values_mut().find(|l| {
-            l.project == project && l.mission == parent.id && l.role == LaunchRole::Coordinator
-        }) {
-            pending.carried = carried;
-        }
-        true
+        )
     }
 
     /// Drop the coordinator launch in flight, if any: its answer is then an orphan and unloaded.
@@ -1035,33 +1108,44 @@ impl Missions {
         });
     }
 
-    /// Append one update to a coordinator-driven mission's inbox, on the parent. Nothing for any
-    /// other driver.
-    fn post(&mut self, eff: &mut Effects, project: ProjectId, mission: TaskId, lines: Vec<String>) {
-        if lines.is_empty() {
+    /// Send one update to a mission's coordinator. A mission that has none yet keeps it for the first
+    /// one. Nothing for any other driver.
+    fn post(
+        &mut self,
+        eff: &mut Effects,
+        project: ProjectId,
+        mission: TaskId,
+        lines: Vec<String>,
+        from: Origin,
+    ) {
+        let Ok((parent, _)) = self.refusal(project, mission) else {
+            return;
+        };
+        let settings = settings_of(&parent);
+        if lines.is_empty() || settings.driver != Driver::Coordinator {
             return;
         }
-        let update = prompts::coordinator_update(&lines);
-        let mut posted = None;
-        self.edit(eff, project, mission, |t| {
-            let mut settings = settings_of(t);
-            if settings.driver != Driver::Coordinator {
-                return false;
-            }
-            settings.coordinator_inbox.push(update);
-            posted = Some(settings.coordinator_agent);
-            t.mission = Some(settings);
-            true
-        });
-        if let Some(agent) = posted {
-            self.inboxes.insert((project, mission), agent);
+        let text = prompts::coordinator_update(&lines);
+        match settings.coordinator_agent {
+            Some(to) => eff.mail.push(Notice {
+                project,
+                mission,
+                to,
+                text,
+                from,
+            }),
+            None => self
+                .unheard
+                .entry((project, mission))
+                .or_default()
+                .push(text),
         }
     }
 
     /// The last word of every pass over a coordinator-driven mission that is running, paused or
     /// in review: what changed since the coordinator was last told — a task's status, the ready
-    /// set, the phase — plus `extra` (the pass's own lines), appended to its inbox. With `launch`
-    /// on, a coordinator that is not live is then revived to hear it.
+    /// set, the phase — plus `extra` (the pass's own lines), sent to it. With `launch` on, a
+    /// coordinator that is not live is then brought back to hear it.
     fn observe(
         &mut self,
         eff: &mut Effects,
@@ -1133,77 +1217,31 @@ impl Missions {
             }
         }
         self.reported.insert((project, mission), now);
-        self.post(eff, project, mission, lines);
-        if launch {
+        let news = !lines.is_empty() || self.unheard.contains_key(&(project, mission));
+        let from = match launch {
+            true => Origin::Runner,
+            false => Origin::Restart,
+        };
+        self.post(eff, project, mission, lines, from);
+        if launch && news {
             self.revive(eff, ctx, project, mission);
         }
     }
 
-    /// A coordinator with lines waiting and no live conversation is revived (or a fresh one
-    /// opened) to hear them — unless a launch is in flight or the last one failed, which waits
-    /// for **Start coordinator**.
+    /// A coordinator that has news and no live conversation comes back, or a new one opens, unless a
+    /// launch is in flight or the last one failed, which waits for **Start coordinator**.
     fn revive(&mut self, eff: &mut Effects, ctx: &Ctx, project: ProjectId, mission: TaskId) {
         let Ok((parent, _)) = self.refusal(project, mission) else {
             return;
         };
-        let settings = settings_of(&parent);
-        if settings.driver != Driver::Coordinator
-            || settings.coordinator_inbox.is_empty()
-            || settings.coordinator_agent.is_some_and(|a| (ctx.live)(a))
+        if settings_of(&parent)
+            .coordinator_agent
+            .is_some_and(|a| (ctx.live)(a))
             || self.launch_failed.contains(&(project, mission))
-            || self.coordinator_launch_pending(project, mission)
         {
             return;
         }
         self.launch_coordinator(eff, ctx, project, &parent);
-    }
-
-    /// The missions whose coordinator inbox holds lines, with the coordinator to give them to —
-    /// what the run loop's flush asks after on every turn.
-    pub fn coordinator_inboxes(&self) -> Vec<(ProjectId, TaskId, AgentId)> {
-        self.inboxes
-            .iter()
-            .filter_map(|((project, mission), agent)| agent.map(|a| (*project, *mission, a)))
-            .collect()
-    }
-
-    /// Take a mission's inbox for delivery to `agent` as one turn, clearing it on the parent: the
-    /// lines and the board's replies to broadcast. `None` when there is nothing, or `agent` is not
-    /// the coordinator any more.
-    pub fn take_coordinator_inbox(
-        &mut self,
-        project: ProjectId,
-        mission: TaskId,
-        agent: AgentId,
-    ) -> Option<(String, Vec<Reply>)> {
-        let mut taken = Vec::new();
-        let replies = self.work.lock().edit(project, mission, |t| {
-            let Some(settings) = t.mission.as_mut() else {
-                return false;
-            };
-            if settings.coordinator_agent != Some(agent) || settings.driver != Driver::Coordinator {
-                return false;
-            }
-            taken = std::mem::take(&mut settings.coordinator_inbox);
-            !taken.is_empty()
-        });
-        self.inboxes.remove(&(project, mission));
-        (!taken.is_empty()).then(|| (taken.join("\n\n"), replies))
-    }
-
-    /// A delivery that did not reach the conversation: the lines go back to the front of the
-    /// inbox.
-    pub fn restore_coordinator_inbox(&mut self, project: ProjectId, mission: TaskId, text: String) {
-        let mut agent = None;
-        self.work.lock().edit(project, mission, |t| {
-            let Some(settings) = t.mission.as_mut() else {
-                return false;
-            };
-            settings.coordinator_inbox.insert(0, text);
-            agent = settings.coordinator_agent;
-            true
-        });
-        self.inboxes.insert((project, mission), agent);
     }
 
     /// The one rule (note §Reject): the feedback is a comment on the target, the target goes back
@@ -1231,7 +1269,16 @@ impl Missions {
         }
         if let Some(agent) = target.worker.filter(|a| (ctx.live)(*a)) {
             let text = prompts::feedback(target, &feedback, &self.remote.of(project));
-            self.deliver(project, agent, text);
+            eff.mail.push(Notice {
+                project,
+                mission: target.parent.unwrap_or(target.id),
+                to: agent,
+                text,
+                from: match reset {
+                    true => Origin::User,
+                    false => Origin::Runner,
+                },
+            });
         }
     }
 
@@ -1452,12 +1499,12 @@ impl Missions {
             }
         }
         if switched_away {
-            settings.coordinator_inbox.clear();
-            self.inboxes.remove(&(project, task));
+            self.unheard.remove(&(project, task));
             self.reported.remove(&(project, task));
-        } else if reassigned {
-            self.inboxes
-                .insert((project, task), settings.coordinator_agent);
+        } else if reassigned
+            && let (Some(old), Some(new)) = (before.coordinator_agent, settings.coordinator_agent)
+        {
+            eff.handovers.push((old, new));
         }
         // A started mission switched to the coordinator, or handed a newly assigned one, briefs
         // it at once.
@@ -1999,7 +2046,7 @@ impl Missions {
             }
             _ => true,
         });
-        self.post(&mut eff, project, mission, refusals);
+        self.post(&mut eff, project, mission, refusals, Origin::Runner);
         eff
     }
 
@@ -2063,7 +2110,13 @@ impl Missions {
                     && matches!(t.status, Status::InProgress | Status::InReview)
             }) {
                 if let Some(agent) = child.worker.filter(|a| (ctx.live)(*a)) {
-                    self.deliver(project, agent, prompts::guidance(&text));
+                    eff.mail.push(Notice {
+                        project,
+                        mission,
+                        to: agent,
+                        text: prompts::guidance(&text),
+                        from: Origin::User,
+                    });
                 }
             }
         }
@@ -2071,12 +2124,12 @@ impl Missions {
         eff
     }
 
-    /// `MissionLaunched`: the window's answer to a launch (contract §3.3, 3).
+    /// How a launch went (contract §3.3, 3).
     pub fn launched(
         &mut self,
         project: ProjectId,
         mission: TaskId,
-        id: SpawnId,
+        id: LaunchId,
         outcome: LaunchOutcome,
         ctx: &Ctx,
     ) -> Effects {
@@ -2097,7 +2150,7 @@ impl Missions {
             orphan(&mut eff);
             return eff;
         }
-        // Never reopen what moved on while the window was launching: a task back in backlog or
+        // Never reopen what moved on while a workspace was being made: a task back in backlog or
         // closed, or a mission that is over.
         let tasks = self.tasks(project);
         let status = |id: TaskId| tasks.iter().find(|t| t.id == id).map(|t| t.status);
@@ -2130,25 +2183,35 @@ impl Missions {
                         true
                     }),
                     LaunchRole::Coordinator => {
-                        // The lines its prompt carried are delivered; anything posted since stays.
-                        let mut left = false;
+                        let before = tasks
+                            .iter()
+                            .find(|t| t.id == mission)
+                            .and_then(|t| settings_of(t).coordinator_agent);
+                        if let Some(old) = before.filter(|old| *old != agent) {
+                            eff.handovers.push((old, agent));
+                        }
                         self.edit(&mut eff, project, mission, |t| {
                             let mut settings = settings_of(t);
                             settings.coordinator_agent = Some(agent);
-                            let carried = launch.carried.min(settings.coordinator_inbox.len());
-                            settings.coordinator_inbox.drain(..carried);
-                            left = !settings.coordinator_inbox.is_empty();
                             t.mission = Some(settings);
                             true
                         });
-                        if left {
-                            self.inboxes.insert((project, mission), Some(agent));
-                        } else {
-                            self.inboxes.remove(&(project, mission));
-                        }
+                        let unheard = self.unheard.remove(&(project, mission));
+                        eff.mail
+                            .extend(unheard.into_iter().flatten().map(|text| Notice {
+                                project,
+                                mission,
+                                to: agent,
+                                text,
+                                from: Origin::Runner,
+                            }));
                     }
                     LaunchRole::MissionReviewer => {}
                     LaunchRole::Worker | LaunchRole::Reviewer => {
+                        // A retry replaces the worker that is gone, and its mail with it.
+                        let before = tasks.iter().find(|t| t.id == launch.task);
+                        eff.forget
+                            .extend(before.and_then(|t| t.worker).filter(|it| *it != agent));
                         self.edit(&mut eff, project, launch.task, |t| {
                             t.worker = Some(agent);
                             true
@@ -2176,7 +2239,7 @@ impl Missions {
                 {
                     let line =
                         prompts::launch_failed_line(record, &reason, &self.remote.of(project));
-                    self.post(&mut eff, project, mission, vec![line]);
+                    self.post(&mut eff, project, mission, vec![line], Origin::Runner);
                 }
                 self.event(
                     &mut eff,

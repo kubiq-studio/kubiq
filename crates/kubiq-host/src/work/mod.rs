@@ -1266,8 +1266,6 @@ impl Work {
                 return false;
             }
             record.task = task;
-            // An agent that moved to another task no longer answers to whoever spawned it there.
-            record.parent = None;
             true
         }));
         replies

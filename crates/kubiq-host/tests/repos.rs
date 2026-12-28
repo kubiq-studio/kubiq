@@ -25,6 +25,7 @@ fn record(id: ProjectId, path: &Path, temporary: bool) -> ProjectRecord {
         colour: 0,
         custom_colour: None,
         temporary,
+        system: false,
         created_at: Utc.with_ymd_and_hms(2026, 9, 5, 9, 0, 0).unwrap(),
         last_opened_at: None,
         search_excludes: Vec::new(),

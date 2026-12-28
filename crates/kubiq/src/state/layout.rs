@@ -2031,6 +2031,7 @@ mod tests {
             debug_dump: None,
             run_dir: None,
             config_dir: None,
+            control: Default::default(),
             thread: Vec::new(),
         }
     }
@@ -2185,6 +2186,38 @@ mod tests {
                 "{} left the empty container off the canvas",
                 algo.label()
             );
+        }
+    }
+
+    /// A task with no session is still placed when an agent is on it. Two of them do not pile up.
+    #[test]
+    fn a_task_with_no_session_goes_with_its_agent() {
+        let session = SessionId::generate();
+        let (one, two) = (TaskId::generate(), TaskId::generate());
+        let agents = vec![
+            agent(session, None, None),
+            agent(session, Some(one), None),
+            agent(session, Some(two), None),
+        ];
+        let tasks: Vec<TaskRecord> = [one, two]
+            .map(|id| TaskRecord {
+                session: None,
+                ..task(id, session)
+            })
+            .into();
+        for algo in Algo::ALL {
+            let card = (CARD_WIDTH, CARD_HEIGHT);
+            let layout = Layout::auto(&agents, &tasks, algo, &Rings::new(), card);
+            for (ix, a) in agents.iter().enumerate() {
+                for b in &agents[ix + 1..] {
+                    let (a, b) = (layout.at(a), layout.at(b));
+                    assert!(
+                        (a.0 - b.0).abs() >= card.0 || (a.1 - b.1).abs() >= card.1,
+                        "{} piled two cards up",
+                        algo.label()
+                    );
+                }
+            }
         }
     }
 

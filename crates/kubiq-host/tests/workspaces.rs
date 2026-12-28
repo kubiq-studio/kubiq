@@ -18,11 +18,11 @@ use kubiq_proto::git::GitWriteOp;
 use kubiq_proto::ids::{ProjectId, SessionId, TaskId};
 use kubiq_proto::messages::{AgentPicks, Message};
 use kubiq_proto::projects::{ProjectRecord, StorageMode};
-use kubiq_proto::work::AgentId;
+use kubiq_proto::work::{AgentId, WorkAgent};
 use kubiq_proto::mission::{
-    InitialPlan, LaunchOutcome, LaunchRequest, LaunchRole, MissionAction, MissionSettings,
-    MissionWorkspace, NewMission, RunEvent,
+    InitialPlan, MissionAction, MissionSettings, MissionWorkspace, NewMission, RunEvent,
 };
+use kubiq_proto::settings::{HostSettings, SettingsLayer};
 use kubiq_proto::workspace::{
     BranchDelete, BranchSpec, NewWorkspace, WorkspaceBinding, WorkspaceRefusal,
 };
@@ -588,14 +588,43 @@ fn create_mission(
     });
 }
 
-/// The next launch the host asks the window for: the mission and the request.
-fn next_launch(ui: &Client) -> (TaskId, LaunchRequest) {
+/// A planner and a worker definition, and a harness that reads its prompts and answers nothing.
+fn with_agents(ui: &Client) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let script = tempfile::TempDir::new().unwrap().keep().join("claude");
+    std::fs::write(&script, "#!/bin/sh\nexec cat >/dev/null\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let settings = HostSettings {
+        // The wrapper of isolation runs this executable again, and a test binary cannot be one.
+        isolate_agents: false,
+        agent_commands: [("claude-code".to_string(), script.display().to_string())].into(),
+        ..HostSettings::default()
+    };
+    ui.send(Message::SetSettings {
+        layer: SettingsLayer::Host,
+        value: serde_json::to_string(&settings).unwrap(),
+    });
+    for tag in ["planner", "worker"] {
+        let definition = serde_json::json!({"id": tag, "agent_type": "claude-code", "tags": [tag]});
+        ui.send(Message::SaveAgentDefinition {
+            definition: serde_json::from_value(definition).unwrap(),
+            replaces: None,
+        });
+    }
+}
+
+/// The next agent the host starts: the root it runs in and its record.
+fn next_agent(ui: &Client) -> (ProjectId, WorkAgent) {
     wait_for(ui, |m| match m {
-        Message::MissionLaunch {
-            task_id, request, ..
-        } => Some((task_id, *request)),
+        Message::ConversationStarted {
+            project_id, agent, ..
+        } => Some((project_id, *agent)),
         _ => None,
     })
+}
+
+fn definition_of(agent: &WorkAgent) -> &str {
+    agent.definition.as_deref().unwrap_or_default()
 }
 
 #[test]
@@ -610,35 +639,51 @@ fn a_per_mission_mission_launches_in_its_own_workspace_and_reuses_it() {
         vec![],
         MissionSettings {
             workspace: MissionWorkspace::PerMission,
+            planner: Some("planner".to_string()),
             ..MissionSettings::default()
         },
     );
 
-    let (mission, planner) = next_launch(&ui);
-    assert_eq!(planner.role, LaunchRole::Planner);
-    let root = planner.root.expect("the planner runs in the mission's workspace");
+    // The definition is not there yet, so the launch fails. Its workspace stays.
+    let reason = wait_for(&ui, launch_failure);
+    assert!(reason.contains("is gone"), "{reason}");
     let record = record(&ui, project_id);
     assert_eq!(record.workspaces.len(), 1);
     let ws = &record.workspaces[0];
-    assert_eq!(ws.id, root);
     assert_eq!(ws.branch.as_deref(), Some("kubiq/ship-it"));
-    assert_eq!(ws.binding, Some(WorkspaceBinding::Mission(mission)));
+    let Some(WorkspaceBinding::Mission(mission)) = ws.binding else {
+        panic!("bound to {:?}", ws.binding);
+    };
 
-    // The window could not start it; the user resumes the planner: the same workspace.
-    ui.send(Message::MissionLaunched {
-        project_id,
-        task_id: mission,
-        id: planner.id,
-        outcome: LaunchOutcome::Failed("no harness".to_string()),
-    });
+    // The user adds the definition and resumes the planner: the same workspace.
+    with_agents(&ui);
     ui.send(Message::MissionControl {
         project_id,
         task_id: mission,
         action: MissionAction::ResumePlanner,
     });
-    let (_, again) = next_launch(&ui);
-    assert_eq!(again.root, Some(root), "the bound workspace is reused");
+    let (root, planner) = next_agent(&ui);
+    assert_eq!(definition_of(&planner), "planner");
+    assert_eq!(root, ws.id, "the bound workspace is reused");
+    let owned = wait_for(&ui, |m| match m {
+        Message::MissionPlannerStarted {
+            task_id, agent_id, ..
+        } => Some((task_id, agent_id)),
+        _ => None,
+    });
+    assert_eq!(owned, (mission, planner.id));
     assert_eq!(workspace_count(&ui, project_id), 1);
+}
+
+/// Why a launch failed, from the line on its task.
+fn launch_failure(message: Message) -> Option<String> {
+    let Message::TaskChanged { task, .. } = message else {
+        return None;
+    };
+    task.comments
+        .iter()
+        .find(|c| c.event == Some(RunEvent::LaunchFailed))
+        .map(|c| c.text.clone())
 }
 
 fn workspace_count(ui: &Client, project_id: ProjectId) -> usize {
@@ -662,13 +707,12 @@ fn a_mission_branch_that_exists_is_checked_out_and_a_held_one_takes_a_new_name()
     repo.branch("kubiq/ship-it", &head, false).unwrap();
     let project_id = add_project(&ui, &main);
 
+    with_agents(&ui);
     create_mission(&ui, project_id, "Ship it", vec![], per_mission());
-    let (_, first) = next_launch(&ui);
-    let first = first.root.expect("the existing branch is checked out");
+    let (first, _) = next_agent(&ui);
     // A second mission of the same title: the first one's worktree holds the branch.
     create_mission(&ui, project_id, "Ship it", vec![], per_mission());
-    let (_, second) = next_launch(&ui);
-    let second = second.root.expect("the second mission has a workspace too");
+    let (second, _) = next_agent(&ui);
 
     let record = record(&ui, project_id);
     let branch = |id| record.workspace(id).unwrap().branch.clone();
@@ -695,13 +739,8 @@ fn a_mission_workspace_that_cannot_be_made_is_a_failed_launch() {
     );
 
     let reason = wait_for(&ui, |m| match m {
-        Message::MissionLaunch { .. } => panic!("nothing launches without its workspace"),
-        Message::TaskChanged { task, .. } => task
-            .comments
-            .iter()
-            .find(|c| c.event == Some(RunEvent::LaunchFailed))
-            .map(|c| c.text.clone()),
-        _ => None,
+        Message::ConversationStarted { .. } => panic!("nothing starts without its workspace"),
+        other => launch_failure(other),
     });
     assert!(reason.contains("not a git repository"), "{reason}");
     assert!(record(&ui, project_id).workspaces.is_empty());
@@ -712,6 +751,7 @@ fn a_per_task_mission_gives_each_worker_its_own_bound_workspace() {
     let (_hub, ui) = coordinator();
     let main = a_repo();
     let project_id = add_project(&ui, &main);
+    with_agents(&ui);
     let first = create_task(&ui, project_id, "first");
     let second = create_task(&ui, project_id, "second");
     create_mission(
@@ -725,8 +765,12 @@ fn a_per_task_mission_gives_each_worker_its_own_bound_workspace() {
             ..MissionSettings::default()
         },
     );
-    let (mission, planner) = next_launch(&ui);
-    assert_eq!(planner.root, None, "the planner of a per-task mission runs in main");
+    let (root, _) = next_agent(&ui);
+    assert_eq!(root, project_id, "the planner of a per-task mission runs in main");
+    let mission = wait_for(&ui, |m| match m {
+        Message::MissionPlannerStarted { task_id, .. } => Some(task_id),
+        _ => None,
+    });
     for action in [MissionAction::ApprovePlan, MissionAction::StartMission] {
         ui.send(Message::MissionControl {
             project_id,
@@ -734,21 +778,30 @@ fn a_per_task_mission_gives_each_worker_its_own_bound_workspace() {
             action,
         });
     }
-    // Approve plan tells the planner again, which is a launch of its own: skip it.
-    let mut workers = Vec::new();
-    while workers.len() < 2 {
-        let (_, request) = next_launch(&ui);
-        match request.role {
-            LaunchRole::Worker => workers.push(request),
-            LaunchRole::Planner => assert_eq!(request.root, None),
-            other => panic!("unexpected launch {other:?}"),
-        }
+    let ((ra, a), (rb, b)) = (next_agent(&ui), next_agent(&ui));
+    for agent in [&a, &b] {
+        // The definition that Kubiq ships, or the one of this test.
+        assert!(definition_of(agent).eq_ignore_ascii_case("worker"));
     }
-    let (a, b) = (workers.remove(0), workers.remove(0));
-    let (ra, rb) = (a.root.unwrap(), b.root.unwrap());
     assert_ne!(ra, rb, "each worker has its own workspace");
+    let tasks = wait_for(&ui, |m| match m {
+        Message::MissionChanged { .. } => {
+            ui.send(Message::ListWork { project_id });
+            None
+        }
+        Message::WorkList { tasks, .. } => {
+            let of = |agent: &WorkAgent| {
+                tasks
+                    .iter()
+                    .find(|t| t.worker == Some(agent.id))
+                    .map(|t| t.id)
+            };
+            of(&a).zip(of(&b))
+        }
+        _ => None,
+    });
     let record = record(&ui, project_id);
-    for (root, task) in [(ra, a.task), (rb, b.task)] {
+    for (root, task) in [(ra, tasks.0), (rb, tasks.1)] {
         let ws = record.workspace(root).expect("recorded");
         assert_eq!(ws.binding, Some(WorkspaceBinding::Task(task)));
         assert!(ws.branch.as_deref().unwrap().starts_with("kubiq/"));

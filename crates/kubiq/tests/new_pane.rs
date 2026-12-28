@@ -189,6 +189,7 @@ fn a_project() -> ProjectSnapshot {
             custom_colour: None,
             storage: Default::default(),
             temporary: false,
+            system: false,
             created_at: Utc::now(),
             last_opened_at: None,
             search_excludes: Vec::new(),
@@ -948,6 +949,9 @@ fn picking_a_harness_on_a_definition_form_keeps_its_scope_and_words(cx: &mut Tes
     let project = fixture.project;
     let definition = kubiq_proto::messages::AgentDefinition {
         may_create_workspace: false,
+        reach: Default::default(),
+        delegates: Default::default(),
+        token_budget: None,
         override_system_prompt: false,
         id: "mine".to_string(),
         description: Some("for reviews".to_string()),

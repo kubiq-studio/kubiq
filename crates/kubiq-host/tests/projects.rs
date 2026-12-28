@@ -34,6 +34,7 @@ fn record(name: &str, path: &str) -> ProjectRecord {
         colour: 0,
         custom_colour: None,
         temporary: false,
+        system: false,
         created_at: Utc.with_ymd_and_hms(2026, 8, 14, 9, 12, 44).unwrap(),
         last_opened_at: None,
         search_excludes: Vec::new(),

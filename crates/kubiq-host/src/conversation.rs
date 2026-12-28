@@ -486,6 +486,7 @@ struct Stream {
     out: Mailbox,
     seq: Arc<Mutex<u64>>,
     flags: Arc<ConvFlags>,
+    digest: crate::digest::Shared,
 }
 
 impl Stream {
@@ -506,6 +507,7 @@ impl Stream {
             }
             _ => tracing::debug!(agent = %id, seq, update = ?update, "conversation update"),
         }
+        self.digest.lock().see(&update);
         if let Some(ear) = self.flags.ear.get() {
             ear.hear(&update);
         }
@@ -556,6 +558,8 @@ impl Conversation {
     ///
     /// `cards` is where the pump reads the figures and the canvases of this agent, to place each one
     /// in the stream ([`crate::figures::placing`]).
+    ///
+    /// `digest` hears every update the window hears, for `kubiq-agents` to answer from.
     #[allow(clippy::too_many_arguments)]
     pub fn start(
         id: AgentId,
@@ -568,6 +572,7 @@ impl Conversation {
         flags: Arc<ConvFlags>,
         fire: Option<AskFire>,
         cards: Option<Cards>,
+        digest: crate::digest::Shared,
     ) -> Self {
         let input = bridge.input();
         let kill = bridge.killer();
@@ -578,6 +583,7 @@ impl Conversation {
             out,
             seq: Arc::new(Mutex::new(start_seq)),
             flags: flags.clone(),
+            digest,
         };
         let quiet = Arc::new(AtomicBool::new(quiet));
         let outstanding = Arc::new(Mutex::new(Vec::new()));
@@ -677,6 +683,16 @@ impl Conversation {
         self.turns.end_one();
     }
 
+    /// The harness's process, for a reader that says what it costs the machine.
+    pub fn pid(&self) -> Option<u32> {
+        self.kill.as_ref().and_then(|kill| kill.pid())
+    }
+
+    /// Whether a permission request waits for the user.
+    pub fn needs_permission(&self) -> bool {
+        self.outstanding.lock().is_ok_and(|held| !held.is_empty())
+    }
+
     /// Whether a turn is in flight — prompted and not yet ended.
     pub fn busy(&self) -> bool {
         self.turns.busy()
@@ -751,11 +767,15 @@ impl Conversation {
     pub fn prompt(&self, text: String) -> anyhow::Result<()> {
         // Counted before sending, so a turn that ends before this returns is counted against it.
         self.turns.prompt();
+        let starts = self.stream.digest.lock().prompted();
         let sent = self.send(AgentInput::Prompt {
             content: vec![Content::text(text)],
         });
         if sent.is_err() {
             self.turns.unprompt();
+            if starts {
+                self.stream.digest.lock().stopped(None);
+            }
         }
         sent
     }
@@ -1284,6 +1304,7 @@ fn pump(
             tracing::debug!(agent = %id, "conversation has no listener; pump ending");
             ended.store(true, Ordering::Relaxed);
             turns.end_all();
+            stream.digest.lock().stopped(None);
             return;
         }
     }
@@ -1292,6 +1313,7 @@ fn pump(
     for card in cards.at_turn_end() {
         say(card, None);
     }
+    stream.digest.lock().stopped(failure.clone());
     if let Some(error) = failure {
         out.send(Message::ConversationError {
             agent_id: id,
@@ -2326,6 +2348,7 @@ mod tests {
                     .mailbox(kubiq_proto::bus::To::Everyone),
                 seq: Arc::default(),
                 flags: ConvFlags::new(id, false, false),
+                digest: Default::default(),
             },
             quiet: Arc::new(AtomicBool::new(false)),
             outstanding: Arc::new(Mutex::new(Vec::new())),

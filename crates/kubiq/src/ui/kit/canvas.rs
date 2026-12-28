@@ -174,6 +174,8 @@ pub fn links(links: Vec<Link>) -> impl IntoElement {
 /// whose connectors go round boxes — and this only strokes them.
 pub struct Wire {
     pub points: Vec<Point<f32>>,
+    /// A link of a weaker kind, told apart by its shape and not by its colour.
+    pub dashed: bool,
     pub colour: Rgba,
 }
 
@@ -186,6 +188,9 @@ pub fn wires(wires: Vec<Wire>) -> impl IntoElement {
                 let origin: Point<Pixels> = bounds.origin;
                 for wire in &wires {
                     let mut path = gpui::PathBuilder::stroke(px(1.25));
+                    if wire.dashed {
+                        path = path.dash_array(&[px(6.0), px(5.0)]);
+                    }
                     for (ix, at) in wire.points.iter().enumerate() {
                         let p = origin + point(px(at.x), px(at.y));
                         if ix == 0 {

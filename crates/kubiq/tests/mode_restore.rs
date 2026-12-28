@@ -500,6 +500,7 @@ fn a_project() -> ProjectSnapshot {
             custom_colour: None,
             storage: Default::default(),
             temporary: false,
+            system: false,
             created_at: Utc::now(),
             last_opened_at: None,
             search_excludes: Vec::new(),
@@ -2046,6 +2047,105 @@ fn a_closed_project_closes_its_extension_panels(cx: &mut TestAppContext) {
     fixture.activate(first, cx);
     assert!(!fixture.holds("kubiq.ext", cx), "{:?}", fixture.panels(cx));
     assert_eq!(CLOSED.load(SeqCst), 1);
+}
+
+/// The user accepted the proposal of an agent: the project opens behind the one on screen, and the
+/// host hears that it is held before it hears the answer (`D328`).
+#[gpui::test]
+fn a_project_opens_behind_the_one_on_screen(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let first = fixture.project;
+    let second = fixture.also_holding(cx);
+    fixture.gesture(cx, move |state, _, cx| state.close_project(second, true, cx));
+    fixture.activate(first, cx);
+    let said = |fixture: &Fixture| -> Vec<Message> {
+        std::iter::from_fn(|| {
+            let wait = std::time::Duration::from_millis(50);
+            fixture.host.recv_timeout(wait).ok()
+        })
+        .filter_map(|event| match event {
+            bus::FromClient::Said { message, .. } => Some(message),
+            _ => None,
+        })
+        .collect()
+    };
+    said(&fixture);
+    fixture.deliver(Message::OpenProjectBehind { project_id: second }, cx);
+    let heard = said(&fixture);
+    let held = heard.iter().position(|it| {
+        matches!(it, Message::ProjectsHeld { projects, .. } if *projects == [first, second])
+    });
+    let answered = heard.iter().position(|it| {
+        matches!(it, Message::ProjectOpenedBehind { project_id, error: None } if *project_id == second)
+    });
+    assert!(held.is_some() && held < answered, "{heard:?}");
+    assert!(
+        !heard.iter().any(|it| matches!(it, Message::OpenedProject { .. })),
+        "the window still shows the first project"
+    );
+
+    let unknown = ProjectId::generate();
+    fixture.deliver(Message::OpenProjectBehind { project_id: unknown }, cx);
+    assert!(said(&fixture).iter().any(|it| matches!(
+        it,
+        Message::ProjectOpenedBehind { project_id, error: Some(_) } if *project_id == unknown
+    )));
+}
+
+/// One that runs on another machine is connected to it at once, although it stays behind (`D332`).
+/// This build has no such carrier, and the row says so.
+#[gpui::test]
+fn a_project_on_another_machine_is_connected_behind(cx: &mut TestAppContext) {
+    use kubiq_proto::projects::{DroneOrigin, OriginVia};
+    use kubiq_proto::settings::DronePreset;
+    let fixture = Fixture::open(cx);
+    let mut far = a_project();
+    let id = far.record.id;
+    far.record.runs_on = Some(DroneOrigin {
+        profile: None,
+        root: "/srv/far".to_string(),
+        preset: DronePreset::Attached,
+        linger_secs: None,
+        via: Some(OriginVia {
+            kind: "nowhere".to_string(),
+            target: "box".to_string(),
+        }),
+    });
+    cx.update(|cx| cx.global_mut::<WindowRegistry>().apply(far));
+    fixture.deliver(Message::OpenProjectBehind { project_id: id }, cx);
+    let health = cx.update(|cx| WindowRegistry::read(cx).project(id).unwrap().health.clone());
+    assert!(format!("{health:?}").contains("`nowhere` carrier"), "{health:?}");
+}
+
+/// The host hears which projects the window holds, and not only the one on screen: an agent that
+/// coordinates several projects sees the open ones and no other (`D325`).
+#[gpui::test]
+fn the_host_hears_the_projects_a_window_holds(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let last = |fixture: &Fixture| {
+        let mut last = None;
+        while let Ok(event) = fixture
+            .host
+            .recv_timeout(std::time::Duration::from_millis(50))
+        {
+            if let bus::FromClient::Said {
+                message: Message::ProjectsHeld { projects, .. },
+                ..
+            } = event
+            {
+                last = Some(projects);
+            }
+        }
+        last
+    };
+    let first = fixture.project;
+    let second = fixture.also_holding(cx);
+    fixture.activate(second, cx);
+    assert_eq!(last(&fixture), Some(vec![first, second]));
+    fixture.activate(first, cx);
+    assert_eq!(last(&fixture), None, "a switch closes nothing");
+    fixture.gesture(cx, move |state, _, cx| state.close_project(first, true, cx));
+    assert_eq!(last(&fixture), Some(vec![second]));
 }
 
 /// The page fills a full screen window, and the dock does not change. A double Escape puts the

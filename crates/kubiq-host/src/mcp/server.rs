@@ -56,10 +56,12 @@ use agent_manager::mcp::{McpSecurity, Reject, RequestHeaders};
 use kubiq_proto::ask::{ASK_PARK_SECS, ASK_TIMEOUT_SECS};
 use kubiq_proto::bus::{ClientId, Voice};
 use kubiq_proto::ids::ProjectId;
+use kubiq_proto::messages::AgentReach;
 use serde_json::{Value, json};
 
 use super::catalogue::{self, ServerSpec};
 use super::registry::{AgentFacts, Registry};
+use super::cross::CrossReach;
 use super::{
     ArchifyReach, AskReach, BrowserReach, HelpReach, KbReach, MissionReach, PlanReach, RemoteReach,
     ServiceReach, SqlReach, WorkAccess,
@@ -90,6 +92,7 @@ pub struct Desk {
     archify: Option<ArchifyReach>,
     browser: Option<BrowserReach>,
     remote: Option<RemoteReach>,
+    cross: Option<CrossReach>,
     services: Vec<ServiceReach>,
 }
 
@@ -279,6 +282,7 @@ pub fn start(
     archify: Option<ArchifyReach>,
     browser: Option<BrowserReach>,
     remote: Option<RemoteReach>,
+    cross: Option<CrossReach>,
     services: Vec<ServiceReach>,
 ) -> anyhow::Result<Serving> {
     let http = tiny_http::Server::http("127.0.0.1:0")
@@ -303,6 +307,7 @@ pub fn start(
         archify,
         browser,
         remote,
+        cross,
         services,
     });
     let held = Arc::downgrade(&desk);
@@ -458,6 +463,30 @@ fn handle(mut request: tiny_http::Request, port: u16, registry: &Registry, desk:
         return;
     }
 
+    // A call that names another project is resolved by the run loop, so it waits on a thread of its
+    // own. The handler then runs with the facts of that project (`D328`).
+    if method == "tools/call"
+        && let Some(found) = super::cross::named(spec.name, &params, facts.reach)
+    {
+        let cross = desk.cross.clone();
+        let slug = spec.name;
+        let spawned = std::thread::Builder::new()
+            .name("kubiq-cross-call".to_string())
+            .spawn(move || {
+                let result = found.and_then(|named| {
+                    cross
+                        .ok_or("this host has no other project to reach".to_string())?
+                        .serve(&facts, named)
+                });
+                let result = tool_result_for(slug, result);
+                let _ = request.respond(json_response(&envelope(&id, result)));
+            });
+        if let Err(error) = spawned {
+            tracing::error!("a call in another project could not be served: {error}");
+        }
+        return;
+    }
+
     // A call that can take long is served on a thread of its own, because the listener must stay free
     // ([`Desk::lane`]).
     if method == "tools/call" {
@@ -554,7 +583,13 @@ fn dispatch(
             "capabilities": {"tools": {}},
             "serverInfo": {"name": format!("kubiq-{}", spec.name), "version": env!("CARGO_PKG_VERSION")},
         })),
-        "tools/list" => Ok(json!({"tools": spec.tool_list()})),
+        "tools/list" => {
+            let mut tools = spec.tool_list();
+            if facts.reach == AgentReach::Kubiq {
+                super::cross::offer(spec.name, &mut tools);
+            }
+            Ok(json!({"tools": tools}))
+        }
         "tools/call" => {
             let (name, arguments) = called(&params);
             let result = desk.call(spec.name, &name, &arguments, facts);
@@ -837,14 +872,19 @@ fn speaks_toon(slug: &str) -> bool {
 fn tool_result_for(slug: &str, result: Result<Value, String>) -> Value {
     match result {
         Ok(value) => {
-            let text = match value {
-                Value::String(text) => text,
-                other if speaks_toon(slug) => toon(&other),
-                other => serde_json::to_string(&other).unwrap_or_default(),
-            };
+            let text = said(slug, value);
             json!({"content": [{"type": "text", "text": text}], "isError": false})
         }
         Err(error) => tool_error(&error),
+    }
+}
+
+/// What an agent reads of a value that the server `slug` answers.
+pub(crate) fn said(slug: &str, value: Value) -> String {
+    match value {
+        Value::String(text) => text,
+        other if speaks_toon(slug) => toon(&other),
+        other => serde_json::to_string(&other).unwrap_or_default(),
     }
 }
 
@@ -926,6 +966,8 @@ mod tests {
             mission: None,
             remote: None,
             may_create_workspace: false,
+            reach: Default::default(),
+            visits: false,
             space_user: None,
             key: KEY.to_string(),
             name: "claude 1".to_string(),
@@ -967,6 +1009,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             Vec::new(),
         )
         .expect("the listener binds");
@@ -990,6 +1033,7 @@ mod tests {
             registry,
             host.voice(),
             Some(access),
+            None,
             None,
             None,
             None,
@@ -1054,6 +1098,7 @@ mod tests {
             host.voice(),
             None,
             Some(reach),
+            None,
             None,
             None,
             None,
@@ -1222,6 +1267,41 @@ mod tests {
         assert_eq!((status(live), status(dead)), (401, 401));
     }
 
+    /// Only an agent over every project is offered `project`, and a narrower one that gives it is
+    /// refused: its own board never answers for another one (`D328`).
+    #[test]
+    fn the_project_argument_is_for_an_agent_over_every_project() {
+        let offered = |reach| {
+            let spec = catalogue::server(catalogue::MANAGE_KUBIQ_TASKS).unwrap();
+            let facts = AgentFacts { reach, ..facts() };
+            let (_hub, host) = bus::hub();
+            let desk = Desk {
+                voice: host.voice(),
+                work: None,
+                plan: None,
+                mission: None,
+                kb: None,
+                help: None,
+                ask: None,
+                sql: None,
+                archify: None,
+                browser: None,
+                remote: None,
+                cross: None,
+                services: Vec::new(),
+            };
+            let listed = dispatch("tools/list", Value::Null, spec, &facts, &desk);
+            listed.unwrap().to_string().contains("An open project, by name or id")
+        };
+        assert!(offered(AgentReach::Kubiq));
+        assert!(!offered(AgentReach::Project));
+
+        let (serving, _hub, _host) = running();
+        let url = url(&serving, KEY, "manage-kubiq-tasks");
+        let response = call(&url, "overview", json!({"project": "api"}));
+        assert!(response.to_string().contains("you work in one project"), "{response}");
+    }
+
     /// A token minted for a run whose facts are not registered yet opens nothing: a 404.
     #[test]
     fn an_authenticated_request_for_unregistered_facts_is_a_404() {
@@ -1231,6 +1311,7 @@ mod tests {
         let serving = start(
             registry,
             host.voice(),
+            None,
             None,
             None,
             None,
@@ -1338,6 +1419,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             Vec::new(),
         )
         .expect("the listener binds");
@@ -1346,6 +1428,43 @@ mod tests {
             .send_string(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}).to_string());
         assert_eq!(status(response), 401);
         drop(hub);
+    }
+
+    /// `kubiq mcp-tool` against this listener: it lists, shows and calls, and it says why it cannot
+    /// (`D333`).
+    #[test]
+    fn the_command_line_calls_the_tools_of_the_run() {
+        let (serving, _hub, _host) = running_with_work();
+        let mut line = crate::mcp::cli::Line {
+            url: format!("{}/mcps/{KEY}", serving.base_url()),
+            token: TOKEN.to_string(),
+            servers: vec!["manage-kubiq-tasks".into(), "project-info".into()],
+        };
+        let say = |line: &crate::mcp::cli::Line, args: &[&str], input: &str| {
+            let args: Vec<String> = args.iter().map(|it| it.to_string()).collect();
+            line.answer(&args, &mut input.as_bytes())
+        };
+        assert_eq!(say(&line, &[], "").unwrap(), "manage-kubiq-tasks\nproject-info");
+        let tools = say(&line, &["manage-kubiq-tasks"], "").unwrap();
+        assert!(tools.contains("manage-kubiq-tasks.create_task  "), "{tools}");
+        let shown = say(&line, &["manage-kubiq-tasks.create_task"], "").unwrap();
+        assert!(shown.contains("\"title\""), "{shown}");
+
+        let create = "manage-kubiq-tasks.create_task";
+        say(&line, &[create, "-"], r#"{"title": "From a script"}"#).unwrap();
+        let found = say(&line, &["manage-kubiq-tasks.search_tasks", "{}"], "").unwrap();
+        assert!(found.contains("From a script"), "{found}");
+
+        let code = |line: &_, args: &[&str]| say(line, args, "").unwrap_err().0;
+        assert_eq!(code(&line, &[create, "{}"]), 1, "the tool refused");
+        assert_eq!(code(&line, &[create, "[1]"]), 2);
+        assert_eq!(code(&line, &["manage-kubiq-tasks.nope"]), 2);
+        assert_eq!(code(&line, &["kubiq-kb"]), 2, "not a server of this run");
+        line.token = "another".to_string();
+        let (ended, why) = say(&line, &["project-info"], "").unwrap_err();
+        assert!(ended == 1 && why.contains("has ended"), "{why}");
+        line.token.clear();
+        assert_eq!(code(&line, &[]), 2);
     }
 
     #[test]
@@ -1904,6 +2023,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             Vec::new(),
         )
         .expect("the listener binds");
@@ -2021,6 +2141,7 @@ mod tests {
             host.voice(),
             None,
             Some(reach),
+            None,
             None,
             None,
             None,
@@ -2340,6 +2461,7 @@ mod tests {
             None,
             None,
             Some(reach),
+            None,
             None,
             None,
             None,
@@ -2685,6 +2807,7 @@ mod tests {
                 asks: Arc::clone(&asks),
                 armed: Arc::clone(&armed),
             }),
+            None,
             None,
             None,
             None,
