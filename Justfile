@@ -46,35 +46,51 @@ icns:
     uv run _tools/icns.py
 
 # Assemble Kubiq.app in target/ — icon, binary, Info.plist
-bundle: help-bundle licenses
-    uv run _tools/icns.py
+bundle: help-bundle licenses && (_mac-app "target/Kubiq.app")
     cargo build -p kubiq-app --release --features assist-apple
-    rm -rf target/Kubiq.app
-    mkdir -p target/Kubiq.app/Contents/MacOS target/Kubiq.app/Contents/Resources
-    cp target/release/kubiq target/Kubiq.app/Contents/MacOS/kubiq
-    cp target/AppIcon.icns target/Kubiq.app/Contents/Resources/AppIcon.icns
-    cp _tools/Info.plist target/Kubiq.app/Contents/Info.plist
+
+# Assemble "Kubiq Fast.app" in target/ — GPUI Fast, with NSH views unless `nsh=off` (D340, D341). Never beside a stock Kubiq
+[macos]
+bundle-fast: build-fast (_mac-app "target/Kubiq Fast.app")
+
+# Put target/release/kubiq in a macOS .app
+_mac-app app:
+    uv run _tools/icns.py
+    rm -rf "{{app}}"
+    mkdir -p "{{app}}/Contents/MacOS" "{{app}}/Contents/Resources"
+    cp target/release/kubiq "{{app}}/Contents/MacOS/kubiq"
+    cp target/AppIcon.icns "{{app}}/Contents/Resources/AppIcon.icns"
+    cp _tools/Info.plist "{{app}}/Contents/Info.plist"
     # Stamp the version: short = X.Y.Z core (kept as-is for dev-… builds), build = the full string
     v="{{KUBIQ_VERSION}}"; v="${v#v}"; core="${v%%[-+]*}"; \
-        case "$v" in dev-*) ;; *) /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $core" target/Kubiq.app/Contents/Info.plist;; esac; \
-        /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $v" target/Kubiq.app/Contents/Info.plist
+        case "$v" in dev-*) ;; *) /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $core" "{{app}}/Contents/Info.plist";; esac; \
+        /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $v" "{{app}}/Contents/Info.plist"
     # The help bundle ships inside the .app, where `help::resolve` looks first after the override
-    cp target/help/help.bundle target/Kubiq.app/Contents/Resources/help.bundle
+    cp target/help/help.bundle "{{app}}/Contents/Resources/help.bundle"
     @echo "Done at $(date)"
 
-# Assemble the Windows release in target/kubiq-windows-x86_64/ — the .exe, help.bundle and
-# WebView2Loader.dll beside it. PowerShell recipe. The webview2-com-sys build script downloads the
-# DLL into its OUT_DIR, and Windows looks for it next to the executable at launch.
+# Assemble the Windows release in target/kubiq-windows-x86_64/ — the .exe, help.bundle and WebView2Loader.dll
+[windows]
+bundle-win: help-bundle licenses && (_win-dir "target/kubiq-windows-x86_64")
+    cargo build -p kubiq-app --release --features assist-apple
+
+# Assemble target/kubiq-fast-windows-x86_64/ — GPUI Fast, with NSH views unless `nsh=off` (D340, D341). Never beside a stock Kubiq
+[windows]
+bundle-fast: build-fast (_win-dir "target/kubiq-fast-windows-x86_64")
+
+# PowerShell recipe. The webview2-com-sys build script downloads the DLL into its OUT_DIR, and
+# Windows looks for it next to the executable at launch.
 # Remove-Item is guarded with Test-Path: `-Command` exits 1 after a silenced non-terminating error.
 # The DLL is found with -Recurse -Filter, because a wildcard path is unreliable under `-Command`.
+#
+# Put target/release/kubiq.exe in a Windows release directory
 [windows]
-bundle-win: help-bundle licenses
-    cargo build -p kubiq-app --release --features assist-apple
-    if (Test-Path target/kubiq-windows-x86_64) { Remove-Item -Recurse -Force target/kubiq-windows-x86_64 }
-    New-Item -ItemType Directory -Force target/kubiq-windows-x86_64 | Out-Null
-    Copy-Item target/release/kubiq.exe target/kubiq-windows-x86_64/kubiq.exe
-    Copy-Item target/help/help.bundle target/kubiq-windows-x86_64/help.bundle
-    Get-ChildItem target/release/build -Recurse -Filter WebView2Loader.dll | Where-Object { $_.FullName -match 'x64' } | Select-Object -First 1 | Copy-Item -Destination target/kubiq-windows-x86_64/
+_win-dir dir:
+    if (Test-Path {{dir}}) { Remove-Item -Recurse -Force {{dir}} }
+    New-Item -ItemType Directory -Force {{dir}} | Out-Null
+    Copy-Item target/release/kubiq.exe {{dir}}/kubiq.exe
+    Copy-Item target/help/help.bundle {{dir}}/help.bundle
+    Get-ChildItem target/release/build -Recurse -Filter WebView2Loader.dll | Where-Object { $_.FullName -match 'x64' } | Select-Object -First 1 | Copy-Item -Destination {{dir}}/
 
 # Assemble the Linux release in target/kubiq-linux-x86_64/ — the binary, help.bundle beside it
 bundle-linux: help-bundle

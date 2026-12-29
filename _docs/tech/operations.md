@@ -253,6 +253,7 @@ bundled Kubiq has the real backend.
 |---|---|
 | `just icns` | Build `target/AppIcon.icns` from the logo in `assets/` — the ten representations an `.iconset` needs, assembled by `iconutil` |
 | `just bundle` | Assemble `target/Kubiq.app`: release build of the binary, `AppIcon.icns`, and `_tools/Info.plist`. macOS-only, unsigned, for a local `.app` |
+| `just bundle-fast` | The same release on GPUI Fast with NSH views (`D340`, `D341`). `just nsh=off bundle-fast` leaves them out. macOS: `target/Kubiq Fast.app`. Windows: `target/kubiq-fast-windows-x86_64/`, PowerShell only. It does not replace the output of `just bundle` or `just bundle-win`. It needs this repository only |
 | `just bundle-win` | Assemble `target/kubiq-windows-x86_64/`: the release build's `kubiq.exe`, with `res/AppIcon.ico` embedded as its icon, `help.bundle` and `WebView2Loader.dll`. Windows-only, PowerShell |
 | `just bundle-linux` | Assemble `target/kubiq-linux-x86_64/`: the release build's `kubiq`, `help.bundle` beside it, and `kubiq.png` from `assets/logo-white-on-blue.png`. Linux-only |
 
@@ -268,6 +269,7 @@ executable.
 
 On Windows the Justfile runs recipes and backticks in PowerShell (`set windows-shell`), so it needs
 no POSIX shell. A Windows recipe carries the `[windows]` attribute and PowerShell syntax. The
+recipes `dev`, `dev-fast`, `build`, `build-fast`, `bundle-win` and `bundle-fast` run there. The
 version comes from `_devops/scripts/bundle-version.ps1`, the PowerShell port of
 `bundle-version.sh`.
 
@@ -408,9 +410,9 @@ the manifest the repository is committed to.
 and no `cargo` step knows help exists (`D146`). `help-check` is part of `just verify` and passes
 trivially when there is no `help/` tree, so a clone that has never built the content still verifies.
 `help-bundle` writes one `KUBQBND1` archive — the same format the vendor bundles use — carrying every
-page, every image and a derived `catalog.json`. `dev`, `verbose`, `build`, `bundle`, `bundle-win`
-and `bundle-linux` all depend on `help-bundle`, so the archive is rebuilt before any of them runs;
-the three `bundle` recipes then copy `target/help/help.bundle` beside the binary. The recipe is the
+page, every image and a derived `catalog.json`. `dev`, `dev-fast`, `verbose`, `build`,
+`build-fast`, `bundle`, `bundle-fast`, `bundle-win` and `bundle-linux` all depend on `help-bundle`, so
+the archive is rebuilt before any of them runs. The `bundle` recipes then copy `target/help/help.bundle` beside the binary. The recipe is the
 dependency, not a separate step. A tree with no `help/` content still builds and opens a help panel
 that says so.
 
@@ -432,8 +434,8 @@ SPDX expression, one `spdx.org` link per licence id, a link to the licence file 
 crates.io, the GitHub blob for a git dependency), the first real `Copyright` line in that file, the
 repository, homepage and authors. The output is sorted and carries no timestamp, so an unchanged
 `Cargo.lock` regenerates to a zero diff. The file is committed and the interface embeds it with
-`include_bytes!` for the About modal's Open source tab. `build`, `bundle` and `bundle-win` depend on
-`licenses`, so building regenerates it; `licenses-check` is the cheap staleness test and is not part
+`include_bytes!` for the About modal's Open source tab. `build`, `build-fast`, `bundle`, `bundle-win` and
+`bundle-fast` depend on `licenses`, so building regenerates it; `licenses-check` is the cheap staleness test and is not part
 of `just verify`. The web-panel vendor mirrors are not listed. The bundle of a canvas pack holds the licence
 text of each of its libraries.
 
