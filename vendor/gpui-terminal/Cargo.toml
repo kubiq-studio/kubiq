@@ -9,12 +9,16 @@ authors = ["Leonard Seibold <git[@]zrtx.de"]
 publish = false
 
 [features]
-# Build on GPUI Fast instead of GPUI. `crates/kubiq` turns it on with its own feature.
+# The engine: exactly one of the two (`crates/kubiq`, D340). `crates/kubiq` names it with its own
+# feature. Build on stock GPUI by default.
+default = ["gpui-pre"]
+gpui-pre = ["dep:gpui"]
+# Build on GPUI Fast instead of GPUI.
 gpui-fast = ["dep:gpui-fast"]
 
 [dependencies]
 # The same source Kubiq builds against, so the two share one gpui.
-gpui = "=0.3.0"
+gpui = { version = "=0.3.0", optional = true }
 gpui-fast = { package = "gpui-fast", version = "=0.1.25", optional = true }
 alacritty_terminal = "0.26"
 anyhow = "1"

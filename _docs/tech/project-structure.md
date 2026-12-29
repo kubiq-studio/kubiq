@@ -5,8 +5,8 @@ kind: tech
 status: current
 summary: Every folder in the workspace, what belongs in it, what must never go in it, and the two crates' division of labour.
 read_when: you are adding a file and are not certain where it goes, or you are new to the repository
-updated: 2026-12-28
-verified: 2026-11-01
+updated: 2026-12-29
+verified: 2026-12-29
 code_anchors: [crates/kubiq-host/src/trust.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq/src/app/browser.rs, Cargo.toml, crates/kubiq-host/src/store/usage.rs, crates/kubiq-host/src/store/project_dir.rs, crates/kubiq-host/src/kb/mod.rs, crates/kubiq-host/src/lib.rs, crates/kubiq/Cargo.toml, crates/kubiq-proto/Cargo.toml, crates/kubiq-host/Cargo.toml, crates/kubiq-app/Cargo.toml, crates/kubiq-drone/Cargo.toml, crates/kubiq-tunnel/Cargo.toml, vendor/gpui-terminal/Cargo.toml, _tools/icns.py]
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -539,7 +539,8 @@ release it resolves to. The kit is GPUI Kit `=1.2.0` from crates.io: `gpui-compo
 
 The feature `gpui-fast` on `kubiq`, `kubiq-app` and `gpui-terminal` swaps in GPUI Fast `=0.1.25`
 (`D340`), which is neither vendored nor patched. It moves together with `gpui-component`, because one
-release of GPUI Kit names both engine versions.
+release of GPUI Kit names both engine versions. The default feature `gpui-pre` names stock GPUI. A
+build names exactly one of the two, and the crate root refuses both or neither (`D340`).
 
 ## Where a new file goes
 

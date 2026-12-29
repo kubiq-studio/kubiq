@@ -25,28 +25,46 @@ path = "src/main.rs"
 # `build`, `bundle`, `bundle-win` — name it, `just assist` type-checks it, and the developer loop
 # builds the same application with the host's stub backend, which reports assistance unavailable
 # and which every call site already reads correctly against.
-default = ["ui", "quickjs", "html-figures", "elk"]
+default = ["ui", "gpui-pre", "quickjs", "html-figures", "elk"]
 
 # The GPUI interface itself. On by default because the window *is* the application; it is a feature
 # so that `--no-default-features` builds a console-only Kubiq — the same host, the same coordinator,
 # the same `--serve` listener, with no window, no GPUI and no interface crate in the graph. That
 # build is what a headless machine runs, and `just headless` is the check that keeps it linking.
 #
-# Everything this gates lives in this crate: the `kubiq` dependency, the four GPUI crates, the asset
+# Everything this gates lives in this crate: the `kubiq` dependency, the GPUI crates, the asset
 # source, the key bindings and the window. Without it, `run` starts the host and parks — a served
 # run behaves exactly as it does with the feature on, and a bare run says once that there is no
-# interface compiled in.
+# interface compiled in. `ui` names no engine: a build with `ui` names exactly one of the two below,
+# and the crate root refuses to compile with both or neither.
 ui = [
     "dep:kubiq",
-    "dep:gpui",
-    "dep:gpui_platform",
     "dep:gpui-component",
     "dep:gpui-kit-assets",
 ]
 
-# Draw with GPUI Fast instead of GPUI, to test the two side by side (D340): `just dev-fast`,
-# `just build-fast`. The stock engine is the default and the one that ships.
-gpui-fast = ["ui", "dep:gpui-fast", "dep:gpui-fast-platform", "kubiq/gpui-fast"]
+# The engine (D340). Each engine registers the same Objective-C classes at load time, so a binary
+# that links both panics before `main`. So the two are exclusive, and each one implies `ui`.
+#
+# Stock GPUI. On by default, and the engine that ships.
+gpui-pre = [
+    "ui",
+    "dep:gpui",
+    "dep:gpui_platform",
+    "kubiq/gpui-pre",
+    "gpui-component/gpui-pre",
+    "gpui-kit-assets/gpui-pre",
+]
+# GPUI Fast, to test the two side by side: `just dev-fast`, `just build-fast`. A build on it turns
+# the defaults off and names the rest: `--no-default-features --features gpui-fast,quickjs,…`.
+gpui-fast = [
+    "ui",
+    "dep:gpui-fast",
+    "dep:gpui-fast-platform",
+    "kubiq/gpui-fast",
+    "gpui-component/gpui-fast",
+    "gpui-kit-assets/gpui-fast",
+]
 
 # Forwarded to the host, which owns the backend; the interface never names one. `kubiq-host` does
 # not default it, so switching it off here is enough to switch it off everywhere.
@@ -105,7 +123,9 @@ tracing = "0.1"
 flume = "0.12"
 percent-encoding = "2"
 
-# All four are the `ui` feature's, and nothing outside it names them.
+# The `ui` feature's, and nothing outside it names them. `gpui` and `gpui_platform` are the
+# `gpui-pre` feature's. The component crates are named without defaults, because their defaults
+# select stock GPUI. The engine feature names the engine.
 gpui = { version = "=0.3.0", optional = true }
 gpui_platform = { version = "=0.3.0", optional = true, features = [
     "font-kit",
@@ -113,8 +133,8 @@ gpui_platform = { version = "=0.3.0", optional = true, features = [
     "x11",
     "runtime_shaders",
 ] }
-gpui-component = { version = "=1.2.0", optional = true }
-gpui-kit-assets = { version = "=1.2.0", optional = true }
+gpui-component = { version = "=1.2.0", optional = true, default-features = false }
+gpui-kit-assets = { version = "=1.2.0", optional = true, default-features = false, features = ["bundled"] }
 # The `gpui-fast` feature's.
 gpui-fast = { package = "gpui-fast", version = "=0.1.25", optional = true }
 gpui-fast-platform = { package = "gpui-fast-platform", version = "=0.1.25", optional = true, features = [

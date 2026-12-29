@@ -5,8 +5,8 @@ kind: tech
 status: current
 summary: Prerequisites, the complete command reference, what a first build costs, the checks a change has to pass before it lands, and the runbook for a tool an agent cannot run.
 read_when: you are setting the project up, running or testing it, adding a command, or an agent reports that it cannot run a tool
-updated: 2026-12-28
-verified: 2026-12-22
+updated: 2026-12-29
+verified: 2026-12-29
 code_anchors: [Justfile, _tools/ux-shots.py, crates/kubiq/src/app/tour.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/canvas-walls.mjs, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, _devops/scripts/bundle-version.ps1, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, .github/workflows/postgres-live.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
 depends_on: [tech-structure]
 review_cycle: monthly
@@ -39,8 +39,8 @@ only in someone's shell history does not exist.
 | `just dev` | Run Kubiq |
 | `just verbose` | Run Kubiq with `RUST_LOG=debug`, which collects every subsystem at debug |
 | `just build` | Release build of the whole workspace |
-| `just dev-fast` | Run Kubiq on GPUI Fast (`D340`) |
-| `just build-fast` | Release build of the whole workspace on GPUI Fast. It writes the same files as `just build` |
+| `just dev-fast` | Run Kubiq on GPUI Fast (`D340`). It turns the defaults off and names them again with `gpui-fast` in place of `gpui-pre` |
+| `just build-fast` | Release build of `kubiq-app` on GPUI Fast. It writes `target/release/kubiq`, the same file as `just build` writes. It does not build the workspace, because the defaults of the other members name stock GPUI |
 | `kubiq --serve` | Run a headless host listening for a remote UI on `0.0.0.0:7420` — no window |
 | `kubiq --serve=<addr>` | Same, on a chosen address — a bare port, an `ip:port`, or an ip on the default port |
 | `kubiq --bind <addr>` | The address to listen on, on its own or refining a `--serve` value |
@@ -171,6 +171,11 @@ sentence naming `just drone-build`.
 
 **Never run a stock binary and a GPUI Fast binary at the same time on one config root.** They are
 two hosts on one root. A Fast build captures no window (`G684`).
+
+**A build names exactly one engine** (`D340`): `gpui-pre`, which is a default, or `gpui-fast`. So a
+command on GPUI Fast starts with `--no-default-features` and then names the other defaults. A
+command that names `ui` after `--no-default-features` names an engine too. The crate root refuses
+both engines and refuses none.
 
 **`just shots` is the screenshot loop for a headless Linux machine** — a cloud container, a CI runner,
 a Linux agent sandbox. The test draws the app's own `Root` over an `AppState` with GPUI's

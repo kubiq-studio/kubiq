@@ -9,6 +9,12 @@
 //! behaviour that only works because something was registered is a bug `just verify` catches by
 //! never registering anything.
 
+// One engine per interface build (D340). A headless build names neither.
+#[cfg(all(feature = "gpui-pre", feature = "gpui-fast"))]
+compile_error!("features `gpui-pre` and `gpui-fast` are exclusive: name one engine");
+#[cfg(all(feature = "ui", not(any(feature = "gpui-pre", feature = "gpui-fast"))))]
+compile_error!("`ui` has no engine: name the feature `gpui-pre` or `gpui-fast`");
+
 #[cfg(feature = "gpui-fast")]
 extern crate gpui_fast as gpui;
 #[cfg(feature = "gpui-fast")]

@@ -343,6 +343,11 @@
 // rather than edited away — a rebase should stay a rebase.
 #![allow(clippy::manual_range_contains)]
 
+#[cfg(all(feature = "gpui-pre", feature = "gpui-fast"))]
+compile_error!("features `gpui-pre` and `gpui-fast` are exclusive: name one engine");
+#[cfg(not(any(feature = "gpui-pre", feature = "gpui-fast")))]
+compile_error!("no engine: name the feature `gpui-pre` or `gpui-fast`");
+
 #[cfg(feature = "gpui-fast")]
 extern crate gpui_fast as gpui;
 

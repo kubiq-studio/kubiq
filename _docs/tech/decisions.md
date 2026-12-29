@@ -5,8 +5,8 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-28
-verified: 2026-12-27
+updated: 2026-12-29
+verified: 2026-12-29
 depends_on: [tech-architecture]
 review_cycle: quarterly
 ---
@@ -7839,17 +7839,32 @@ event during a call of the same agent is not sent to that agent.
 ### D340 — GPUI Fast is a second engine behind a feature, and GPUI is the default
 
 The feature `gpui-fast` on `kubiq`, `kubiq-app` and `gpui-terminal` compiles the same source against
-GPUI Fast `0.1.25` from crates.io. It is off by default, and GPUI is the engine that ships. Each crate
-root renames the engine with `extern crate gpui_fast as gpui`, so every `gpui::` path stays. A call
-that the two engines spell differently goes in `crates/kubiq/src/ui/engine.rs`. A match on
-`ScrollDelta` has an extra `Pages` arm. The tests run on GPUI Fast with the feature `gpui-fast-test`,
-because a dev-dependency cannot be optional.
+GPUI Fast `0.1.25` from crates.io. The feature `gpui-pre` compiles it against stock GPUI. **A build
+names exactly one of the two.** `gpui-pre` is a default, and GPUI is the engine that ships. A build
+on GPUI Fast turns the defaults off and names the others again:
+`--no-default-features --features gpui-fast,quickjs,html-figures,elk` on `kubiq-app`. Each engine
+feature owns every crate of its engine: GPUI, its platform crate, and the engine feature of
+`gpui-component`, `gpui-kit-assets`, `gpui-kit`, `gpui-webview` and `gpui-terminal`. These crates
+are named with `default-features = false`, because their defaults select stock GPUI. The crate root
+of `kubiq`, `gpui-terminal` and `kubiq-app` stops the compile with `compile_error!` when both engines
+are on, or when none is on (in `kubiq-app`, only with `ui`). `ui` names no engine, and each engine
+feature implies `ui`. Each crate root renames the engine with `extern crate gpui_fast as gpui`, so
+every `gpui::` path stays. A call that the two engines spell differently goes in
+`crates/kubiq/src/ui/engine.rs`. A match on `ScrollDelta` has an extra `Pages` arm. The tests run on
+GPUI Fast with the feature `gpui-fast-test`, because a dev-dependency cannot be optional.
 
 **Why:** the flag lets a person test GPUI Fast beside GPUI for a long period. One release of GPUI Kit
 names both engine versions, so the two engines move together at a Kit release.
 
-**Cost:** two engines must keep compiling, and a CI check of both costs time. A Fast build also
-compiles GPUI, although it does not link it. Layout or drawing can differ between the engines. A Fast
+The engines are exclusive because each platform crate registers the same Objective-C classes
+(`GPUIWindow`, `GPUIView`, `GPUIApplication`) in a load-time constructor. A binary that links both
+panics before `main`, at the second registration.
+
+**Cost:** two engines must keep compiling, and a CI check of both costs time. A Fast build repeats
+the default feature list, so a new default must be added to each Fast recipe too. A Fast build
+cannot use `--workspace`, because the defaults of the other members name stock GPUI. The tests on
+GPUI Fast still compile the stock GPUI core, because it is a dev-dependency. They do not link a stock
+platform crate. Layout or drawing can differ between the engines. A Fast
 build captures no window (`G684`). A stock binary and a Fast binary must not run at the same time on
 one config root, because two hosts on one root corrupt `projects.toml`.
 

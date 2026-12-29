@@ -18,9 +18,10 @@ default:
 dev: help-bundle
     cargo run -p kubiq-app --features assist-apple
 
-# Run Kubiq on GPUI Fast (D340). Never beside a stock Kubiq on the same config root
+# Run Kubiq on GPUI Fast (D340). Never beside a stock Kubiq on the same config root.
+# The engines are exclusive: the defaults go off, and come back with `gpui-fast` for `gpui-pre`
 dev-fast: help-bundle
-    cargo run -p kubiq-app --features assist-apple,gpui-fast
+    cargo run -p kubiq-app --no-default-features --features gpui-fast,assist-apple,quickjs,html-figures,elk
 
 # Run Kubiq with debug logging
 verbose: help-bundle
@@ -30,9 +31,10 @@ verbose: help-bundle
 build: help-bundle licenses
     cargo build --workspace --release --features kubiq-app/assist-apple
 
-# Build the whole workspace for release on GPUI Fast (D340)
+# Build the application for release on GPUI Fast (D340). Only `kubiq-app`: the workspace's defaults
+# name stock GPUI, and the engines are exclusive
 build-fast: help-bundle licenses
-    cargo build --workspace --release --features kubiq-app/assist-apple,kubiq-app/gpui-fast
+    cargo build -p kubiq-app --release --no-default-features --features gpui-fast,assist-apple,quickjs,html-figures,elk
 
 # Build the macOS application icon from the logo in assets/
 icns:
@@ -127,8 +129,8 @@ ui:
 # The interface and the application also compile on GPUI Fast (D340). The first line checks the tests
 # too. The second checks the branches that exist only without the test platform.
 ui-fast:
-    cargo check -p kubiq --features gpui-fast-test --all-targets
-    cargo check -p kubiq-app --features gpui-fast
+    cargo check -p kubiq --no-default-features --features html-figures,gpui-fast-test --all-targets
+    cargo check -p kubiq-app --no-default-features --features gpui-fast,quickjs,html-figures,elk
 
 # ── checks ─────────────────────────────────────────────────────────
 
@@ -187,7 +189,7 @@ test:
 
 # Test the interface on GPUI Fast (D340)
 test-fast:
-    cargo test -p kubiq --features gpui-fast-test < /dev/null
+    cargo test -p kubiq --no-default-features --features html-figures,gpui-fast-test < /dev/null
 
 # The live PostgreSQL suite on 13 to 18 in Docker: `just pg-matrix 13 18`, `--keep`, `--cmd '…'`
 pg-matrix *ARGS:

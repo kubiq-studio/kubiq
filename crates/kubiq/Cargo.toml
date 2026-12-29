@@ -7,15 +7,29 @@ description = "Kubiq: GPUI-based agent agentic workspace"
 publish = false
 
 [features]
-default = ["html-figures"]
+default = ["html-figures", "gpui-pre"]
 # The engine that draws an agent's `html` figure (`state/html_engine/takumi.rs`). A build without it
 # has the seam and no engine, and the host then offers no such format.
 html-figures = ["dep:takumi", "dep:ttf-parser", "dep:memmap2"]
 # Not a default here: `kubiq-app` turns it on, so switching it off there is enough to switch it off
 # everywhere. See the dependency's own note below for what it costs and what a build without it does.
 quickjs = ["dep:rquickjs"]
-# Draw with GPUI Fast instead of GPUI (D340). The crate root renames it to `gpui`, so the source is
-# one. Off by default. The window capture has no route in this build.
+# The engine (D340). A build names exactly one of `gpui-pre` and `gpui-fast`, and the crate root
+# refuses to compile with both or neither: each engine registers the same Objective-C classes at load
+# time, so a binary that links both panics before `main`.
+#
+# Draw with stock GPUI. On by default. A build on GPUI Fast turns the defaults off.
+gpui-pre = [
+    "dep:gpui",
+    "dep:gpui_platform",
+    "gpui-component/gpui-pre",
+    "gpui-kit-assets/gpui-pre",
+    "gpui-terminal/gpui-pre",
+    "gpui-kit/gpui-pre",
+    "gpui-webview/gpui-pre",
+]
+# Draw with GPUI Fast. The crate root renames it to `gpui`, so the source is one. The window capture
+# has no route in this build.
 gpui-fast = [
     "dep:gpui-fast",
     "gpui-component/gpui-fast",
@@ -103,8 +117,9 @@ oxc = { version = "0.153", default-features = false, features = [
 
 # GPUI core, pinned with `=` exactly as gpui-component pins it: a second GPUI in the graph is a
 # second `App` type. Every crate naming `gpui` in this workspace names this same requirement.
-gpui = { version = "=0.3.0", features = ["screen-capture"] }
-gpui_platform = { version = "=0.3.0", features = [
+# Both are the `gpui-pre` feature's.
+gpui = { version = "=0.3.0", optional = true, features = ["screen-capture"] }
+gpui_platform = { version = "=0.3.0", optional = true, features = [
     "font-kit",
     "wayland",
     "x11",
@@ -116,7 +131,9 @@ gpui_platform = { version = "=0.3.0", features = [
 # the name because the library inside is called `gpui`, and Cargo renames it only when told.
 gpui-fast = { package = "gpui-fast", version = "=0.1.25", optional = true }
 gpui-fast-wgpu = { package = "gpui-fast-wgpu", version = "=0.1.25", optional = true }
-gpui-component = { version = "=1.2.0", features = [
+# The component crates select their engine by feature, and their defaults select stock GPUI. So they
+# are named without defaults, and `gpui-pre` or `gpui-fast` names the engine.
+gpui-component = { version = "=1.2.0", default-features = false, features = [
     "tree-sitter-markdown",
     "tree-sitter-rust",
     "tree-sitter-python",
@@ -142,7 +159,7 @@ gpui-component = { version = "=1.2.0", features = [
     "tree-sitter-lua",
     "tree-sitter-php",
 ] }
-gpui-kit-assets = "=1.2.0"
+gpui-kit-assets = { version = "=1.2.0", default-features = false, features = ["bundled"] }
 
 # The LSP vocabulary gpui-component's provider traits are written in — a `CompletionProvider`
 # answers with `lsp_types::CompletionResponse`, so the `/` menu in `ui/editor.rs` has to name the
@@ -157,7 +174,7 @@ lsp-types = { version = "0.97.0", features = ["proposed"] }
 markdown = "1.0"
 
 # Terminal emulator component
-gpui-terminal = { path = "../../vendor/gpui-terminal" }
+gpui-terminal = { path = "../../vendor/gpui-terminal", default-features = false }
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
@@ -271,8 +288,8 @@ image = { version = "0.25", default-features = false, features = [
 # `gpui-kit` is named for its features alone. It selects the engine that `gpui-webview` draws on, and
 # the two crates refuse to compile when they disagree.
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-gpui-webview = "=1.2.0"
-gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-pre"] }
+gpui-webview = { version = "=1.2.0", default-features = false }
+gpui-kit = { version = "=1.2.0", default-features = false }
 wry = "0.57.3"
 raw-window-handle = { version = "0.6", features = ["std"] }
 
