@@ -2185,18 +2185,16 @@
   },
   {
    "name": "cc",
-   "version": "1.2.67",
+   "version": "1.8.0",
    "license": "MIT OR Apache-2.0",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html",
     "https://spdx.org/licenses/Apache-2.0.html"
    ],
-   "license_file_url": "https://docs.rs/crate/cc/1.2.67/source/LICENSE-MIT",
+   "license_file_url": "https://docs.rs/crate/cc/1.8.0/source/LICENSE-MIT",
    "repository": "https://github.com/rust-lang/cc-rs",
    "homepage": "https://github.com/rust-lang/cc-rs",
-   "authors": [
-    "Alex Crichton <alex@alexcrichton.com>"
-   ],
+   "authors": [],
    "copyright": "Copyright (c) 2014 Alex Crichton",
    "source": "crates.io"
   },
@@ -3305,44 +3303,12 @@
   },
   {
    "name": "cssparser",
-   "version": "0.36.0",
-   "license": "MPL-2.0",
-   "license_urls": [
-    "https://spdx.org/licenses/MPL-2.0.html"
-   ],
-   "license_file_url": "https://docs.rs/crate/cssparser/0.36.0/source/LICENSE",
-   "repository": "https://github.com/servo/rust-cssparser",
-   "homepage": null,
-   "authors": [
-    "Simon Sapin <simon.sapin@exyr.org>"
-   ],
-   "copyright": null,
-   "source": "crates.io"
-  },
-  {
-   "name": "cssparser",
    "version": "0.38.0",
    "license": "MPL-2.0",
    "license_urls": [
     "https://spdx.org/licenses/MPL-2.0.html"
    ],
    "license_file_url": "https://docs.rs/crate/cssparser/0.38.0/source/LICENSE",
-   "repository": "https://github.com/servo/rust-cssparser",
-   "homepage": null,
-   "authors": [
-    "Simon Sapin <simon.sapin@exyr.org>"
-   ],
-   "copyright": null,
-   "source": "crates.io"
-  },
-  {
-   "name": "cssparser-macros",
-   "version": "0.6.1",
-   "license": "MPL-2.0",
-   "license_urls": [
-    "https://spdx.org/licenses/MPL-2.0.html"
-   ],
-   "license_file_url": "https://docs.rs/crate/cssparser-macros/0.6.1/source/LICENSE",
    "repository": "https://github.com/servo/rust-cssparser",
    "homepage": null,
    "authors": [
@@ -4020,15 +3986,15 @@
   },
   {
    "name": "dugong",
-   "version": "0.8.0",
+   "version": "0.14.0",
    "license": "MIT OR Apache-2.0",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html",
     "https://spdx.org/licenses/Apache-2.0.html"
    ],
-   "license_file_url": "https://docs.rs/crate/dugong/0.8.0/source/LICENSE-MIT",
+   "license_file_url": "https://docs.rs/crate/dugong/0.14.0/source/LICENSE-MIT",
    "repository": "https://github.com/Latias94/merman",
-   "homepage": "https://github.com/Latias94/merman",
+   "homepage": null,
    "authors": [
     "Mingzhen Zhuang <superfrankie621@gmail.com>"
    ],
@@ -4037,15 +4003,15 @@
   },
   {
    "name": "dugong-graphlib",
-   "version": "0.8.0",
+   "version": "0.14.0",
    "license": "MIT OR Apache-2.0",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html",
     "https://spdx.org/licenses/Apache-2.0.html"
    ],
-   "license_file_url": "https://docs.rs/crate/dugong-graphlib/0.8.0/source/LICENSE-MIT",
+   "license_file_url": "https://docs.rs/crate/dugong-graphlib/0.14.0/source/LICENSE-MIT",
    "repository": "https://github.com/Latias94/merman",
-   "homepage": "https://github.com/Latias94/merman",
+   "homepage": null,
    "authors": [
     "Mingzhen Zhuang <superfrankie621@gmail.com>"
    ],
@@ -5609,13 +5575,13 @@
   },
   {
    "name": "getrandom",
-   "version": "0.4.3",
+   "version": "0.4.4",
    "license": "MIT OR Apache-2.0",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html",
     "https://spdx.org/licenses/Apache-2.0.html"
    ],
-   "license_file_url": "https://docs.rs/crate/getrandom/0.4.3/source/LICENSE-MIT",
+   "license_file_url": "https://docs.rs/crate/getrandom/0.4.4/source/LICENSE-MIT",
    "repository": "https://github.com/rust-random/getrandom",
    "homepage": null,
    "authors": [
@@ -6465,13 +6431,33 @@
   },
   {
    "name": "granit-parser",
-   "version": "1.0.0",
+   "version": "1.3.0",
    "license": "MIT OR Apache-2.0",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html",
     "https://spdx.org/licenses/Apache-2.0.html"
    ],
-   "license_file_url": "https://docs.rs/crate/granit-parser/1.0.0/source/LICENSE",
+   "license_file_url": "https://docs.rs/crate/granit-parser/1.3.0/source/LICENSE",
+   "repository": "https://github.com/bourumir-wyngs/granit-parser",
+   "homepage": null,
+   "authors": [
+    "Ethiraric <ethiraric@gmail.com>",
+    "David Aguilar <davvid@gmail.com>",
+    "Yuheng Chen <yuhengchen@sensetime.com>",
+    "Bourumir Wyngs <bourumir-wyngs@gmail.com>"
+   ],
+   "copyright": null,
+   "source": "crates.io"
+  },
+  {
+   "name": "granit-parser",
+   "version": "3.1.1",
+   "license": "MIT OR Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/granit-parser/3.1.1/source/LICENSE",
    "repository": "https://github.com/bourumir-wyngs/granit-parser",
    "homepage": null,
    "authors": [
@@ -7036,23 +7022,6 @@
     "Viktor Dahl <pazaconyoman@gmail.com>"
    ],
    "copyright": null,
-   "source": "crates.io"
-  },
-  {
-   "name": "htmlize",
-   "version": "1.1.0",
-   "license": "MIT OR Apache-2.0",
-   "license_urls": [
-    "https://spdx.org/licenses/MIT.html",
-    "https://spdx.org/licenses/Apache-2.0.html"
-   ],
-   "license_file_url": "https://docs.rs/crate/htmlize/1.1.0/source/LICENSE-MIT",
-   "repository": "https://github.com/danielparks/htmlize",
-   "homepage": "https://github.com/danielparks/htmlize",
-   "authors": [
-    "Daniel Parks <oss-htmlize@demonhorse.org>"
-   ],
-   "copyright": "Copyright (c) 2019 Daniel Parks",
    "source": "crates.io"
   },
   {
@@ -8309,17 +8278,15 @@
   },
   {
    "name": "json5",
-   "version": "1.3.1",
+   "version": "1.3.9",
    "license": "MIT",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html"
    ],
-   "license_file_url": "https://docs.rs/crate/json5/1.3.1/source/LICENSE",
+   "license_file_url": "https://docs.rs/crate/json5/1.3.9/source/LICENSE",
    "repository": "https://github.com/callum-oakley/json5-rs",
    "homepage": null,
-   "authors": [
-    "Callum Oakley <hello@callumoakley.net>"
-   ],
+   "authors": [],
    "copyright": "Copyright (c) 2025 Callum Oakley",
    "source": "crates.io"
   },
@@ -8474,23 +8441,6 @@
     "Jesse Bees <jesse@toomanybees.com>"
    ],
    "copyright": "Copyright (c) 2020 🐝🐝🐝",
-   "source": "crates.io"
-  },
-  {
-   "name": "lalrpop-util",
-   "version": "0.23.1",
-   "license": "Apache-2.0 OR MIT",
-   "license_urls": [
-    "https://spdx.org/licenses/Apache-2.0.html",
-    "https://spdx.org/licenses/MIT.html"
-   ],
-   "license_file_url": "https://docs.rs/crate/lalrpop-util/0.23.1/source/LICENSE-MIT",
-   "repository": "https://github.com/lalrpop/lalrpop",
-   "homepage": null,
-   "authors": [
-    "Niko Matsakis <niko@alum.mit.edu>"
-   ],
-   "copyright": "Copyright (c) 2015 The LALRPOP Project Developers",
    "source": "crates.io"
   },
   {
@@ -8879,22 +8829,6 @@
    "source": "crates.io"
   },
   {
-   "name": "lol_html",
-   "version": "3.0.1",
-   "license": "BSD-3-Clause",
-   "license_urls": [
-    "https://spdx.org/licenses/BSD-3-Clause.html"
-   ],
-   "license_file_url": "https://docs.rs/crate/lol_html/3.0.1/source/LICENSE",
-   "repository": "https://github.com/cloudflare/lol-html",
-   "homepage": null,
-   "authors": [
-    "Ivan Nikulin <inikulin@cloudflare.com, ifaaan@gmail.com>"
-   ],
-   "copyright": "Copyright (C) 2019, Cloudflare, Inc.",
-   "source": "crates.io"
-  },
-  {
    "name": "loop9",
    "version": "0.1.5",
    "license": "MIT",
@@ -9191,15 +9125,15 @@
   },
   {
    "name": "manatee",
-   "version": "0.8.0",
+   "version": "0.14.0",
    "license": "MIT OR Apache-2.0",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html",
     "https://spdx.org/licenses/Apache-2.0.html"
    ],
-   "license_file_url": "https://docs.rs/crate/manatee/0.8.0/source/LICENSE-MIT",
+   "license_file_url": "https://docs.rs/crate/manatee/0.14.0/source/LICENSE-MIT",
    "repository": "https://github.com/Latias94/merman",
-   "homepage": "https://github.com/Latias94/merman",
+   "homepage": null,
    "authors": [
     "Mingzhen Zhuang <superfrankie621@gmail.com>"
    ],
@@ -9425,15 +9359,15 @@
   },
   {
    "name": "merman",
-   "version": "0.8.0",
+   "version": "0.14.0",
    "license": "MIT OR Apache-2.0",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html",
     "https://spdx.org/licenses/Apache-2.0.html"
    ],
-   "license_file_url": "https://docs.rs/crate/merman/0.8.0/source/LICENSE-MIT",
+   "license_file_url": "https://docs.rs/crate/merman/0.14.0/source/LICENSE-MIT",
    "repository": "https://github.com/Latias94/merman",
-   "homepage": "https://github.com/Latias94/merman",
+   "homepage": null,
    "authors": [
     "Mingzhen Zhuang <superfrankie621@gmail.com>"
    ],
@@ -9442,15 +9376,15 @@
   },
   {
    "name": "merman-analysis",
-   "version": "0.8.0",
+   "version": "0.14.0",
    "license": "MIT OR Apache-2.0",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html",
     "https://spdx.org/licenses/Apache-2.0.html"
    ],
-   "license_file_url": "https://docs.rs/crate/merman-analysis/0.8.0/source/LICENSE-MIT",
+   "license_file_url": "https://docs.rs/crate/merman-analysis/0.14.0/source/LICENSE-MIT",
    "repository": "https://github.com/Latias94/merman",
-   "homepage": "https://github.com/Latias94/merman",
+   "homepage": null,
    "authors": [
     "Mingzhen Zhuang <superfrankie621@gmail.com>"
    ],
@@ -9459,15 +9393,83 @@
   },
   {
    "name": "merman-ascii",
-   "version": "0.8.0",
+   "version": "0.14.0",
    "license": "MIT OR Apache-2.0",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html",
     "https://spdx.org/licenses/Apache-2.0.html"
    ],
-   "license_file_url": "https://docs.rs/crate/merman-ascii/0.8.0/source/LICENSE-MIT",
+   "license_file_url": "https://docs.rs/crate/merman-ascii/0.14.0/source/LICENSE-MIT",
    "repository": "https://github.com/Latias94/merman",
-   "homepage": "https://github.com/Latias94/merman",
+   "homepage": null,
+   "authors": [
+    "Mingzhen Zhuang <superfrankie621@gmail.com>"
+   ],
+   "copyright": "Copyright (c) 2026 merman contributors",
+   "source": "crates.io"
+  },
+  {
+   "name": "merman-ascii-core",
+   "version": "0.14.0",
+   "license": "MIT OR Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/merman-ascii-core/0.14.0/source/LICENSE-MIT",
+   "repository": "https://github.com/Latias94/merman",
+   "homepage": null,
+   "authors": [
+    "Mingzhen Zhuang <superfrankie621@gmail.com>"
+   ],
+   "copyright": "Copyright (c) 2026 merman contributors",
+   "source": "crates.io"
+  },
+  {
+   "name": "merman-ascii-graph",
+   "version": "0.14.0",
+   "license": "MIT OR Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/merman-ascii-graph/0.14.0/source/LICENSE-MIT",
+   "repository": "https://github.com/Latias94/merman",
+   "homepage": null,
+   "authors": [
+    "Mingzhen Zhuang <superfrankie621@gmail.com>"
+   ],
+   "copyright": "Copyright (c) 2026 merman contributors",
+   "source": "crates.io"
+  },
+  {
+   "name": "merman-ascii-sequence",
+   "version": "0.14.0",
+   "license": "MIT OR Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/merman-ascii-sequence/0.14.0/source/LICENSE-MIT",
+   "repository": "https://github.com/Latias94/merman",
+   "homepage": null,
+   "authors": [
+    "Mingzhen Zhuang <superfrankie621@gmail.com>"
+   ],
+   "copyright": "Copyright (c) 2026 merman contributors",
+   "source": "crates.io"
+  },
+  {
+   "name": "merman-ascii-structured",
+   "version": "0.14.0",
+   "license": "MIT OR Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/merman-ascii-structured/0.14.0/source/LICENSE-MIT",
+   "repository": "https://github.com/Latias94/merman",
+   "homepage": null,
    "authors": [
     "Mingzhen Zhuang <superfrankie621@gmail.com>"
    ],
@@ -9476,15 +9478,100 @@
   },
   {
    "name": "merman-core",
-   "version": "0.8.0",
+   "version": "0.14.0",
    "license": "MIT OR Apache-2.0",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html",
     "https://spdx.org/licenses/Apache-2.0.html"
    ],
-   "license_file_url": "https://docs.rs/crate/merman-core/0.8.0/source/LICENSE-MIT",
+   "license_file_url": "https://docs.rs/crate/merman-core/0.14.0/source/LICENSE-MIT",
    "repository": "https://github.com/Latias94/merman",
-   "homepage": "https://github.com/Latias94/merman",
+   "homepage": null,
+   "authors": [
+    "Mingzhen Zhuang <superfrankie621@gmail.com>"
+   ],
+   "copyright": "Copyright (c) 2026 merman contributors",
+   "source": "crates.io"
+  },
+  {
+   "name": "merman-core-flow",
+   "version": "0.14.0",
+   "license": "MIT OR Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/merman-core-flow/0.14.0/source/LICENSE-MIT",
+   "repository": "https://github.com/Latias94/merman",
+   "homepage": null,
+   "authors": [
+    "Mingzhen Zhuang <superfrankie621@gmail.com>"
+   ],
+   "copyright": "Copyright (c) 2026 merman contributors",
+   "source": "crates.io"
+  },
+  {
+   "name": "merman-core-graph",
+   "version": "0.14.0",
+   "license": "MIT OR Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/merman-core-graph/0.14.0/source/LICENSE-MIT",
+   "repository": "https://github.com/Latias94/merman",
+   "homepage": null,
+   "authors": [
+    "Mingzhen Zhuang <superfrankie621@gmail.com>"
+   ],
+   "copyright": "Copyright (c) 2026 merman contributors",
+   "source": "crates.io"
+  },
+  {
+   "name": "merman-core-preprocess",
+   "version": "0.14.0",
+   "license": "MIT OR Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/merman-core-preprocess/0.14.0/source/LICENSE-MIT",
+   "repository": "https://github.com/Latias94/merman",
+   "homepage": null,
+   "authors": [
+    "Mingzhen Zhuang <superfrankie621@gmail.com>"
+   ],
+   "copyright": "Copyright (c) 2026 merman contributors",
+   "source": "crates.io"
+  },
+  {
+   "name": "merman-core-sequence",
+   "version": "0.14.0",
+   "license": "MIT OR Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/merman-core-sequence/0.14.0/source/LICENSE-MIT",
+   "repository": "https://github.com/Latias94/merman",
+   "homepage": null,
+   "authors": [
+    "Mingzhen Zhuang <superfrankie621@gmail.com>"
+   ],
+   "copyright": "Copyright (c) 2026 merman contributors",
+   "source": "crates.io"
+  },
+  {
+   "name": "merman-core-structured",
+   "version": "0.14.0",
+   "license": "MIT OR Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/merman-core-structured/0.14.0/source/LICENSE-MIT",
+   "repository": "https://github.com/Latias94/merman",
+   "homepage": null,
    "authors": [
     "Mingzhen Zhuang <superfrankie621@gmail.com>"
    ],
@@ -9493,15 +9580,82 @@
   },
   {
    "name": "merman-editor-core",
-   "version": "0.8.0",
+   "version": "0.14.0",
    "license": "MIT OR Apache-2.0",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html",
     "https://spdx.org/licenses/Apache-2.0.html"
    ],
-   "license_file_url": "https://docs.rs/crate/merman-editor-core/0.8.0/source/LICENSE-MIT",
+   "license_file_url": "https://docs.rs/crate/merman-editor-core/0.14.0/source/LICENSE-MIT",
    "repository": "https://github.com/Latias94/merman",
-   "homepage": "https://github.com/Latias94/merman",
+   "homepage": null,
+   "authors": [
+    "Mingzhen Zhuang <superfrankie621@gmail.com>"
+   ],
+   "copyright": "Copyright (c) 2026 merman contributors",
+   "source": "crates.io"
+  },
+  {
+   "name": "merman-elk-layered",
+   "version": "0.14.0",
+   "license": "EPL-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/EPL-2.0.html"
+   ],
+   "license_file_url": null,
+   "repository": "https://github.com/Latias94/merman",
+   "homepage": null,
+   "authors": [
+    "Mingzhen Zhuang <superfrankie621@gmail.com>"
+   ],
+   "copyright": null,
+   "source": "crates.io"
+  },
+  {
+   "name": "merman-layout-elk",
+   "version": "0.14.0",
+   "license": "MIT OR Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/merman-layout-elk/0.14.0/source/LICENSE-MIT",
+   "repository": "https://github.com/Latias94/merman",
+   "homepage": null,
+   "authors": [
+    "Mingzhen Zhuang <superfrankie621@gmail.com>"
+   ],
+   "copyright": "Copyright (c) 2026 merman contributors",
+   "source": "crates.io"
+  },
+  {
+   "name": "merman-markup",
+   "version": "0.14.0",
+   "license": "MIT OR Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/merman-markup/0.14.0/source/LICENSE-MIT",
+   "repository": "https://github.com/Latias94/merman",
+   "homepage": null,
+   "authors": [
+    "Mingzhen Zhuang <superfrankie621@gmail.com>"
+   ],
+   "copyright": "Copyright (c) 2026 merman contributors",
+   "source": "crates.io"
+  },
+  {
+   "name": "merman-model",
+   "version": "0.14.0",
+   "license": "MIT OR Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/merman-model/0.14.0/source/LICENSE-MIT",
+   "repository": "https://github.com/Latias94/merman",
+   "homepage": null,
    "authors": [
     "Mingzhen Zhuang <superfrankie621@gmail.com>"
    ],
@@ -9510,19 +9664,155 @@
   },
   {
    "name": "merman-render",
-   "version": "0.8.0",
+   "version": "0.14.0",
    "license": "MIT OR Apache-2.0",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html",
     "https://spdx.org/licenses/Apache-2.0.html"
    ],
-   "license_file_url": "https://docs.rs/crate/merman-render/0.8.0/source/LICENSE-MIT",
+   "license_file_url": "https://docs.rs/crate/merman-render/0.14.0/source/LICENSE-MIT",
    "repository": "https://github.com/Latias94/merman",
-   "homepage": "https://github.com/Latias94/merman",
+   "homepage": null,
    "authors": [
     "Mingzhen Zhuang <superfrankie621@gmail.com>"
    ],
    "copyright": "Copyright (c) 2026 merman contributors",
+   "source": "crates.io"
+  },
+  {
+   "name": "merman-render-charts",
+   "version": "0.14.0",
+   "license": "MIT OR Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/merman-render-charts/0.14.0/source/LICENSE-MIT",
+   "repository": "https://github.com/Latias94/merman",
+   "homepage": null,
+   "authors": [
+    "Mingzhen Zhuang <superfrankie621@gmail.com>"
+   ],
+   "copyright": "Copyright (c) 2026 merman contributors",
+   "source": "crates.io"
+  },
+  {
+   "name": "merman-render-core",
+   "version": "0.14.0",
+   "license": "MIT OR Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/merman-render-core/0.14.0/source/LICENSE-MIT",
+   "repository": "https://github.com/Latias94/merman",
+   "homepage": null,
+   "authors": [
+    "Mingzhen Zhuang <superfrankie621@gmail.com>"
+   ],
+   "copyright": "Copyright (c) 2026 merman contributors",
+   "source": "crates.io"
+  },
+  {
+   "name": "merman-render-flow",
+   "version": "0.14.0",
+   "license": "MIT OR Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/merman-render-flow/0.14.0/source/LICENSE-MIT",
+   "repository": "https://github.com/Latias94/merman",
+   "homepage": null,
+   "authors": [
+    "Mingzhen Zhuang <superfrankie621@gmail.com>"
+   ],
+   "copyright": "Copyright (c) 2026 merman contributors",
+   "source": "crates.io"
+  },
+  {
+   "name": "merman-render-graph",
+   "version": "0.14.0",
+   "license": "MIT OR Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/merman-render-graph/0.14.0/source/LICENSE-MIT",
+   "repository": "https://github.com/Latias94/merman",
+   "homepage": null,
+   "authors": [
+    "Mingzhen Zhuang <superfrankie621@gmail.com>"
+   ],
+   "copyright": "Copyright (c) 2026 merman contributors",
+   "source": "crates.io"
+  },
+  {
+   "name": "merman-render-sequence",
+   "version": "0.14.0",
+   "license": "MIT OR Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/merman-render-sequence/0.14.0/source/LICENSE-MIT",
+   "repository": "https://github.com/Latias94/merman",
+   "homepage": null,
+   "authors": [
+    "Mingzhen Zhuang <superfrankie621@gmail.com>"
+   ],
+   "copyright": "Copyright (c) 2026 merman contributors",
+   "source": "crates.io"
+  },
+  {
+   "name": "merman-render-structured",
+   "version": "0.14.0",
+   "license": "MIT OR Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/merman-render-structured/0.14.0/source/LICENSE-MIT",
+   "repository": "https://github.com/Latias94/merman",
+   "homepage": null,
+   "authors": [
+    "Mingzhen Zhuang <superfrankie621@gmail.com>"
+   ],
+   "copyright": "Copyright (c) 2026 merman contributors",
+   "source": "crates.io"
+  },
+  {
+   "name": "merman-theme-contract",
+   "version": "0.14.0",
+   "license": "MIT OR Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/merman-theme-contract/0.14.0/source/LICENSE-MIT",
+   "repository": "https://github.com/Latias94/merman",
+   "homepage": null,
+   "authors": [
+    "Mingzhen Zhuang <superfrankie621@gmail.com>"
+   ],
+   "copyright": "Copyright (c) 2026 merman contributors",
+   "source": "crates.io"
+  },
+  {
+   "name": "merman-unicode-linebreak",
+   "version": "0.14.0",
+   "license": "Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/merman-unicode-linebreak/0.14.0/source/LICENSE",
+   "repository": "https://github.com/Latias94/merman",
+   "homepage": null,
+   "authors": [
+    "Axel Forsman <axelsfor@gmail.com>",
+    "Mingzhen Zhuang <superfrankie621@gmail.com>"
+   ],
+   "copyright": null,
    "source": "crates.io"
   },
   {
@@ -12261,22 +12551,6 @@
   },
   {
    "name": "phf_codegen",
-   "version": "0.13.1",
-   "license": "MIT",
-   "license_urls": [
-    "https://spdx.org/licenses/MIT.html"
-   ],
-   "license_file_url": "https://docs.rs/crate/phf_codegen/0.13.1/source/LICENSE",
-   "repository": "https://github.com/rust-phf/rust-phf",
-   "homepage": null,
-   "authors": [
-    "Steven Fackler <sfackler@gmail.com>"
-   ],
-   "copyright": "Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi",
-   "source": "crates.io"
-  },
-  {
-   "name": "phf_codegen",
    "version": "0.14.0",
    "license": "MIT",
    "license_urls": [
@@ -13098,12 +13372,12 @@
   },
   {
    "name": "pulldown-cmark",
-   "version": "0.13.4",
+   "version": "0.13.6",
    "license": "MIT",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html"
    ],
-   "license_file_url": "https://docs.rs/crate/pulldown-cmark/0.13.4/source/LICENSE",
+   "license_file_url": "https://docs.rs/crate/pulldown-cmark/0.13.6/source/LICENSE",
    "repository": "https://github.com/raphlinus/pulldown-cmark",
    "homepage": null,
    "authors": [
@@ -13277,6 +13551,56 @@
    "source": "crates.io"
   },
   {
+   "name": "quickjs-jit",
+   "version": "0.15.3",
+   "license": "MIT",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/quickjs-jit/0.15.3/source/LICENSE",
+   "repository": "https://github.com/longbridge/quickjs-jit",
+   "homepage": null,
+   "authors": [
+    "Mees Delzenne <mees.delzenne@gmail.com>",
+    "K. <kayo@illumium.org>"
+   ],
+   "copyright": "Copyright (c) 2020 Mees Delzenne",
+   "source": "crates.io"
+  },
+  {
+   "name": "quickjs-jit-core",
+   "version": "0.15.3",
+   "license": "MIT",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html"
+   ],
+   "license_file_url": null,
+   "repository": "https://github.com/longbridge/quickjs-jit",
+   "homepage": null,
+   "authors": [
+    "Mees Delzenne <mees.delzenne@gmail.com>",
+    "K. <kayo@illumium.org>"
+   ],
+   "copyright": null,
+   "source": "crates.io"
+  },
+  {
+   "name": "quickjs-jit-sys",
+   "version": "0.15.3",
+   "license": "MIT",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html"
+   ],
+   "license_file_url": null,
+   "repository": "https://github.com/longbridge/quickjs-jit",
+   "homepage": null,
+   "authors": [
+    "Mees Delzenne <mees.delzenne@gmail.com>"
+   ],
+   "copyright": null,
+   "source": "crates.io"
+  },
+  {
    "name": "quinn",
    "version": "0.11.12",
    "license": "MIT OR Apache-2.0",
@@ -13356,7 +13680,7 @@
   },
   {
    "name": "r-efi",
-   "version": "6.0.0",
+   "version": "7.2.0",
    "license": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html",
@@ -14224,22 +14548,6 @@
    "source": "crates.io"
   },
   {
-   "name": "roughr-merman",
-   "version": "0.12.3",
-   "license": "MIT",
-   "license_urls": [
-    "https://spdx.org/licenses/MIT.html"
-   ],
-   "license_file_url": "https://docs.rs/crate/roughr-merman/0.12.3/source/LICENSE",
-   "repository": "https://github.com/Latias94/merman",
-   "homepage": "https://github.com/Latias94/merman",
-   "authors": [
-    "orhanbalci@gmail.com <orhanbalci@gmail.com>"
-   ],
-   "copyright": "Copyright (c) 2022 Orhan Balci",
-   "source": "crates.io"
-  },
-  {
    "name": "roxmltree",
    "version": "0.20.0",
    "license": "MIT OR Apache-2.0",
@@ -14271,56 +14579,6 @@
     "Yevhenii Reizner <razrfalcon@gmail.com>"
    ],
    "copyright": "Copyright (c) 2018 Yevhenii Reizner",
-   "source": "crates.io"
-  },
-  {
-   "name": "rquickjs",
-   "version": "0.14.0",
-   "license": "MIT",
-   "license_urls": [
-    "https://spdx.org/licenses/MIT.html"
-   ],
-   "license_file_url": "https://docs.rs/crate/rquickjs/0.14.0/source/LICENSE",
-   "repository": "https://github.com/DelSkayn/rquickjs.git",
-   "homepage": null,
-   "authors": [
-    "Mees Delzenne <mees.delzenne@gmail.com>",
-    "K. <kayo@illumium.org>"
-   ],
-   "copyright": "Copyright (c) 2020 Mees Delzenne",
-   "source": "crates.io"
-  },
-  {
-   "name": "rquickjs-core",
-   "version": "0.14.0",
-   "license": "MIT",
-   "license_urls": [
-    "https://spdx.org/licenses/MIT.html"
-   ],
-   "license_file_url": null,
-   "repository": "https://github.com/DelSkayn/rquickjs.git",
-   "homepage": null,
-   "authors": [
-    "Mees Delzenne <mees.delzenne@gmail.com>",
-    "K. <kayo@illumium.org>"
-   ],
-   "copyright": null,
-   "source": "crates.io"
-  },
-  {
-   "name": "rquickjs-sys",
-   "version": "0.14.0",
-   "license": "MIT",
-   "license_urls": [
-    "https://spdx.org/licenses/MIT.html"
-   ],
-   "license_file_url": null,
-   "repository": "https://github.com/DelSkayn/rquickjs.git",
-   "homepage": null,
-   "authors": [
-    "Mees Delzenne <mees.delzenne@gmail.com>"
-   ],
-   "copyright": null,
    "source": "crates.io"
   },
   {
@@ -14403,12 +14661,12 @@
   },
   {
    "name": "rust-i18n",
-   "version": "4.2.0",
+   "version": "4.2.4",
    "license": "MIT",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html"
    ],
-   "license_file_url": "https://docs.rs/crate/rust-i18n/4.2.0/source/LICENSE",
+   "license_file_url": "https://docs.rs/crate/rust-i18n/4.2.4/source/LICENSE",
    "repository": "https://github.com/longbridge/rust-i18n",
    "homepage": null,
    "authors": [
@@ -14419,7 +14677,7 @@
   },
   {
    "name": "rust-i18n-macro",
-   "version": "4.2.0",
+   "version": "4.2.4",
    "license": "MIT",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html"
@@ -14433,7 +14691,7 @@
   },
   {
    "name": "rust-i18n-support",
-   "version": "4.2.0",
+   "version": "4.2.4",
    "license": "MIT",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html"
@@ -14730,13 +14988,13 @@
   },
   {
    "name": "ryu-js",
-   "version": "1.0.3",
+   "version": "1.0.4",
    "license": "Apache-2.0 OR BSL-1.0",
    "license_urls": [
     "https://spdx.org/licenses/Apache-2.0.html",
     "https://spdx.org/licenses/BSL-1.0.html"
    ],
-   "license_file_url": "https://docs.rs/crate/ryu-js/1.0.3/source/LICENSE-APACHE",
+   "license_file_url": "https://docs.rs/crate/ryu-js/1.0.4/source/LICENSE-APACHE",
    "repository": "https://github.com/boa-dev/ryu-js",
    "homepage": null,
    "authors": [
@@ -14951,22 +15209,6 @@
   },
   {
    "name": "selectors",
-   "version": "0.37.0",
-   "license": "MPL-2.0",
-   "license_urls": [
-    "https://spdx.org/licenses/MPL-2.0.html"
-   ],
-   "license_file_url": null,
-   "repository": "https://github.com/servo/stylo",
-   "homepage": null,
-   "authors": [
-    "The Servo Project Developers"
-   ],
-   "copyright": null,
-   "source": "crates.io"
-  },
-  {
-   "name": "selectors",
    "version": "0.41.0",
    "license": "MPL-2.0",
    "license_urls": [
@@ -15050,13 +15292,13 @@
   },
   {
    "name": "serde",
-   "version": "1.0.229",
+   "version": "1.0.230",
    "license": "MIT OR Apache-2.0",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html",
     "https://spdx.org/licenses/Apache-2.0.html"
    ],
-   "license_file_url": "https://docs.rs/crate/serde/1.0.229/source/LICENSE-APACHE",
+   "license_file_url": "https://docs.rs/crate/serde/1.0.230/source/LICENSE-APACHE",
    "repository": "https://github.com/serde-rs/serde",
    "homepage": "https://serde.rs",
    "authors": [
@@ -15068,13 +15310,13 @@
   },
   {
    "name": "serde-saphyr",
-   "version": "1.0.0",
+   "version": "1.3.0",
    "license": "MIT OR Apache-2.0",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html",
     "https://spdx.org/licenses/Apache-2.0.html"
    ],
-   "license_file_url": "https://docs.rs/crate/serde-saphyr/1.0.0/source/LICENSE-APACHE",
+   "license_file_url": "https://docs.rs/crate/serde-saphyr/1.3.0/source/LICENSE-APACHE",
    "repository": "https://github.com/bourumir-wyngs/serde-saphyr",
    "homepage": null,
    "authors": [],
@@ -15100,13 +15342,13 @@
   },
   {
    "name": "serde_core",
-   "version": "1.0.229",
+   "version": "1.0.230",
    "license": "MIT OR Apache-2.0",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html",
     "https://spdx.org/licenses/Apache-2.0.html"
    ],
-   "license_file_url": "https://docs.rs/crate/serde_core/1.0.229/source/LICENSE-APACHE",
+   "license_file_url": "https://docs.rs/crate/serde_core/1.0.230/source/LICENSE-APACHE",
    "repository": "https://github.com/serde-rs/serde",
    "homepage": "https://serde.rs",
    "authors": [
@@ -15118,13 +15360,13 @@
   },
   {
    "name": "serde_derive",
-   "version": "1.0.229",
+   "version": "1.0.230",
    "license": "MIT OR Apache-2.0",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html",
     "https://spdx.org/licenses/Apache-2.0.html"
    ],
-   "license_file_url": "https://docs.rs/crate/serde_derive/1.0.229/source/LICENSE-APACHE",
+   "license_file_url": "https://docs.rs/crate/serde_derive/1.0.230/source/LICENSE-APACHE",
    "repository": "https://github.com/serde-rs/serde",
    "homepage": "https://serde.rs",
    "authors": [
@@ -15154,17 +15396,31 @@
   },
   {
    "name": "serde_json",
-   "version": "1.0.151",
+   "version": "1.0.157",
    "license": "MIT OR Apache-2.0",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html",
     "https://spdx.org/licenses/Apache-2.0.html"
    ],
-   "license_file_url": "https://docs.rs/crate/serde_json/1.0.151/source/LICENSE-APACHE",
+   "license_file_url": "https://docs.rs/crate/serde_json/1.0.157/source/LICENSE-APACHE",
    "repository": "https://github.com/serde-rs/json",
    "homepage": null,
+   "authors": [],
+   "copyright": null,
+   "source": "crates.io"
+  },
+  {
+   "name": "serde_path_to_error",
+   "version": "0.1.20",
+   "license": "MIT OR Apache-2.0",
+   "license_urls": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+   ],
+   "license_file_url": "https://docs.rs/crate/serde_path_to_error/0.1.20/source/LICENSE-APACHE",
+   "repository": "https://github.com/dtolnay/path-to-error",
+   "homepage": null,
    "authors": [
-    "Erick Tryzelaar <erick.tryzelaar@gmail.com>",
     "David Tolnay <dtolnay@gmail.com>"
    ],
    "copyright": null,
@@ -15303,23 +15559,6 @@
   },
   {
    "name": "servo_arc",
-   "version": "0.4.3",
-   "license": "MIT OR Apache-2.0",
-   "license_urls": [
-    "https://spdx.org/licenses/MIT.html",
-    "https://spdx.org/licenses/Apache-2.0.html"
-   ],
-   "license_file_url": "https://docs.rs/crate/servo_arc/0.4.3/source/LICENSE-APACHE",
-   "repository": "https://github.com/servo/stylo",
-   "homepage": null,
-   "authors": [
-    "The Servo Project Developers"
-   ],
-   "copyright": null,
-   "source": "crates.io"
-  },
-  {
-   "name": "servo_arc",
    "version": "0.5.0",
    "license": "MIT OR Apache-2.0",
    "license_urls": [
@@ -15421,13 +15660,13 @@
   },
   {
    "name": "sha2",
-   "version": "0.11.0",
+   "version": "0.11.3",
    "license": "MIT OR Apache-2.0",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html",
     "https://spdx.org/licenses/Apache-2.0.html"
    ],
-   "license_file_url": "https://docs.rs/crate/sha2/0.11.0/source/LICENSE-MIT",
+   "license_file_url": "https://docs.rs/crate/sha2/0.11.3/source/LICENSE-MIT",
    "repository": "https://github.com/RustCrypto/hashes",
    "homepage": null,
    "authors": [
@@ -16370,13 +16609,13 @@
   },
   {
    "name": "svgtypes",
-   "version": "0.16.1",
+   "version": "0.16.2",
    "license": "Apache-2.0 OR MIT",
    "license_urls": [
     "https://spdx.org/licenses/Apache-2.0.html",
     "https://spdx.org/licenses/MIT.html"
    ],
-   "license_file_url": "https://docs.rs/crate/svgtypes/0.16.1/source/LICENSE-MIT",
+   "license_file_url": "https://docs.rs/crate/svgtypes/0.16.2/source/LICENSE-MIT",
    "repository": "https://github.com/linebender/svgtypes",
    "homepage": null,
    "authors": [],
@@ -18242,18 +18481,18 @@
   },
   {
    "name": "tree-sitter-sequel",
-   "version": "0.3.11",
+   "version": "0.3.13",
    "license": "MIT",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html"
    ],
-   "license_file_url": null,
+   "license_file_url": "https://docs.rs/crate/tree-sitter-sequel/0.3.13/source/LICENSE",
    "repository": "https://github.com/derekstride/tree-sitter-sql.git",
    "homepage": null,
    "authors": [
     "derek stride"
    ],
-   "copyright": null,
+   "copyright": "Copyright (c) 2021 Derek Stride",
    "source": "crates.io"
   },
   {
@@ -18858,13 +19097,13 @@
   },
   {
    "name": "unicode-segmentation",
-   "version": "1.13.3",
+   "version": "1.14.0",
    "license": "MIT OR Apache-2.0",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html",
     "https://spdx.org/licenses/Apache-2.0.html"
    ],
-   "license_file_url": "https://docs.rs/crate/unicode-segmentation/1.13.3/source/LICENSE-MIT",
+   "license_file_url": "https://docs.rs/crate/unicode-segmentation/1.14.0/source/LICENSE-MIT",
    "repository": "https://github.com/unicode-rs/unicode-segmentation",
    "homepage": "https://github.com/unicode-rs/unicode-segmentation",
    "authors": [
@@ -18910,13 +19149,13 @@
   },
   {
    "name": "unicode-width",
-   "version": "0.2.2",
+   "version": "0.2.3",
    "license": "MIT OR Apache-2.0",
    "license_urls": [
     "https://spdx.org/licenses/MIT.html",
     "https://spdx.org/licenses/Apache-2.0.html"
    ],
-   "license_file_url": "https://docs.rs/crate/unicode-width/0.2.2/source/LICENSE-MIT",
+   "license_file_url": "https://docs.rs/crate/unicode-width/0.2.3/source/LICENSE-MIT",
    "repository": "https://github.com/unicode-rs/unicode-width",
    "homepage": "https://github.com/unicode-rs/unicode-width",
    "authors": [

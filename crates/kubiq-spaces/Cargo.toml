@@ -132,7 +132,7 @@ ed25519-dalek = { version = "=3.0.0-rc.1", optional = true }
 getrandom = { version = "0.4", optional = true }
 # The interpreter and its TypeScript front end, at the versions of `crates/kubiq`'s script page.
 # `loader` gives ES modules. `futures` stays off, because the event loop is this crate's own.
-rquickjs = { version = "0.14", features = ["loader"], optional = true }
+rquickjs = { package = "quickjs-jit", version = "=0.15.3", features = ["loader"], optional = true }
 oxc = { version = "0.153", default-features = false, features = ["codegen", "semantic", "transformer"], optional = true }
 # The bundle format, the watch behind hot reload, and the loopback origin of an HTML surface.
 zip = { version = "9.9", default-features = false, features = ["deflate"], optional = true }

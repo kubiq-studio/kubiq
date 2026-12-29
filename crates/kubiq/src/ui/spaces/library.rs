@@ -516,7 +516,9 @@ mod tests {
         let toml =
             "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1\"\napi = \"0.7\"\n";
         let read = |more: &str| Listed {
-            manifest: kubiq_spaces::manifest::Manifest::parse(&format!("{toml}{more}")).ok(),
+            manifest: kubiq_spaces::manifest::Manifest::parse(&format!("{toml}{more}"))
+                .ok()
+                .map(Box::new),
             ..listed(Kind::Mine)
         };
         assert!(opens(&read(""), false));

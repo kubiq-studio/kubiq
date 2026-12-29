@@ -6226,10 +6226,10 @@ dependencies = [
  "percent-encoding",
  "pulldown-cmark",
  "quick-xml 0.42.0",
+ "quickjs-jit",
  "raw-window-handle",
  "regex",
  "resvg 0.46.0",
- "rquickjs",
  "rustls",
  "serde",
  "serde_json",
@@ -6555,8 +6555,8 @@ dependencies = [
  "nsh-core",
  "oxc",
  "percent-encoding",
+ "quickjs-jit",
  "regex",
- "rquickjs",
  "semver",
  "serde",
  "serde_json",
@@ -10462,6 +10462,8 @@ dependencies = [
 [[package]]
 name = "quickjs-jit-sys"
 version = "0.15.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "799b2000a4ae845191d883d37cc64d2a4b359243e6a6801ff1d90b4918e5981d"
 dependencies = [
  "bindgen",
  "cc",
@@ -11191,35 +11193,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1964b10c76125c36f8afe190065a4bf9a87bf324842c05701330bba9f1cacbb"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "rquickjs"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0a22bf72f515cc4189dd7c63d016f6de92a11eee98ddf7dd64794198f6eb34e"
-dependencies = [
- "rquickjs-core",
-]
-
-[[package]]
-name = "rquickjs-core"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6657979a24d543e5fc66f32cef2f47ca82ce8eb55cec5f7d59a12b7b570bbf24"
-dependencies = [
- "hashbrown 0.17.1",
- "relative-path",
- "rquickjs-sys",
-]
-
-[[package]]
-name = "rquickjs-sys"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cee271d0eeba64f0915b846cb7ae02e16faf3dfdffdca91731101d9d30fe3423"
-dependencies = [
- "cc",
 ]
 
 [[package]]

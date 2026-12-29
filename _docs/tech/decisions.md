@@ -7886,8 +7886,9 @@ below those of an application: heap, time of one call, nodes and messages in a s
 of the interface process, without the lock of a worker or of a browser. So it needs `[ui] nsh = true` in the
 manifest, a row of its own on the consent card (`ui:nsh`) and the scope `ui-nsh`.
 
-**Two QuickJS engines are in the binary.** NSH has a fork with a JIT, `quickjs-jit-sys`, whose C symbols
-collide with those of `rquickjs-sys`. `vendor/quickjs-jit-sys` gives them a prefix.
+**One QuickJS is in each build.** NSH runs on `quickjs-jit`, a fork with the API of `rquickjs`. The spaces and
+the script page run on it too, in a stock build as well, because the C symbols of two copies collide. Its JIT is
+another crate, `quickjs-jit-runtime`, and no build has it.
 
 **The view stays in its surface.** NSH puts an overlay of an embedded view over the whole window, lets its code
 take the keyboard, and lets one of its elements be a button of the window. `vendor/nsh-platform-gpui` turns the
@@ -7898,7 +7899,7 @@ view. NSH as the program of a space, because its engine has no process of its ow
 interface, because the interface reads no file of a space.
 
 **Cost:** a defect of QuickJS or NSH is a defect of the interface process. NSH is young and each version can
-change. A bump needs a new vendored copy. A space with a view does not run on a stock build. The
+change, and a bump of NSH also changes the interpreter of the spaces. A bump needs a new vendored copy. A space with a view does not run on a stock build. The
 binary of a Fast build is larger.
 
 ## Related docs

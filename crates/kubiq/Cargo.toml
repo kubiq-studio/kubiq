@@ -105,7 +105,10 @@ kubiq-archify = { path = "../kubiq-archify", features = ["png"] }
 # and the page says so, which is a complete Kubiq minus one page's contents. Default features only
 # (`std`): the plain `Runtime`/`Context`/`Function`/`Value` surface, with no module loader and no
 # `bindgen` — the page evaluates one string and imports nothing.
-rquickjs = { version = "0.14", optional = true }
+#
+# The package is the fork that NSH runs on (`D341`), which keeps the name and the API of `rquickjs`. So
+# one QuickJS is in each build. It moves with NSH. Its JIT is another crate, and nothing here names it.
+rquickjs = { package = "quickjs-jit", version = "=0.15.3", optional = true }
 
 # The front end in front of that interpreter (`state/script.rs`): oxc parses both dialects and
 # transpiles TypeScript to the JavaScript QuickJS actually runs. A real parser, not a grammar —

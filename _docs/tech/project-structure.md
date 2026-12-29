@@ -410,7 +410,7 @@ no gated crate that it names reached its tree — [`operations.md`](./operations
 recipe.
 
 `crates/kubiq` carries two features of its own. `html-figures`, in its `default`, pulls in the
-`takumi` HTML renderer for agent figures. `quickjs` pulls in `rquickjs` — the embedded
+`takumi` HTML renderer for agent figures. `quickjs` pulls in `rquickjs` (the package `quickjs-jit`, `D341`) — the embedded
 interpreter behind the kitchen sink's script page — and a `[[test]]` target that requires it, so a
 build without the feature compiles no test that needs an interpreter. It is **not** in that
 crate's `default`: `crates/kubiq-app` turns it on, so the one manifest that names both halves is
