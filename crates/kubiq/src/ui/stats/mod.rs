@@ -13,7 +13,7 @@
 //! timer while this screen is up — see `AppState::poll_stats`. The agents come from the window's
 //! open projects, which are pushed.
 
-mod kubiq_agent;
+pub(crate) mod kubiq_agent;
 mod overview;
 mod overview_side;
 mod tokens;
@@ -31,20 +31,20 @@ use crate::state::stats::StatsTab;
 use crate::theme;
 use crate::ui::indexed;
 use crate::ui::kit::panel::tab_strip;
-use crate::ui::kit::{Tab, keycap, mono, primary_button, secondary_button};
+use crate::ui::kit::{Tab, ghost_button, key_tooltip, mono, primary_button, secondary_button};
 
 /// What a figure reads as before the first answer has arrived. An em dash rather than a zero: the
 /// host has not said, and a host that has not said is not a host using nothing.
 pub(crate) const UNKNOWN: &str = "\u{2014}";
 
-/// The New Agent shortcut, as the keycap draws it on this platform.
+/// The New Agent shortcut on this platform, for the button's tooltip.
 pub(crate) const NEW_AGENT_KEYS: &str = if cfg!(target_os = "macos") {
     "cmd-shift-n"
 } else {
     "ctrl-shift-n"
 };
 
-/// The New Mission shortcut, as the keycap draws it on this platform.
+/// The New Mission shortcut on this platform, for the button's tooltip.
 pub(crate) const NEW_MISSION_KEYS: &str = if cfg!(target_os = "macos") {
     "cmd-shift-m"
 } else {
@@ -66,8 +66,6 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
 
     let page = match tab {
         StatsTab::Overview => page(overview::render(app, window, cx)),
-        // A conversation scrolls by itself and fills the page.
-        StatsTab::Kubiq => kubiq_agent::render(app, window, cx),
         StatsTab::Tokens => page(tokens::render(app, cx)),
     };
 
@@ -91,12 +89,23 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 this.set_stats_tab(tab, cx);
             }),
             None,
-            Some(match tab {
-                StatsTab::Kubiq if app.holds_kubiq_project(cx) => kubiq_agent::places(cx),
-                _ => mono(tab.note(), theme::text_faint())
-                    .text_size(theme::font(theme::Family::Chrome, theme::Role::Meta))
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        mono(tab.note(), theme::text_faint())
+                            .text_size(theme::font(theme::Family::Chrome, theme::Role::Meta)),
+                    )
+                    .child(ghost_button(
+                        "control-kubiq-agent",
+                        Some(IconName::Bot),
+                        "Kubiq agent",
+                        cx.listener(|this, _, _, cx| this.show_kubiq_agent(cx)),
+                    ))
                     .into_any_element(),
-            }),
+            ),
         ))
         .child(page)
         .into_any_element()
@@ -165,7 +174,7 @@ fn header(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             },
         )
         .h(px(32.))
-        .child(keycap(NEW_MISSION_KEYS))
+        .tooltip(key_tooltip("Start a new mission", NEW_MISSION_KEYS))
     };
     let new_agent = {
         let view = view.clone();
@@ -178,7 +187,7 @@ fn header(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             },
         )
         .h(px(32.))
-        .child(keycap(NEW_AGENT_KEYS))
+        .tooltip(key_tooltip("Start a new agent", NEW_AGENT_KEYS))
     };
 
     div()

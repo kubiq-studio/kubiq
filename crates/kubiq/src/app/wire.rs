@@ -956,7 +956,17 @@ impl AppState {
                 cx.notify();
             }
 
-            Message::Preferences { scope, value } => self.apply_preferences(scope, value, cx),
+            Message::Preferences { scope, value } => {
+                let answers = match scope {
+                    Scope::Project(id) => Some(id),
+                    _ => None,
+                };
+                self.apply_preferences(scope, value, cx);
+                // The chat that the project was left with is known only now.
+                if answers.is_some_and(|id| self.is_kubiq_project(id, cx)) {
+                    self.wake_restored_kubiq_agent(cx);
+                }
+            }
 
             Message::CliShortcutState {
                 installed,
@@ -2839,6 +2849,8 @@ impl AppState {
                 // surface hosting one, and it picks across every project — so it is asked before
                 // the project holding this one is borrowed.
                 let elsewhere = !streaming || self.sink_agent() == Some(agent_id);
+                // A column can show an agent of a project that is not its own.
+                let in_column = self.column_on_screen(agent_id);
                 let open = self
                     .projects
                     .values_mut()
@@ -2881,7 +2893,7 @@ impl AppState {
                 // Whether anything on screen is drawing this conversation: the tab a column has
                 // up, or a chat tab attached to it. A delegate nobody is looking at still folds
                 // its stream into the record — it just stops driving frames while it does.
-                let shown = conversation_shown(open, agent_id);
+                let shown = in_column || conversation_shown(open, agent_id);
                 let on_screen = elsewhere || shown;
                 // Read before `open`'s borrow ends below — the bell, per `G198`. A permission ask
                 // is worth the interruption whoever it is for, a delegate included: it still
@@ -3030,6 +3042,7 @@ impl AppState {
                 // The asks went with the conversation, so a dialog standing on one of them has
                 // nothing left to draw — and a modal layer with nothing in it blocks the window.
                 self.settle_ask_dialog(cx);
+                self.settle_guests();
                 self.settle_window_layout(false, cx);
                 self.refill_columns = true;
                 cx.notify();
@@ -3517,6 +3530,7 @@ impl AppState {
                 self.workbench.settings.definitions = global;
                 self.workbench.settings.project_definitions = scoped;
                 self.workbench.settings.definition_form = None;
+                self.settle_definition_edit();
                 self.follow_definition_rename();
                 cx.notify();
             }

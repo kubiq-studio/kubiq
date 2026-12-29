@@ -34,13 +34,14 @@ fn control_is_an_app_destination_and_never_a_project_one() {
     }
 }
 
-/// Three pages, each with a label the strip prints and a note beside it. The copy is a const array
+/// Two pages, each with a label the strip prints and a note beside it. The copy is a const array
 /// indexed by variant, so a variant added without a row would be the one this catches.
 #[test]
 fn every_page_says_what_it_is_and_what_it_is_for() {
     assert_eq!(
         StatsTab::all(),
-        &[StatsTab::Overview, StatsTab::Kubiq, StatsTab::Tokens]
+        &[StatsTab::Overview, StatsTab::Tokens],
+        "the Kubiq agent is a side panel and not a page (`D342`)"
     );
     assert_eq!(StatsTab::Overview.label(), "Overview");
     assert_eq!(StatsTab::Tokens.label(), "Token usage");

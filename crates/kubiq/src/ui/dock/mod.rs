@@ -483,6 +483,10 @@ impl WorkbenchPanel {
                 label: "Agents".into(),
                 ..TabInfo::default()
             },
+            PanelKind::KubiqAgent => TabInfo {
+                label: "Kubiq agent".into(),
+                ..TabInfo::default()
+            },
             PanelKind::Work(key) => crate::ui::items::tab(app, key),
             // A named board's tab is the board's own name, beside the default board's "Tasks".
             PanelKind::Board(key) => TabInfo {
@@ -937,6 +941,7 @@ fn body(
         PanelKind::Work(key) => crate::ui::items::render(app, key, window, cx),
         PanelKind::Board(_) => drop_target(centre(app, window, cx), cx),
         PanelKind::AgentsExplorer => agents::sidebar::render(app, cx).into_any_element(),
+        PanelKind::KubiqAgent => crate::ui::stats::kubiq_agent::render(app, window, cx),
         PanelKind::Mission(task_id) => mission::render(app, *task_id, window, cx),
         PanelKind::MissionView(task_id) => mission::full::tab(app, *task_id, window, cx),
         PanelKind::Help => help::render(app, window, cx),

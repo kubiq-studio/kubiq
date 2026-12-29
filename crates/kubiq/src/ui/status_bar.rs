@@ -132,9 +132,10 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
     // back on the bench, and how the agents on the field are spread across the four states. It
     // counts the field rather than the project on purpose — the strip reports on what is on screen,
     // and the bench is exactly the difference.
-    if app.workbench.rail_mode == RailMode::AGENTS
-        && let (Some(work), Some(agents)) = (app.work(cx), app.agents(cx))
+    if app.workbench.rail_mode.is_columns()
+        && let (Some(work), Some(agents)) = (app.agents_work(cx), app.agents(cx))
     {
+        let work = &*work;
         let bench = agents.benched(work).len();
         return strip
             .child(mono(

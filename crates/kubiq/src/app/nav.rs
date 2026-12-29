@@ -363,8 +363,10 @@ pub fn rail_of(view: &View, from: RailMode) -> Option<RailMode> {
         // address: the same card is the same card on a canvas showing one project and on one
         // showing six. So a window already on `TeamsAll` stays there rather than being yanked to
         // the project span by every link it follows.
-        View::Teams { .. } if from == RailMode::TEAMS_ALL => RailMode::TEAMS_ALL,
+        View::Teams { .. } if from.spans_window() => RailMode::TEAMS_ALL,
         View::Teams { .. } => RailMode::TEAMS,
+        // The same rule for the columns, where the window is on them.
+        View::Agents { .. } if from == RailMode::AGENTS_ALL => RailMode::AGENTS_ALL,
         View::Agents { .. } => RailMode::AGENTS,
         View::Tasks { .. } => RailMode::TASKS,
         View::Terminal { .. } | View::Logs | View::Chat { .. } | View::Help { .. } => return None,

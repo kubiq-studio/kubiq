@@ -541,7 +541,7 @@ pub fn lifecycle_menu(
     // What the agent has to do with the other agents goes above the closing pair, under a rule of
     // its own. The rows come and go, so [`lifecycle_menu_rows`] does not count them: the pick below
     // answers them from this same list, and hands every other row on at its own index.
-    let lineage = app
+    let mut lineage = app
         .teams_agent(id, cx)
         .map(|agent| {
             let controller = app.controller_of(agent).map(|it| it.name.as_str());
@@ -553,6 +553,9 @@ pub fn lifecycle_menu(
             )
         })
         .unwrap_or_default();
+    if app.kubiq_agent(cx) == Some(id) {
+        lineage.extend(lineage::kubiq_rows());
+    }
     items.splice(
         LIFECYCLE_CLOSING_RULE..LIFECYCLE_CLOSING_RULE,
         lineage.iter().map(lineage::LineageRow::item),
@@ -679,8 +682,10 @@ fn dump_path(app: &AppState, id: AgentId, cx: &App) -> Option<String> {
 /// arrangement, so the arrangement is what says whether it applies; every other row asks the work
 /// snapshot, because every other row acts on the conversation itself.
 fn has_chat_tab(app: &AppState, id: AgentId, cx: &App) -> bool {
-    app.open_project(cx)
-        .is_some_and(|open| open.chats.iter().any(|tab| tab.attached == Some(id)))
+    app.in_kubiq_panel(id, cx)
+        || app
+            .open_project(cx)
+            .is_some_and(|open| open.chats.iter().any(|tab| tab.attached == Some(id)))
 }
 
 /// Whether this conversation's harness keeps its own session store where Kubiq can keep or copy it.

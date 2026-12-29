@@ -59,15 +59,33 @@ impl AppState {
     /// Bring an agent to the front: the tab of whatever column holds it, or a column of its own.
     /// The one thing a click in the sidebar does.
     ///
-    /// **Only ever visible in `RailMode::AGENTS`** — the agents columns are the centre in that
-    /// mode alone (`ui/rail.rs`). Call [`Self::reveal_agent_for_mode`] instead unless the current
-    /// mode is already known to be `AGENTS`; it is this, there, and a chat panel everywhere else.
+    /// **Only ever visible in `RailMode::AGENTS` and `RailMode::AGENTS_ALL`** — the agents columns
+    /// are the centre in those modes alone (`ui/rail.rs`). Call [`Self::reveal_agent_for_mode`]
+    /// instead unless the current mode is already known to be one of them; it is this, there, and a
+    /// chat panel everywhere else.
+    ///
+    /// The Kubiq agent comes into a project's column as a guest, because the project does not hold
+    /// it ([`AgentsView::guests`]).
     pub fn reveal_agent(&mut self, agent: AgentId, cx: &mut Context<Self>) {
+        let guest =
+            self.workbench.rail_mode != RailMode::AGENTS_ALL && self.kubiq_agent(cx) == Some(agent);
         if let Some(agents) = self.agents_mut(cx) {
-            agents.reveal(agent);
+            match guest {
+                true => agents.reveal_guest(agent),
+                false => agents.reveal(agent),
+            };
         }
         self.refill_columns = true;
         cx.notify();
+    }
+
+    /// A click on an agent of the sidebar, which is beside the columns and beside the canvas of
+    /// **All Teams**.
+    pub fn pick_listed_agent(&mut self, agent: AgentId, cx: &mut Context<Self>) {
+        match self.workbench.rail_mode.is_columns() {
+            true => self.reveal_agent(agent, cx),
+            false => self.select_in_teams(TeamsSelection::Agent(agent), cx),
+        }
     }
 
     /// Reveal an agent on whatever surface the current rail mode can actually show.
@@ -77,7 +95,7 @@ impl AppState {
     /// onto a surface nothing draws, which reads as nothing happening at all (`T-266`, `T-275`).
     /// This is the one place that picks the right surface for the mode on screen:
     ///
-    /// - `RailMode::AGENTS`: exactly `reveal_agent`.
+    /// - The agents columns, of the project or of the window: exactly `reveal_agent`.
     /// - Everywhere else: a chat panel in the dock. An existing tab already attached to this
     ///   agent is revealed as-is — never a second one minted for the same conversation; failing
     ///   that, an existing tab attached to nothing is attached and revealed; failing that, one is
@@ -96,7 +114,7 @@ impl AppState {
     /// `reveal_agent` is left for the one case with no tab to re-point at all — no project, or a
     /// project with no chats.
     pub fn reveal_agent_for_mode(&mut self, agent: AgentId, cx: &mut Context<Self>) {
-        if self.workbench.rail_mode == RailMode::AGENTS {
+        if self.workbench.rail_mode.is_columns() {
             self.reveal_agent(agent, cx);
             return;
         }
@@ -170,7 +188,11 @@ impl AppState {
         // Focus mode covers the window, so what is revealed would stay behind it.
         self.close_chat_focus(cx);
         match self.project_of_agent(agent, cx) {
-            Some(project) if self.project(cx) != Some(project) => {
+            // The columns of every open project already have it.
+            Some(project)
+                if self.workbench.rail_mode != RailMode::AGENTS_ALL
+                    && self.project(cx) != Some(project) =>
+            {
                 self.navigate(Destination::new(project, View::Agents { agent }), cx)
             }
             _ => self.reveal_agent_for_mode(agent, cx),
@@ -263,9 +285,9 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let query = self.picker_search.read(cx).value().to_string();
-        let picked = match (self.agents(cx), self.work(cx)) {
+        let picked = match (self.agents(cx), self.agents_work(cx)) {
             (Some(agents), Some(work)) => {
-                match agents.bench_rows(column, work, &query).get(index) {
+                match agents.bench_rows(column, &work, &query).get(index) {
                     Some(BenchRow::Agent {
                         id,
                         disabled: false,
@@ -316,9 +338,8 @@ impl AppState {
             return;
         };
         let held = self
-            .active_seen
-            .and_then(|p| self.projects.get(&p))
-            .is_some_and(|open| open.agents.columns.iter().any(|c| c.slot == slot));
+            .columns_view()
+            .is_some_and(|view| view.columns.iter().any(|c| c.slot == slot));
         if !held {
             self.workbench.chat_focus = None;
         }
@@ -342,7 +363,7 @@ impl AppState {
     }
 
     pub fn toggle_agents_session(&mut self, session: SessionId, cx: &mut Context<Self>) {
-        if let Some(agents) = self.agents_mut(cx) {
+        if let Some(agents) = self.explorer_agents_mut(cx) {
             agents.toggle_session(session);
         }
         cx.notify();
@@ -350,7 +371,7 @@ impl AppState {
 
     /// A workspace heading's fold in the sidebar, by its group key.
     pub fn toggle_agents_workspace(&mut self, key: &str, cx: &mut Context<Self>) {
-        if let Some(agents) = self.agents_mut(cx) {
+        if let Some(agents) = self.explorer_agents_mut(cx) {
             agents.toggle_workspace(key);
         }
         cx.notify();
@@ -1114,6 +1135,12 @@ impl AppState {
     /// the tab is found by what it is attached to, and a conversation no tab is showing has
     /// nothing to hide, which is why the menu draws the row dead in that case.
     pub fn hide_conversation_view(&mut self, agent_id: AgentId, cx: &mut Context<Self>) {
+        if self.in_kubiq_panel(agent_id, cx) {
+            self.pending_panels
+                .push(PanelEdit::Close(PanelKind::KubiqAgent));
+            cx.notify();
+            return;
+        }
         let tab = self.open_project(cx).and_then(|open| {
             open.chats
                 .iter()
@@ -1860,8 +1887,9 @@ impl AppState {
             }
             _ => String::new(),
         };
-        let agents = self
-            .work(cx)
+        let work = self.agents_work(cx);
+        let agents = work
+            .as_ref()
             .map(|work| work.agents.as_slice())
             .unwrap_or(&[]);
         match surface {
@@ -1890,7 +1918,7 @@ impl AppState {
     /// two can never disagree. The rule itself is [`crate::state::chat::hidden_agents`]; what
     /// "open in this mode" means is [`Self::shown_agents`]. No project, no rows.
     pub fn hidden_agents(&self, cx: &App) -> Vec<AgentId> {
-        let Some(work) = self.work(cx) else {
+        let Some(work) = self.agents_work(cx) else {
             return Vec::new();
         };
         let live = self
@@ -1903,7 +1931,7 @@ impl AppState {
     /// The agents the current rail mode has a panel open for. **Per mode, never the union**: an
     /// agent open only in another mode's arrangement is not shown here.
     ///
-    /// - `RailMode::AGENTS`: every agent a column holds — the centre is that mode's agent area.
+    /// - The agents columns: every agent a column holds — the centre is that mode's agent area.
     /// - Control: none — it draws no chat panel (`PanelKind::Chat`'s `is_drawn`).
     /// - The sink: the one conversation its bench reads (`Self::sink_agent`).
     /// - Every other mode: the attachments of the chat tabs whose panel is in the dock's tree right
@@ -1911,7 +1939,7 @@ impl AppState {
     ///   kept off it by `settle_layout` — so a tab in a put-away region still counts as open.
     pub fn shown_agents(&self, cx: &App) -> HashSet<AgentId> {
         match self.workbench.rail_mode {
-            RailMode::AGENTS => self
+            mode if mode.is_columns() => self
                 .agents(cx)
                 .map(|view| {
                     view.columns
@@ -2153,7 +2181,7 @@ impl AppState {
                     .map(|column| {
                         let name = column
                             .active_agent()
-                            .and_then(|id| self.work(cx).and_then(|work| work.agent(id)))
+                            .and_then(|id| self.teams_agent(id, cx))
                             .map(|agent| {
                                 let definition = agent
                                     .definition
@@ -2172,11 +2200,14 @@ impl AppState {
                                 }
                             })
                             .unwrap_or_else(|| "this agent".to_string());
-                        (
-                            column.slot,
-                            format!("Ask {name}\u{2026}"),
-                            agents.draft(column.slot).to_string(),
-                        )
+                        // The conversation's own draft: another surface may have changed it
+                        // since this view last held the slot.
+                        let draft = column
+                            .active_agent()
+                            .and_then(|id| self.teams_conversation(id, cx))
+                            .map(|conversation| conversation.draft.clone())
+                            .unwrap_or_else(|| agents.draft(column.slot).to_string());
+                        (column.slot, format!("Ask {name}\u{2026}"), draft)
                     })
                     .collect()
             })

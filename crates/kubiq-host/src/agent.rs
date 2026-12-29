@@ -35,6 +35,7 @@ use agent_manager::spec::{ConfigStrategy, IoModes, Isolation, McpRef, Policy};
 use anyhow::{Context, Result, anyhow, bail};
 use kubiq_proto::conversation::ConfigChoice;
 use kubiq_proto::ids::{PaneId, ProjectId};
+pub use kubiq_proto::messages::KUBIQ_DEFINITION;
 use kubiq_proto::messages::{
     AccountInfo, AgentDefinition, AgentReach, AgentTypeInfo, LoginStatus, SystemPromptSupportInfo,
     TAG_COORDINATOR, TAG_DOC, TAG_PLANNER, TAG_WORKER,
@@ -52,9 +53,6 @@ use crate::mcp::catalogue;
 /// The ids of the definitions a fresh install is seeded with
 /// ([`Agents::ensure_default_definitions`]) — the ones [`Agents::set_default_agent`] re-points.
 pub const DEFAULT_DEFINITIONS: [&str; 3] = ["Coordinator", "Kubiq helper", "Worker"];
-
-/// The id of the definition that the Kubiq agent runs ([`Agents::ensure_kubiq_definition`]).
-pub const KUBIQ_DEFINITION: &str = "Kubiq";
 
 const KUBIQ_PROMPT: &str = "\
 You are the Kubiq agent. You coordinate the work in every open project of the user, and you do not \
@@ -2098,7 +2096,7 @@ impl Agents {
     /// global definition: what the user changed in it stays. The answer says if it is new.
     ///
     /// It is written at the first use and not at the first start of Kubiq, so an install that never
-    /// opens the page has no agent that reaches every project. It may start the definitions that
+    /// starts it has no agent that reaches every project. It may start the definitions that
     /// are tagged as workers.
     pub fn ensure_kubiq_definition(
         &self,
@@ -2118,7 +2116,7 @@ impl Agents {
             id: KUBIQ_DEFINITION.to_string(),
             description: Some(
                 "Coordinates the agents and the tasks of every open project. It runs on the \
-                 Kubiq agent page of the Dashboard."
+                 side panel of the Dashboard."
                     .to_string(),
             ),
             agent_type,

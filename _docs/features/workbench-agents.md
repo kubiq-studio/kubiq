@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The rail's Agents mode — a row of parallel columns, each a transcript and a composer over one live conversation, tabs that group agents into a column, the bench of agents no column is showing, the sidebar that lists every conversation the window holds, the three-dots menu over a live agent, and the New agent form all three surfaces raise.
 read_when: you are changing the agents screen — its columns, its tabs, what a tab drag means, the bench, the sidebar, a column's composer or footer, or the New agent form
-updated: 2026-12-28
+updated: 2026-12-29
 verified: 2026-12-26
 code_anchors: [crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/agents.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/state/new_agent.rs, crates/kubiq/src/app/new_agent.rs, crates/kubiq/src/ui/new_agent.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/conversation/lineage.rs, crates/kubiq/tests/conversation.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/agents/sidebar.rs, crates/kubiq/src/ui/agents/column.rs, crates/kubiq/src/state/status.rs, crates/kubiq/src/ui/work.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/tests/agents.rs, crates/kubiq/src/app/mission.rs]
 depends_on: [feat-workbench, tech-ui, feat-chat]
@@ -27,6 +27,10 @@ same agents rather than converse with them ([the Teams graphs](./workbench-teams
 in the dock's tab strip, over the strip with the counts. The list of agents at the left goes when the user
 switches to `Teams` and comes back on the return. A chat open at the right in `Teams` is not drawn here,
 because the columns are the conversations. [The workbench](./workbench.md) owns the rule for tabs.
+
+**`All Agents` is the same screen over each open project** (`D342`). It is the second tab of `All Teams`. Its
+columns are the window's own (`AppState::agents_window`), so those of each project stay as they are. The
+header of a column names the project. A column of one project names it only for a guest.
 
 **The hexagonal status mark is on every tab, and nowhere else (T-99/T-102).** It used to also sit
 beside the column's own title, a line above the lifecycle strip's own reading of the same fact —
@@ -109,7 +113,9 @@ as it is filled in has to be re-read after every answer.
 
 **A Project row comes first when the start is not about one project.** `NewAgentForm::pick_project`
 is set when the dialog opens while the rail mode is Control, or when the window has no active
-project. The row is a dropdown of the window's projects in rail order, each with its colour dot. It
+project. The row is a dropdown of the window's projects in rail order, each with its colour dot. **The first
+row is `Kubiq agent`**, above a separator (`D342`). It closes the dialog, shows the agent beside the Dashboard
+and starts it. The text typed as the initial prompt becomes its draft. A start that needs a tag has no such row. It
 opens on the active project, else the first one. Picking a project re-seeds the form for it — the
 last start, the definitions, the Resume history, and the skills and MCP servers of its catalog
 layer — and writes the pick into `AppState::new_agent_project`. `new_agent_target_project()` reads
@@ -434,6 +440,10 @@ Fork and the three toggles), and what puts the conversation away (Hide, Close). 
 position: a hairline that did not take a place in the list would slide every row below it onto the
 wrong verb.
 
+**The menu of the Kubiq agent has three more rows** (`D342`), above the last section. **Agent tasks** and **Agent
+wiki** open the board and the wiki that it writes for itself. **Edit its prompt…** opens its definition in
+Settings. A saved prompt applies at the next start.
+
 **Hide and Close are the two ends of the last section, and only one of them ends anything.** Hide
 closes the chat tab attached to this agent and nothing else — the conversation is the host's, keeps
 its harness and goes on taking turns, and the sidebar still lists it. It is the one row on the menu
@@ -670,6 +680,16 @@ to undo. The checkbox that switches it off is in application settings' Assistanc
 right-click Rename, or the same field on an attached chat tab — sends `Message::RenameConversation`
 (`tech/transport-contract.md`) and counts as named, so this naming pass never overwrites it.
 
+**The Kubiq agent is the first row of the sidebar** (`D342`), in each project and over the window. It works
+over each open project, so it is under no session. While it runs, its row is that of any agent, with the badge
+`Kubiq` in place of the identity once it has a title. A click opens it as a column. The project does not hold it, so the column has it as a guest
+(`AgentsView::guests`), and it leaves the column when its conversation ends. With no agent the row says
+`start`, `starting`, `stopped`, `in another window` or `failed`, and a click does the next step
+(`AppState::wake_kubiq_agent`). The tooltip of `failed` has the error.
+
+**Over the window the sidebar has a group for each project**: its colour, its name and the count of its
+agents. A click folds the group. There is no Missions section. A project with no agents is not in the list.
+
 **The sidebar lists every conversation this window holds, not what is on screen.** That is the point of it: a
 column is one conversation and there are only ever a few of them, so the list is the one place a
 whole project is visible at once, and a benched agent is in it, marked by a muted title, rather than gone. A session
@@ -878,7 +898,7 @@ out of a task now that the board's panel no longer offers the graph.
 `ui/agents/mod.rs` is the frame — the header strip, the row of columns and the drop strip at the end
 — and `column.rs` is one column, from its tab strip to its composer. `sidebar.rs` is the list, and it
 is no longer inside that frame: it is `PanelKind::AgentsExplorer`, the window's own left-region
-panel, drawn in Agents mode with a project and arranged, resized and put away like every other one.
+panel, drawn with a project in Agents, All Agents and All Teams, and arranged, resized and put away like every other one.
 
 `sidebar.rs`'s `agent_row` draws the title (muted if benched), identity, mission chip (if any), the
 status chip (`status.chip()` in the status's card colour), the hexagon status mark, and — for agents

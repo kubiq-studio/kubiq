@@ -11,9 +11,6 @@ impl AppState {
     /// into Control — where no `set_rail_mode` is ever called — still asks for a reading.
     pub fn set_stats_tab(&mut self, tab: StatsTab, cx: &mut Context<Self>) {
         self.stats.tab = tab;
-        if tab == StatsTab::Kubiq {
-            self.open_kubiq_agent(cx);
-        }
         self.poll_stats(cx);
         cx.notify();
     }
@@ -38,6 +35,10 @@ impl AppState {
                     }
                     this.bus.send(Message::ListStats);
                     this.ask_control_quotas(cx);
+                    // A panel that a saved arrangement brought back asks for its agent here.
+                    if this.holds_kind(&PanelKind::KubiqAgent, cx) {
+                        this.open_kubiq_agent(cx);
+                    }
                     true
                 });
                 if !matches!(asked, Ok(true)) {

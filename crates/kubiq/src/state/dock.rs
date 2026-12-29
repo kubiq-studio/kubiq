@@ -192,6 +192,8 @@ pub enum PanelKind {
     /// The agents screen's list: every session, every conversation in it, and what each is doing.
     /// Agents mode's side panel — the columns are the centre, and this is what fills them.
     AgentsExplorer,
+    /// The Kubiq agent, in the side panel of the Dashboard (`D342`).
+    KubiqAgent,
     /// One mission's side panel — the fast overview of §6.1, named by the anchor task the
     /// mission *is* (there is no `MissionId`, `kubiq_proto::mission` M1). Several may be open at
     /// once, and like a chat tab it is `Free`: a mission is read beside whatever the reader is
@@ -366,7 +368,10 @@ impl PanelKind {
             | PanelKind::DbJobs
             | PanelKind::StorePreview(_)
             | PanelKind::Help => PanelClass::Free,
-            PanelKind::Explorer | PanelKind::Task | PanelKind::AgentsExplorer => PanelClass::Edge,
+            PanelKind::Explorer
+            | PanelKind::Task
+            | PanelKind::AgentsExplorer
+            | PanelKind::KubiqAgent => PanelClass::Edge,
             PanelKind::Centre
             | PanelKind::Item(_)
             | PanelKind::DbSql(_)
@@ -404,9 +409,11 @@ impl PanelKind {
             | PanelKind::Outline
             | PanelKind::Tests
             | PanelKind::AgentsExplorer => Region::Left,
-            PanelKind::Chat(_) | PanelKind::Task | PanelKind::Mission(_) | PanelKind::Help => {
-                Region::Right
-            }
+            PanelKind::Chat(_)
+            | PanelKind::KubiqAgent
+            | PanelKind::Task
+            | PanelKind::Mission(_)
+            | PanelKind::Help => Region::Right,
             PanelKind::Centre
             | PanelKind::Item(_)
             | PanelKind::DbSql(_)
@@ -493,6 +500,7 @@ impl PanelKind {
             PanelKind::Work(_) => Self::WORK,
             PanelKind::Task => "kubiq.task",
             PanelKind::AgentsExplorer => "kubiq.agents.explorer",
+            PanelKind::KubiqAgent => "kubiq.agent",
             PanelKind::Help => "kubiq.help",
             PanelKind::Extension(_) => Self::EXTENSION,
         }
@@ -528,6 +536,7 @@ impl PanelKind {
             "kubiq.kb.explorer" | "kubiq.db.explorer" => Some(PanelKind::Explorer),
             "kubiq.task" => Some(PanelKind::Task),
             "kubiq.agents.explorer" => Some(PanelKind::AgentsExplorer),
+            "kubiq.agent" => Some(PanelKind::KubiqAgent),
             "kubiq.help" => Some(PanelKind::Help),
             _ => None,
         }
@@ -687,7 +696,12 @@ impl PanelKind {
                 at.has_project
                     && !matches!(
                         at.rail_mode,
-                        Some(RailMode::AGENTS | RailMode::CONTROL | RailMode::SINK)
+                        Some(
+                            RailMode::AGENTS
+                                | RailMode::AGENTS_ALL
+                                | RailMode::CONTROL
+                                | RailMode::SINK
+                        )
                     )
             }
             PanelKind::Terminal(_) => at.pane_on_screen,
@@ -746,8 +760,14 @@ impl PanelKind {
                 at.has_project && matches!(at.rail_mode, Some(RailMode::TASKS)) && at.file_open
             }
             PanelKind::AgentsExplorer => {
-                at.has_project && matches!(at.rail_mode, Some(RailMode::AGENTS))
+                at.has_project
+                    && at
+                        .rail_mode
+                        .is_some_and(|mode| mode.is_columns() || mode.spans_window())
             }
+            // The one conversation of the Dashboard. It is about no project of the user, so it needs
+            // none (`D342`).
+            PanelKind::KubiqAgent => matches!(at.rail_mode, Some(RailMode::CONTROL)),
             // No clause at all: help is about the application, so it is drawn wherever the reader
             // opened it — including in a window with no project, which is one of the places a
             // reader most needs it.
@@ -827,6 +847,7 @@ impl PanelKind {
                     | PanelKind::Work(_)
                     | PanelKind::Task
                     | PanelKind::AgentsExplorer
+                    | PanelKind::KubiqAgent
             )
     }
 
@@ -867,6 +888,7 @@ impl PanelKind {
                 | PanelKind::GitHistory
                 | PanelKind::GitDiff
                 | PanelKind::Help
+                | PanelKind::KubiqAgent
                 | PanelKind::Extension(_)
         )
     }

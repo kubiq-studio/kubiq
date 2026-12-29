@@ -2679,6 +2679,13 @@ pub fn project_dots(rows: &[(String, Option<ProjectId>)], cx: &App) -> Vec<Optio
         .collect()
 }
 
+/// What a row of the **Project** list starts: the Kubiq agent, or an agent in a project.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StartIn {
+    Kubiq,
+    Project(ProjectId),
+}
+
 /// The **Project** row of the start dialog. A pick opens the form again for that project — see
 /// [`AppState::pick_new_agent_project`].
 fn project_row(
@@ -2688,13 +2695,34 @@ fn project_row(
     window: &Window,
     cx: &App,
 ) -> AnyElement {
-    let rows = project_rows(app, cx);
+    // The Kubiq agent is first, because it belongs to no project (`D342`). A start that needs a tag
+    // cannot be it.
+    let mut rows: Vec<(String, Option<StartIn>)> = Vec::new();
+    if form.tag_filter.is_empty() {
+        rows.push(("Kubiq agent".to_string(), Some(StartIn::Kubiq)));
+    }
+    let projects = project_rows(app, cx);
+    if !rows.is_empty() && !projects.is_empty() {
+        rows.push((String::new(), None));
+    }
+    rows.extend(
+        projects
+            .into_iter()
+            .map(|(name, id)| (name, id.map(StartIn::Project))),
+    );
     // The dots go with the rows the picker draws, which the filter field narrows.
     let needle = app.picker_search.read(cx).value().trim().to_lowercase();
     let shown = match form.open == Some(OpenList::Project) && !needle.is_empty() {
         true => filtered_rows(rows.clone(), &needle),
         false => rows.clone(),
     };
+    let shown: Vec<(String, Option<ProjectId>)> = shown
+        .into_iter()
+        .map(|(name, at)| match at {
+            Some(StartIn::Project(id)) => (name, Some(id)),
+            _ => (name, None),
+        })
+        .collect();
     let dots = project_dots(&shown, cx);
     let picker = picker_of(
         app,
@@ -2703,18 +2731,22 @@ fn project_row(
         "new-agent-project",
         "choose a project",
         rows,
-        app.new_agent_project,
+        app.new_agent_project.map(StartIn::Project),
         OpenList::Project,
         true,
         window,
         cx,
-        |this, project, window, cx| this.pick_new_agent_project(project, window, cx),
+        |this, at, window, cx| match at {
+            StartIn::Kubiq => this.pick_new_agent_kubiq(cx),
+            StartIn::Project(project) => this.pick_new_agent_project(project, window, cx),
+        },
     )
     .dots(dots);
     hint_row(
         "new-agent-project-hint",
         "Project",
-        "The project the agent starts in. Its saved agents and its last start fill the rest of \
+        "The project the agent starts in. The Kubiq agent is over every open project, and it opens \
+         on the Dashboard. The saved agents of a project and its last start fill the rest of \
          the form.",
         div()
             .flex_none()

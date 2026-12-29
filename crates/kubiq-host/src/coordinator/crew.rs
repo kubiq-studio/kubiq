@@ -916,7 +916,7 @@ impl Coordinator {
         Ok(agent)
     }
 
-    /// Answer the page of the Kubiq agent (`D329`).
+    /// Answer the panel of the Kubiq agent (`D329`).
     pub(super) fn open_kubiq_agent(&mut self, client: ClientId, start: bool) {
         let (project_id, error) = match self.projects.system() {
             Ok((project, replies)) => {

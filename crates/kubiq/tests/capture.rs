@@ -4039,3 +4039,69 @@ fn harnesses_capture() {
         }
     }
 }
+
+/// The Kubiq agent beside the Dashboard, first in the explorer of a project, and over every project
+/// in All Teams and All Agents (`D342`), with its menu and its row in the New Agent dialog.
+#[test]
+#[ignore]
+fn kubiq_agent_capture() {
+    let mut fx = open();
+    seed(&mut fx);
+    seed_dashboard(&mut fx);
+    fx.theme(ThemeId::DARK);
+    fx.mode(RailMode::AGENTS);
+    fx.shot("kubiq-agent-explorer-start");
+    update(&mut fx, |s, _, cx| s.show_kubiq_agent(cx));
+
+    let mut project = snapshot();
+    project.record.id = ProjectId::generate();
+    project.record.name = "Kubiq".to_string();
+    project.record.system = true;
+    let system = project.record.id;
+    fx.send(Message::ProjectAdded { project });
+    let answer = || Message::KubiqAgent {
+        project_id: Some(system),
+        error: None,
+    };
+    fx.send(answer());
+    fx.shot("kubiq-agent-panel-start");
+
+    update(&mut fx, |s, _, cx| s.start_kubiq_agent(cx));
+    let mut found = None;
+    let state = fx.state.clone();
+    state.read_with(&fx.cx, |s, cx| {
+        let work = s.work(cx).expect("seeded");
+        found = Some((work.sessions[0].clone(), work.agents[0].clone()));
+    });
+    let (mut session, mut agent) = found.expect("seeded");
+    session.id = SessionId::generate();
+    agent.id = AgentId::generate();
+    agent.session = session.id;
+    agent.parent = None;
+    agent.name = "Kubiq".to_string();
+    agent.title = None;
+    agent.definition = Some(kubiq_proto::messages::KUBIQ_DEFINITION.to_string());
+    fx.send(Message::ConversationStarted {
+        project_id: system,
+        agent: Box::new(agent),
+        session,
+        accepts_input: true,
+    });
+    fx.send(answer());
+    fx.shot("kubiq-agent-panel");
+
+    for (mode, name) in [
+        (RailMode::AGENTS, "explorer"),
+        (RailMode::TEAMS_ALL, "all-teams"),
+        (RailMode::AGENTS_ALL, "all-agents"),
+    ] {
+        fx.mode(mode);
+        fx.shot(&format!("kubiq-agent-{name}"));
+    }
+    fx.mode(RailMode::CONTROL);
+    update(&mut fx, |s, window, cx| {
+        s.open_new_agent(Default::default(), window, cx);
+        s.toggle_new_agent_list(kubiq::state::new_agent::OpenList::Project, window, cx);
+    });
+    fx.shot("kubiq-agent-new-agent");
+}

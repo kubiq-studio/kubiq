@@ -13,6 +13,7 @@ use kubiq_proto::work::{AgentId, WorkAgent};
 
 use super::ConversationView;
 use crate::app::AppState;
+use crate::state::RailMode;
 use crate::state::work::format_tokens;
 use crate::theme;
 use crate::ui::kit::{ContextItem, KubiqIcon, elided_with, ghost_button, mono};
@@ -34,6 +35,10 @@ pub enum LineageVerb {
     Background(bool),
     Revoke,
     StopFamily,
+    /// Go to the board or the wiki that the Kubiq agent writes for itself.
+    KubiqPlace(RailMode),
+    /// Open the definition of the Kubiq agent, which has its prompt.
+    KubiqPrompt,
 }
 
 /// One row that the menu of an agent gets from its lineage. A row with no verb is a line to read.
@@ -59,6 +64,21 @@ impl LineageRow {
             None => item.disabled(),
         }
     }
+}
+
+/// The rows that only the Kubiq agent has (`D342`).
+pub fn kubiq_rows() -> Vec<LineageRow> {
+    let row = |label: &str, verb| LineageRow {
+        label: label.to_string(),
+        detail: None,
+        verb,
+    };
+    vec![
+        row("", None),
+        row("Agent tasks", Some(LineageVerb::KubiqPlace(RailMode::TASKS))),
+        row("Agent wiki", Some(LineageVerb::KubiqPlace(RailMode::KB))),
+        row("Edit its prompt\u{2026}", Some(LineageVerb::KubiqPrompt)),
+    ]
 }
 
 /// The rows, under a rule of their own: take over or give back, then each approval that still has
@@ -167,6 +187,10 @@ pub(super) fn run(
         }
         Some(LineageVerb::Revoke) => app.revoke_agent_leases(agent, cx),
         Some(LineageVerb::StopFamily) => app.stop_agent_family(agent, cx),
+        Some(LineageVerb::KubiqPlace(mode)) => {
+            app.show_kubiq_place(mode, cx);
+        }
+        Some(LineageVerb::KubiqPrompt) => app.edit_kubiq_prompt(cx),
         None => {}
     }
 }

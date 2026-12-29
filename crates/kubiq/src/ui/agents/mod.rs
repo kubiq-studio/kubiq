@@ -54,17 +54,20 @@ use crate::ui::{handler, indexed};
 pub struct DraggedTab(pub kubiq_proto::work::AgentId);
 
 pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> impl IntoElement {
-    // The screen is a view of one project's work, and the shell keeps a window with no project off
+    // The screen is a view of open projects, and the shell keeps a window with no project off
     // it entirely — so there is nothing here to draw rather than an empty row to explain.
-    let (Some(work), Some(agents)) = (app.work(cx), app.agents(cx)) else {
+    let (Some(work), Some(agents)) = (app.agents_work(cx), app.agents(cx)) else {
         return div().into_any_element();
     };
 
     let field = if agents.columns.is_empty() {
         // Every agent on the bench. The page says which control puts one back rather than leaving
         // an empty row that reads as a project with nothing running.
-        let note = if agents.live_agents(work).is_empty() {
-            "Nothing is running in this project yet."
+        let note = if agents.live_agents(&work).is_empty() {
+            match app.workbench.rail_mode.spans_window() {
+                true => "Nothing is running in the open projects yet.",
+                false => "Nothing is running in this project yet.",
+            }
         } else {
             "Every agent is on the bench. Pick one in the list to open a column."
         };

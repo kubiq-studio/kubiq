@@ -11,6 +11,7 @@
 //!
 //! Every mutator ends in `cx.notify()`. One that forgets is a panel that stops updating.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -65,7 +66,7 @@ use crate::state::sink::{
     ColourField, DroneField, ProjectNav, SettingsMenu, SettingsNav, SinkDoc, SinkModal,
     SinkSection, SinkState,
 };
-use crate::state::stats::{KubiqPage, StatsState, StatsTab};
+use crate::state::stats::{StatsState, StatsTab};
 use crate::state::teams::{
     TeamsHeld, TeamsInspectorTab, TeamsSelection, TeamsSpan, TeamsView, live_work, window_work,
 };
@@ -212,7 +213,7 @@ gpui::actions!(
         // Focus mode for the chat panel holding the keyboard — see `AppState::toggle_chat_focus`.
         ToggleChatFocus,
         // The two ways to start work, from anywhere in the window — the Control screen's header
-        // draws their keycaps. See `AppState::open_new_agent_direct` and `open_new_mission`.
+        // shows their keys in its tooltips. See `AppState::open_new_agent_direct` and `open_new_mission`.
         StartNewAgent,
         StartNewMission,
         // The Nth project the rail's badges show, `cmd-1`..`cmd-9` — see
@@ -773,6 +774,9 @@ pub struct AppState {
     /// loses it, and every write the screen makes — a hand-over, a selection, the composer's send
     /// — needs it. Rebuilt each frame by `settle_teams`, write-if-changed.
     pub teams_owner: HashMap<AgentId, ProjectId>,
+    /// The columns of `AGENTS_ALL`, and the folds of the agents explorer in the two modes that span
+    /// the window — the window's own beside the per-project ones in [`OpenProject::agents`].
+    pub agents_window: AgentsView,
 
     /// The window's session — the grouping every workspace it spawns belongs to.
     session: SessionId,
@@ -1721,6 +1725,7 @@ mod kb;
 mod kubiq_agent;
 mod mark;
 mod mission;
+pub use kubiq_agent::KubiqStatus;
 pub use mission::OpenMissionRow;
 mod exec;
 mod nav;

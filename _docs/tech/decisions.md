@@ -7432,9 +7432,9 @@ name another mode of its group there.
 - **The tabs are the dock's tabs.** They take the place of the centre panel's one tab. A second row of tabs
   under it said the same name twice.
 - **The entry opens the tab it was left on**, for each project (`ViewPrefs::rail_tabs`).
-- **The two tiles in the Modes setting stay.** With one mode hidden there are no tabs. With both hidden there
+- **The two tiles in the Modes setting stay** (until `D342`). With one mode hidden there are no tabs. With both hidden there
   is no entry. No saved preference changes its meaning.
-- **`All Teams` keeps its own entry.** It is about every project of the window, not about one.
+- **`All Teams` keeps its own entry**, which has two tabs since `D342`. It is about every project of the window, not about one.
 
 **Why:** the two screens show the same agents, and a user goes from one to the other all the time. One mode
 with a switch inside was the other choice. It needs a second key for the layout, the links and the help page,
@@ -7661,7 +7661,7 @@ A conversation belongs to a project, and the agent over every project belongs to
   counts need no exception. What counts agents reads `AppState::held_projects`.
 - **The definition is an ordinary global one**, `Kubiq`, written at the first start. What the user changes in it stays.
   It gets the ids of the worker definitions as its `delegates`, because an empty list lets it start nobody.
-- **Its chat is a page of the Dashboard** with a composer slot of its own. The first chat tab of the system project
+- **Its chat is a page of the Dashboard** (a side panel since `D342`) with a composer slot of its own. The first chat tab of the system project
   holds the conversation, so a restart brings it back as any chat. A link to the project goes to the page.
 - **One window has it at a time**, as with each project.
 
@@ -7773,7 +7773,7 @@ and an ask that comes during it gets no answer, because git can be slow on a lar
 
 ### D336 — The window points at the system project for its board and its wiki only
 
-**Its tasks** and **Its wiki** on the page of the Kubiq agent open the normal screens. `WindowSlot::on_system` makes the
+**Agent tasks** and **Agent wiki** on the page of the Kubiq agent open the normal screens. `WindowSlot::on_system` makes the
 system project the active one, and `WindowSlot::active` keeps the project of the user. Each other mode goes back to it
 first (`AppState::leave_kubiq_project`).
 
@@ -7902,6 +7902,31 @@ interface, because the interface reads no file of a space.
 **Cost:** a defect of QuickJS or NSH is a defect of the interface process. NSH is young and each version can
 change, and a bump of NSH also changes the interpreter of the spaces. A bump needs a new vendored copy. A space with a view does not run on a stock build. The
 binary of a Fast build is larger.
+
+### D342 — Teams is always there with Agents, and the Kubiq agent is an agent like the others
+
+This changes `D316` and `D329`.
+
+- **Teams has no switch of its own.** A mode that is a tab (`RailModeSpec::tab_of`) follows the switch of its
+  entry. The Modes setting has one tile for each entry. A project that had hidden only one of the two reads as
+  its choice for `Agents`.
+- **`All Teams` has the same two tabs**, and the graph is the first one. `All Agents` (`RailMode::AGENTS_ALL`)
+  has the columns over each open project. Its arrangement is `AppState::agents_window`, beside `teams_window`.
+- **The agents explorer is beside both.** Over the window it groups the agents by project, with the name.
+- **The Kubiq agent is the first row of the explorer**, in each project too. It stays in the system project. A
+  column of another project shows it as a guest (`AgentsView::guests`), and the project does not hold it.
+- **Its chat is a side panel of the Dashboard** (`PanelKind::KubiqAgent`) and not a page. The links to its
+  board and its wiki are in its menu.
+- **The user edits its prompt in its definition.** The menu opens the form that each definition has. The
+  prompt applies at the next start, as with each definition.
+- **A click starts it from any place** (`AppState::wake_kubiq_agent`). The window can lack the system project.
+  Then the start waits for the preferences of that project, because they can name a chat that comes back.
+
+**Why:** the two screens show the same agents, so one switch is enough. A page of the Dashboard for one agent
+was one more place to look for an agent.
+
+**Cost:** the system project has no other view, so the explorer cannot say before the first click whether an
+agent of an earlier run comes back.
 
 ## Related docs
 

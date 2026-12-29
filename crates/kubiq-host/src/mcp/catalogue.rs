@@ -236,7 +236,7 @@ const ADD_TODO: ToolSpec = ToolSpec {
     schema: r#"{
         "type": "object",
         "properties": {
-            "task_id": {"type": "string"},
+            "task_id": {"type": "string", "description": "The task's id, or its key (e.g. T-166)."},
             "title": {"type": "string"}
         },
         "required": ["task_id", "title"]
@@ -248,7 +248,7 @@ const UPDATE_TODO: ToolSpec = ToolSpec {
     schema: r#"{
         "type": "object",
         "properties": {
-            "task_id": {"type": "string"},
+            "task_id": {"type": "string", "description": "The task's id, or its key (e.g. T-166)."},
             "todo_id": {"type": "string"},
             "title": {"type": "string"},
             "done": {"type": "boolean"}
@@ -319,7 +319,7 @@ const DELETE_TODO: ToolSpec = ToolSpec {
     schema: r#"{
         "type": "object",
         "properties": {
-            "task_id": {"type": "string"},
+            "task_id": {"type": "string", "description": "The task's id, or its key (e.g. T-166)."},
             "todo_id": {"type": "string"}
         },
         "required": ["task_id", "todo_id"]
@@ -1369,7 +1369,7 @@ pub const SERVERS: &[ServerSpec] = &[
                         },
                         "parent": {
                             "type": "string",
-                            "description": "The mission task this one is a child of, by id. Only a task with level mission may be a parent."
+                            "description": "The mission task this one is a child of, by id or key. Only a task with level mission may be a parent."
                         },
                         "complexity": {
                             "type": "string",
@@ -1407,12 +1407,12 @@ pub const SERVERS: &[ServerSpec] = &[
                         "references": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "Other task ids this one is related to — untyped and symmetric, unlike prerequisites. Shows as a chip list linking to the other card."
+                            "description": "Other tasks this one is related to, each by id or key — untyped and symmetric, unlike prerequisites. Shows as a chip list linking to the other card."
                         },
                         "prerequisites": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "Task ids this one waits on. It is not ready until every one of them is in review or done. A self, cross-project or cyclic prerequisite is refused."
+                            "description": "Tasks this one waits on, each by id or key. It is not ready until every one of them is in review or done. A self, cross-project or cyclic prerequisite is refused."
                         }
                     },
                     "required": ["title"]
@@ -1424,7 +1424,7 @@ pub const SERVERS: &[ServerSpec] = &[
                 schema: r#"{
                     "type": "object",
                     "properties": {
-                        "task_id": {"type": "string"},
+                        "task_id": {"type": "string", "description": "The task's id, or its key (e.g. T-166)."},
                         "title": {"type": "string"},
                         "description": {"type": "string"},
                         "status": {
@@ -1445,7 +1445,7 @@ pub const SERVERS: &[ServerSpec] = &[
                         },
                         "parent": {
                             "type": "string",
-                            "description": "The mission task this one is a child of, by id. Only a task with level mission may be a parent. Omit or null to leave it alone; an empty string clears it."
+                            "description": "The mission task this one is a child of, by id or key. Only a task with level mission may be a parent. Omit or null to leave it alone; an empty string clears it."
                         },
                         "complexity": {
                             "type": "string",
@@ -1483,12 +1483,12 @@ pub const SERVERS: &[ServerSpec] = &[
                         "references": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "The full reference set, replaced — untyped and symmetric, unlike prerequisites. Omit or null to leave them alone; [] clears them."
+                            "description": "The full reference set, replaced, each task by id or key — untyped and symmetric, unlike prerequisites. Omit or null to leave them alone; [] clears them."
                         },
                         "prerequisites": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "The full prerequisite set, replaced — send every task id this one should wait on. Omit or null to leave them alone; [] clears them. A self, cross-project or cyclic prerequisite is refused."
+                            "description": "The full prerequisite set, replaced — send every task this one should wait on, by id or key. Omit or null to leave them alone; [] clears them. A self, cross-project or cyclic prerequisite is refused."
                         }
                     },
                     "required": ["task_id"]
@@ -1500,7 +1500,7 @@ pub const SERVERS: &[ServerSpec] = &[
                 schema: r#"{
                     "type": "object",
                     "properties": {
-                        "task_id": {"type": "string"}
+                        "task_id": {"type": "string", "description": "The task's id, or its key (e.g. T-166)."}
                     },
                     "required": ["task_id"]
                 }"#,
@@ -1514,7 +1514,7 @@ pub const SERVERS: &[ServerSpec] = &[
                 schema: r#"{
                     "type": "object",
                     "properties": {
-                        "task_id": {"type": "string", "description": "The task's id, or its key (e.g. T-166) if it has one."}
+                        "task_id": {"type": "string", "description": "The task's id, or its key (e.g. T-166)."}
                     },
                     "required": ["task_id"]
                 }"#,
@@ -1525,7 +1525,7 @@ pub const SERVERS: &[ServerSpec] = &[
                 schema: r#"{
                     "type": "object",
                     "properties": {
-                        "task_id": {"type": "string"},
+                        "task_id": {"type": "string", "description": "The task's id, or its key (e.g. T-166)."},
                         "text": {"type": "string"}
                     },
                     "required": ["task_id", "text"]
@@ -1583,7 +1583,7 @@ pub const SERVERS: &[ServerSpec] = &[
                 schema: r#"{
                     "type": "object",
                     "properties": {
-                        "task_id": {"type": "string", "description": "The task's id, or its key (e.g. T-166) if it has one."}
+                        "task_id": {"type": "string", "description": "The task's id, or its key (e.g. T-166)."}
                     },
                     "required": ["task_id"]
                 }"#,
@@ -1594,7 +1594,7 @@ pub const SERVERS: &[ServerSpec] = &[
                 schema: r#"{
                     "type": "object",
                     "properties": {
-                        "task_id": {"type": "string"},
+                        "task_id": {"type": "string", "description": "The task's id, or its key (e.g. T-166)."},
                         "status": {
                             "type": "string",
                             "enum": ["backlog", "ready", "blocked", "in progress", "in review", "done", "abandoned"]
@@ -1609,7 +1609,7 @@ pub const SERVERS: &[ServerSpec] = &[
                 schema: r#"{
                     "type": "object",
                     "properties": {
-                        "task_id": {"type": "string"},
+                        "task_id": {"type": "string", "description": "The task's id, or its key (e.g. T-166)."},
                         "text": {"type": "string"}
                     },
                     "required": ["task_id", "text"]
@@ -1621,7 +1621,7 @@ pub const SERVERS: &[ServerSpec] = &[
                 schema: r#"{
                     "type": "object",
                     "properties": {
-                        "task_id": {"type": "string", "description": "The review task you were given (or the mission, for the final review)."},
+                        "task_id": {"type": "string", "description": "The review task you were given (or the mission, for the final review): its id or its key."},
                         "verdict": {"type": "string", "enum": ["pass", "fail"]},
                         "findings": {"type": "string", "description": "What you found. Required for a fail; what to fix, specifically."}
                     },

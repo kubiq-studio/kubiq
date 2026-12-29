@@ -2044,6 +2044,7 @@ impl AppState {
             task_workspace: None,
             teams_window: TeamsView::over_window(),
             teams_owner: HashMap::new(),
+            agents_window: Default::default(),
             session: SessionId::generate(),
             bus,
             terminals: HashMap::new(),

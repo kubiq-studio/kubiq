@@ -36,6 +36,7 @@ fn every_kind() -> Vec<PanelKind> {
         PanelKind::ApiRequest("api:01J0:users/list.yml".to_string()),
         PanelKind::Task,
         PanelKind::AgentsExplorer,
+        PanelKind::KubiqAgent,
     ]
 }
 
@@ -54,6 +55,7 @@ fn an_edge_panel_lives_on_a_border_and_nowhere_else() {
         PanelKind::Explorer,
         PanelKind::Task,
         PanelKind::AgentsExplorer,
+        PanelKind::KubiqAgent,
     ] {
         assert!(kind.class().allows(Region::Left), "{kind:?} in the left");
         assert!(kind.class().allows(Region::Right), "{kind:?} in the right");
@@ -323,6 +325,7 @@ fn a_pane_a_file_a_chat_tab_and_the_console_close_and_nothing_else_does() {
                 | PanelKind::GitChanges
                 | PanelKind::GitHistory
                 | PanelKind::GitDiff
+                | PanelKind::KubiqAgent
         ) || kind.pane().is_some()
             || kind.tab_key().is_some()
             || kind.kb_key().is_some()
@@ -565,9 +568,26 @@ fn a_mode_s_own_panels_say_so() {
                 | PanelKind::ApiRequest(_)
                 | PanelKind::Task
                 | PanelKind::AgentsExplorer
+                | PanelKind::KubiqAgent
         );
         assert_eq!(kind.is_mode_owned(), owned, "{kind:?}");
     }
+}
+
+/// The Kubiq agent is beside the Dashboard and in no other mode, and it needs no project (`D342`).
+#[test]
+fn the_kubiq_agent_is_a_side_panel_of_the_dashboard() {
+    let kind = PanelKind::KubiqAgent;
+    assert_eq!(kind.home(), Region::Right);
+    assert!(kind.closable());
+    assert_eq!(PanelKind::from_name(kind.name()), Some(kind.clone()));
+    let at = |mode| Visibility {
+        rail_mode: Some(mode),
+        ..nothing()
+    };
+    assert!(kind.is_drawn(at(RailMode::CONTROL)));
+    assert!(!kind.is_drawn(at(RailMode::IDE)));
+    assert!(!kind.is_drawn(at(RailMode::AGENTS)));
 }
 
 /// **In IDE mode the open files are the centre.** A file panel is drawn while its tab is open, and

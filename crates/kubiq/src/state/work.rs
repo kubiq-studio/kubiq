@@ -21,6 +21,7 @@ use kubiq_proto::work::{
 };
 
 /// The sessions, agents and tasks of one project, and whether the host has answered yet.
+#[derive(Clone)]
 pub struct WorkProjection {
     pub sessions: Vec<WorkSession>,
     pub agents: Vec<WorkAgent>,

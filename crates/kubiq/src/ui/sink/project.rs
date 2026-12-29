@@ -1639,7 +1639,8 @@ pub(crate) fn modes_block(
             Some(ProjectSettingsMode::Create { .. })
         );
     let modes: Vec<(RailMode, bool)> = RailMode::every()
-        .filter(|mode| mode.spec().is_some() && mode.is_app() == app_scope)
+        // A tab of another mode has no switch of its own (`D342`).
+        .filter(|mode| mode.entry() == *mode && mode.is_app() == app_scope)
         .map(|mode| {
             let on = if creating {
                 app.create_mode_enabled(mode, cx)

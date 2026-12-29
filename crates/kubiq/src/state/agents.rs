@@ -182,6 +182,10 @@ pub struct AgentsView {
     ///
     /// [`Conversation`]: super::conversation::Conversation
     pub live: Vec<AgentId>,
+    /// The agents of another project that a column of this one may show. The Kubiq agent is the one
+    /// there is (`D342`): it works over every project, so every project can talk to it. The
+    /// project's own work does not name them, so [`Self::prune`] keeps them by this list.
+    pub guests: Vec<AgentId>,
     /// Whether the screen has laid itself out from the work yet. The first `WorkList` arranges the
     /// columns once; every later one only prunes, because an arrangement the user has changed is
     /// not something an arriving record may undo.
@@ -200,6 +204,7 @@ impl Default for AgentsView {
             drafts: vec![String::new(); COMPOSER_SLOTS],
             dragging: None,
             live: Vec::new(),
+            guests: Vec::new(),
             arranged: false,
         }
     }
@@ -396,15 +401,40 @@ impl AgentsView {
         let mut live = std::mem::take(&mut self.live);
         live.retain(|id| work.agent(*id).is_some());
         for column in &mut self.columns {
-            column
-                .tabs
-                .retain(|id| work.agent(*id).is_some() && live.contains(id));
+            column.tabs.retain(|id| {
+                self.guests.contains(id) || (work.agent(*id).is_some() && live.contains(id))
+            });
             column.active = column.active.min(column.tabs.len().saturating_sub(1));
         }
         self.live = live;
         self.columns.retain(|column| !column.tabs.is_empty());
         self.clamp_focus();
         before != self.on_the_field() + self.columns.len()
+    }
+
+    /// Bring an agent of another project to the front, as [`Self::reveal`] does for one of this
+    /// project.
+    pub fn reveal_guest(&mut self, agent: AgentId) -> bool {
+        if !self.guests.contains(&agent) {
+            self.guests.push(agent);
+        }
+        self.reveal(agent)
+    }
+
+    /// Keep only the guests in `held`, and take the others off the columns. Answers whether one
+    /// went.
+    pub fn keep_guests(&mut self, held: &std::collections::HashSet<AgentId>) -> bool {
+        let gone: Vec<AgentId> = self
+            .guests
+            .iter()
+            .copied()
+            .filter(|id| !held.contains(id))
+            .collect();
+        for agent in &gone {
+            self.bench(*agent);
+        }
+        self.guests.retain(|id| held.contains(id));
+        !gone.is_empty()
     }
 
     /// Bring an agent to the front: the tab of whatever column holds it, or a column of its own.

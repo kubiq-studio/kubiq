@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The rail's graph mode — `Teams`, over a project or the whole window, drawing its cards' conversations in the dock — the five arrangements the canvas computes for itself, the hexagonal status mark, the filters, the drag model and the tasks drawer.
 read_when: you are changing the Teams screen — its graph, how it arranges itself, a card or a delegate row, the span, the filters or the tasks drawer
-updated: 2026-12-28
+updated: 2026-12-29
 verified: 2026-12-28
 code_anchors: [crates/kubiq/src/app/teams.rs, crates/kubiq/src/app/teams_span.rs, crates/kubiq/src/state/teams.rs, crates/kubiq/src/ui/teams/mod.rs, crates/kubiq/src/ui/teams/graph.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/src/ui/teams/tasks.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/tests/teams.rs, crates/kubiq/tests/teams_view.rs, crates/kubiq/src/state/layout.rs, crates/kubiq/src/state/shapes.rs, crates/kubiq/src/state/pack.rs, crates/kubiq/src/state/route.rs, crates/kubiq/src/ui/sink/teamsim.rs, crates/kubiq/src/state/teamsim.rs]
 depends_on: [feat-workbench, tech-ui]
@@ -19,7 +19,7 @@ review_cycle: monthly
 The graph mode is where the user *arranges* the agents rather than talks to them: a canvas of
 cards on a dotted ground, one per agent, fenced into the task each serves, with a tasks drawer
 underneath. `Teams` and `All Teams` are the same screen over two spans. `Teams` is a tab of the `Agents` rail
-entry (`D316`), and `All Teams` has an entry of its own. The columns that hold the conversations are [Agents mode](./workbench-agents.md).
+entry (`D316`), and `All Teams` has an entry of its own, whose second tab is `All Agents` (`D342`). The columns that hold the conversations are [Agents mode](./workbench-agents.md).
 
 ## Behaviour
 
@@ -53,6 +53,9 @@ which, and one colour repeated over every card is not a distinction. **The rail 
 are the window's answer to which project the other modes are about, and a span set on one screen
 does not rewrite them: the active project keeps its filled badge, and the cross-project canvas is a
 wider view *from* that project rather than a window with no project.
+
+**`All Teams` has the agents explorer at the left** (`D342`). It groups the agents by project, under the name
+of each project. A click on an agent selects its card. [Agents mode](./workbench-agents.md) owns the list.
 
 **A card says how its agent stands to the other agents** (`D326`). The marks are an icon and words, in
 the muted colour, because the colours on a card say the activity. `Background` is an agent that works

@@ -3,7 +3,7 @@ id: teams-overview
 title: The Teams screen
 summary: Teams mode — a canvas with one card per working agent, over one project or over every project.
 keywords: [teams, graph, canvas, cards, delegates, all teams, arrange, zoom, orchestration]
-context: [rail.teams, rail.teamsall]
+context: [rail.teams, rail.teamsall, rail.agentsall]
 order: 10
 status: current
 related: [teams-inspector, agents-starting, tasks-overview]
@@ -11,7 +11,9 @@ related: [teams-inspector, agents-starting, tasks-overview]
 
 **Teams** is a tab beside **Agents**: pick **Agents** on the rail, then **Teams** at the top. It draws the agents running in the open project as cards on a canvas, with a
 dashed outline around the cards that serve the same task. **All Teams** is the same screen over every
-project the window holds, each project's cards and outlines in its own colour. Use it to see who is
+project the window holds, each project's cards and outlines in its own colour. It has two tabs too:
+**All Teams**, the canvas, and **All Agents**, the same agents as columns. The list at the left of both groups
+the agents under the name of their project. Use it to see who is
 doing what, and to hand an agent to another task by moving its card. Only agents that are running
 appear; a project with none says **No agent is running in this project.**
 

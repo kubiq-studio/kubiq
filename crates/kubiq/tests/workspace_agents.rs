@@ -15,7 +15,7 @@ use std::time::Duration;
 use chrono::Utc;
 use gpui::{AppContext as _, Entity, TestAppContext, WindowHandle};
 use gpui_component::Root;
-use kubiq::app::{AppState, BusHub};
+use kubiq::app::{AppState, BusHub, KubiqStatus};
 use kubiq::state::WindowRegistry;
 use kubiq::state::agents::workspace_groups;
 use kubiq::state::new_agent::{Target, WorkspacePick};
@@ -23,7 +23,7 @@ use kubiq_proto::bus::{self, FromClient, To};
 use kubiq_proto::git::{GitHead, RepoOverview};
 use kubiq_proto::ids::{ProjectId, SessionId, TaskId};
 use kubiq_proto::messages::{AgentTypeInfo, Message};
-use kubiq_proto::projects::{ProjectHealth, ProjectRecord, ProjectSnapshot};
+use kubiq_proto::projects::{ProjectHealth, ProjectRecord, ProjectSnapshot, Scope};
 use kubiq_proto::work::{Activity, AgentId, WorkAgent, WorkSession};
 use kubiq_proto::workspace::{
     BranchSpec, NewWorkspace, WorkspaceBinding, WorkspaceOrigin, WorkspaceRecord, WorkspaceRefusal,
@@ -654,11 +654,11 @@ fn the_sidebar_groups_by_workspace_once_a_linked_one_has_agents() {
     assert_eq!(groups[2].binding, Some(WorkspaceBinding::Task(task)));
 }
 
-/// The Kubiq agent has a page on the Dashboard and a project that no list shows (`D329`).
+/// The Kubiq agent is beside the Dashboard, in a project that no list shows (`D329`, `D342`).
 #[gpui::test]
-fn the_kubiq_agent_lives_on_its_page_and_in_no_list(cx: &mut TestAppContext) {
+fn the_kubiq_agent_lives_beside_the_dashboard_and_in_no_list(cx: &mut TestAppContext) {
     use kubiq::state::RailMode;
-    use kubiq::state::stats::StatsTab;
+    use kubiq::state::dock::PanelKind;
     let fixture = Fixture::open(cx);
     fixture.said();
     let asked = |said: Vec<Message>| {
@@ -735,7 +735,7 @@ fn the_kubiq_agent_lives_on_its_page_and_in_no_list(cx: &mut TestAppContext) {
     };
     let agent = AgentId::generate();
     tell(cx, started(an_agent(agent, &session), &session));
-    // An agent that it starts at home does not take the page.
+    // An agent that it starts at home does not take its place.
     let mut child = an_agent(AgentId::generate(), &session);
     child.parent = Some(agent);
     tell(cx, started(child, &session));
@@ -744,21 +744,21 @@ fn the_kubiq_agent_lives_on_its_page_and_in_no_list(cx: &mut TestAppContext) {
         assert_eq!(
             state.agent_for_slot(kubiq::state::agents::KUBIQ_SLOT, cx),
             Some(agent),
-            "the composer of the page sends to it"
+            "the composer of the panel sends to it"
         );
     });
 
-    // A link to the project goes to the page, and the window still shows its own project.
+    // A link to the project goes to the panel, and the window still shows its own project.
     let before = fixture.state.read_with(cx, |state, cx| state.project(cx));
     fixture.state.update(cx, |state, cx| {
-        state.set_stats_tab(StatsTab::Overview, cx);
         state.set_rail_mode(RailMode::IDE, cx);
         state.activate_project(system, cx);
     });
     cx.run_until_parked();
     fixture.state.read_with(cx, |state, cx| {
         assert_eq!(state.workbench.rail_mode, RailMode::CONTROL);
-        assert_eq!(state.stats.tab, StatsTab::Kubiq);
+        assert!(state.holds_panel(&PanelKind::KubiqAgent));
+        assert!(state.in_kubiq_panel(agent, cx));
         assert_eq!(state.project(cx), before);
     });
 
@@ -805,4 +805,176 @@ fn the_kubiq_agent_lives_on_its_page_and_in_no_list(cx: &mut TestAppContext) {
         [system, before.unwrap()],
         "the host watches the one on screen"
     );
+
+    // In a project the agent opens as a column, and the project does not get it.
+    fixture.state.update(cx, |state, cx| {
+        state.set_rail_mode(RailMode::AGENTS, cx);
+        state.wake_kubiq_agent(cx);
+    });
+    cx.run_until_parked();
+    fixture.state.read_with(cx, |state, cx| {
+        assert_eq!(state.workbench.rail_mode, RailMode::AGENTS);
+        assert!(state.agents(cx).unwrap().on_screen(agent));
+        assert!(state.conversation(agent, cx).is_none());
+        assert!(state.teams_conversation(agent, cx).is_some());
+    });
+
+    // **Close**, and then a start: the new conversation is the Kubiq agent. **Close** removes the
+    // chat tab, and a start with no tab was lost.
+    tell(cx, Message::ConversationDeleted { agent_id: agent });
+    fixture.state.read_with(cx, |state, cx| {
+        assert_eq!(state.kubiq_status(cx), KubiqStatus::Off);
+        assert!(!state.agents(cx).unwrap().on_screen(agent));
+    });
+    fixture.said();
+    fixture
+        .state
+        .update(cx, |state, cx| state.wake_kubiq_agent(cx));
+    assert_eq!(asked(fixture.said()), Some(true));
+    let second = AgentId::generate();
+    tell(cx, started(an_agent(second, &session), &session));
+    tell(
+        cx,
+        Message::KubiqAgent {
+            project_id: Some(system),
+            error: None,
+        },
+    );
+    fixture.state.read_with(cx, |state, cx| {
+        assert_eq!(state.kubiq_status(cx), KubiqStatus::Here(second));
+        assert!(
+            state.agents(cx).unwrap().on_screen(second),
+            "it shows in the mode that started it"
+        );
+    });
+
+    // Over the window the columns hold the agents of every project, and the list is one list.
+    fixture.state.update(cx, |state, cx| {
+        state.set_rail_mode(RailMode::TEAMS_ALL, cx);
+        state.pick_listed_agent(second, cx);
+    });
+    cx.run_until_parked();
+    fixture.state.read_with(cx, |state, cx| {
+        assert!(state.explorer_agents(cx).unwrap().is_live(second));
+    });
+    fixture.state.update(cx, |state, cx| {
+        state.set_rail_mode(RailMode::AGENTS_ALL, cx);
+        state.pick_listed_agent(second, cx);
+    });
+    cx.run_until_parked();
+    fixture.state.read_with(cx, |state, cx| {
+        assert_eq!(state.project(cx), before, "the project on screen stays");
+        assert!(state.agents(cx).unwrap().on_screen(second));
+        assert!(state.agents_work(cx).unwrap().agent(second).is_some());
+    });
+    // Focus mode finds the columns of the window, and not those of the project on screen.
+    fixture.state.update(cx, |state, cx| {
+        state.set_rail_mode(RailMode::AGENTS, cx);
+        state.close_all_conversations(cx);
+        state.set_rail_mode(RailMode::AGENTS_ALL, cx);
+        let slot = state.agents(cx).unwrap().columns[0].slot;
+        let host = kubiq::state::ChatHost::Column(slot);
+        assert_eq!(state.chat_host_slot(host, cx), Some(slot));
+    });
+}
+
+/// One click starts the agent in a window that does not hold its project yet. The start waits for
+/// the preferences of that project, because they can name a chat that comes back. An error ends the
+/// wait and stays to be read (`D342`).
+#[gpui::test]
+fn one_click_starts_the_kubiq_agent_with_no_project_yet(cx: &mut TestAppContext) {
+    use kubiq::state::RailMode;
+    let fixture = Fixture::open(cx);
+    fixture.said();
+    let asked = |said: Vec<Message>| -> Vec<bool> {
+        said.into_iter()
+            .filter_map(|message| match message {
+                Message::OpenKubiqAgent { start } => Some(start),
+                _ => None,
+            })
+            .collect()
+    };
+    let tell = |cx: &mut TestAppContext, message: Message| {
+        fixture.host.send(bus::To::Everyone, message);
+        cx.run_until_parked();
+    };
+    let wake = |cx: &mut TestAppContext| {
+        fixture
+            .state
+            .update(cx, |state, cx| state.wake_kubiq_agent(cx));
+        cx.run_until_parked();
+    };
+    fixture
+        .state
+        .update(cx, |state, cx| state.set_rail_mode(RailMode::AGENTS, cx));
+    wake(cx);
+    assert_eq!(asked(fixture.said()), [false], "the project comes first");
+    let refused = Message::KubiqAgent {
+        project_id: None,
+        error: Some("no harness is installed on this machine".to_string()),
+    };
+    tell(cx, refused);
+    fixture.state.read_with(cx, |state, cx| {
+        assert_eq!(state.kubiq_status(cx), KubiqStatus::Off);
+        assert!(state.stats.kubiq.error.is_some());
+    });
+
+    wake(cx);
+    fixture.said();
+    let mut record = a_record();
+    record.id = ProjectId::generate();
+    record.workspaces.clear();
+    record.system = true;
+    let system = record.id;
+    let project = ProjectSnapshot {
+        record,
+        health: ProjectHealth::Ok,
+        open_panes: 0,
+        ephemeral: false,
+        workarea: "/tmp/kubiq-agent-workarea".to_string(),
+    };
+    tell(cx, Message::ProjectAdded { project });
+    tell(
+        cx,
+        Message::KubiqAgent {
+            project_id: Some(system),
+            error: None,
+        },
+    );
+    fixture.state.read_with(cx, |state, cx| {
+        assert_eq!(state.kubiq_status(cx), KubiqStatus::Starting);
+    });
+    let preferences = || Message::Preferences {
+        scope: Scope::Project(system),
+        value: None,
+    };
+    let said = fixture.said();
+    assert!(
+        said.iter().any(|message| matches!(
+            message,
+            Message::GetPreferences { scope: Scope::Project(id) } if *id == system
+        )),
+        "the window asks for the chat that the project was left with"
+    );
+    assert_eq!(asked(said), Vec::<bool>::new());
+    tell(cx, preferences());
+    assert_eq!(asked(fixture.said()), [true]);
+    tell(cx, preferences());
+    assert_eq!(asked(fixture.said()), Vec::<bool>::new(), "one start");
+}
+
+/// The panel asks for the project alone. A click before the answer is still a start (`D342`).
+#[gpui::test]
+fn a_click_while_the_panel_asks_for_the_project_starts_the_agent(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture
+        .state
+        .update(cx, |state, cx| state.show_kubiq_agent(cx));
+    cx.run_until_parked();
+    fixture.state.update(cx, |state, cx| {
+        assert_eq!(state.kubiq_status(cx), KubiqStatus::Starting);
+        assert!(!state.stats.kubiq.wake, "the panel starts nothing");
+        state.wake_kubiq_agent(cx);
+        assert!(state.stats.kubiq.wake, "the start waits for the project");
+    });
 }

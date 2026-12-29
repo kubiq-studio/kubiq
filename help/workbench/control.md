@@ -46,6 +46,9 @@ you enter the mode.
 
 ## What you can do here
 
+- Talk to the **Kubiq agent**, one agent over every open project. **Kubiq agent**, at the end of the strip,
+  opens it at the right, and **Start the Kubiq agent** starts it. Its three-dots menu has **Agent tasks**, **Agent
+  wiki** and **Edit its prompt…**. A saved prompt applies at the next start.
 - See which modes the rail offers: [Rail modes](workbench-modes).
 - Check one conversation's own usage: [Inside a conversation](agents-conversation).
 - Look at what is left of a plan, by account: [Harnesses and isolation](settings-harnesses).

@@ -413,11 +413,14 @@ impl AppState {
     /// per-project call is a relayout, `absorb_new` where it is one, so the two spans keep the
     /// same rule about which hand-placed cards survive. Nothing to do for a window holding no
     /// project — [`Self::teams_merged`] answers `None` and there is no canvas.
-    pub(super) fn settle_window_layout(&mut self, relayout: bool, cx: &App) {
+    pub(crate) fn settle_window_layout(&mut self, relayout: bool, cx: &App) {
         let projects = self.held_projects(cx);
         let Some((work, owner)) = self.teams_merged(&projects) else {
+            self.agents_window.live.clear();
+            self.agents_window.prune(&WorkProjection::empty());
             return;
         };
+        self.settle_window_columns(&work);
         // Which project each session is in, so that the arrangement keeps a project together.
         self.teams_window.projects = work
             .agents
@@ -428,6 +431,26 @@ impl AppState {
             self.teams_window.relayout(&work);
         } else {
             self.teams_window.absorb_new(&work);
+        }
+    }
+
+    /// The columns of `AGENTS_ALL`, over the same merged work. They are laid out one time, when the
+    /// screen is first up with an agent to show, and only pruned after that — the rule of a
+    /// project's own columns.
+    fn settle_window_columns(&mut self, work: &WorkProjection) {
+        let view = &mut self.agents_window;
+        view.live = work.agents.iter().map(|agent| agent.id).collect();
+        let changed = if self.workbench.rail_mode == RailMode::AGENTS_ALL
+            && !view.arranged
+            && !work.agents.is_empty()
+        {
+            view.arrange(work);
+            true
+        } else {
+            view.prune(work)
+        };
+        if changed && self.workbench.rail_mode == RailMode::AGENTS_ALL {
+            self.refill_columns = true;
         }
     }
 
@@ -531,7 +554,7 @@ impl AppState {
 /// none yet. Shared by [`AppState::open_teams_agent_panel`] and
 /// [`AppState::open_teams_new_agent_panel`] — both are "put a chat panel in front of the reader",
 /// and the only thing that differs between them is whether an agent is attached to it afterwards.
-fn reuse_or_mint_chat(open: &mut OpenProject) -> Option<ChatId> {
+pub(super) fn reuse_or_mint_chat(open: &mut OpenProject) -> Option<ChatId> {
     match open.chats.first() {
         Some(tab) => Some(tab.id),
         None => {

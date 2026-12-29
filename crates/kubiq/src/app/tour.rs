@@ -215,6 +215,7 @@ fn reset(s: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) {
     s.close_notifications(cx);
     s.close_all_projects(cx);
     for kind in [
+        PanelKind::KubiqAgent,
         PanelKind::Search,
         PanelKind::References,
         PanelKind::Logs,

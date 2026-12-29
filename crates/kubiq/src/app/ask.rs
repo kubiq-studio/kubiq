@@ -426,6 +426,7 @@ impl AppState {
         batch_of: usize,
         cx: &mut Context<Self>,
     ) {
+        let in_column = self.column_on_screen(agent_id);
         let Some(open) = self
             .projects
             .values_mut()
@@ -449,7 +450,7 @@ impl AppState {
                 .title
                 .to_string()
         });
-        let shown = conversation_shown(open, agent_id);
+        let shown = in_column || conversation_shown(open, agent_id);
         let headers: Vec<String> = questions
             .iter()
             .map(|question| question.header.clone())

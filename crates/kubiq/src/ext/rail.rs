@@ -134,7 +134,8 @@ pub struct RailModeSpec {
     pub lens: Option<LensSpec>,
     /// `Some` makes this mode a tab of another mode of the same group (`D316`). The rail draws one
     /// entry for the two, and each screen draws the tabs at the head of its own bar. The mode keeps
-    /// everything else of its own: its id, its arrangement, its links and its switch in settings.
+    /// everything else of its own: its id, its arrangement and its links. It has no switch in the
+    /// settings, because it is on the rail exactly while its entry is (`D342`).
     /// `None` is a mode with a rail entry of its own.
     pub tab_of: Option<SlotId>,
 }
