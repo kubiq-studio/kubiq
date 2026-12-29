@@ -24,6 +24,7 @@ taken was taken as somebody.
 | Run state | `Run::{Idle, Working, Ended}`, `activity()` |
 | Spend | `context_pct()` (the ring), `tokens()`, `total_tokens()`, `cached_tokens()`, `cost_usd()`, `subagent_spend()`, `subagent_tokens(kind)` (a delegate's total and cached part, keyed by subagent **type**), `rate_limit_five_hour_pct()` |
 | Permission asks | `Pending { request_id, tool_call, options }`, `oldest_pending()`, `answered(request_id)`, `Pending::option_for(allow)`, `Pending::always_option()` (the allow the harness remembers), `tool_block_index(id)` for the join, `pending_subagent(p)` / `pending_route(p)` (whose transcript, which block), `pending_count(subagent)` |
+| Tool names | `state/tool_names.rs`: `alias(kind, title)` gives the plain name and the exact one. A new tool in the host's MCP catalogue needs a row in `KUBIQ` there, under its server |
 | The queue | `enqueue(text) -> u64`, `dequeue_front()`, `remove_queued(id)` |
 | Attachments | `Attachment`, `attach(path, size)` (dedupes by path, refreshing the size), `detach(id)`, `clear_attached()`, `compose_prompt(typed)` — **the one place `@path` mentions are written** |
 | Subagents | `SubagentTab` (with `model` and `waiting`), `subagents()`, `subagent_name(id)`, `has_subagent(id)`, `viewing_subagent()` |

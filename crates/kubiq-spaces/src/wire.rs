@@ -14,7 +14,7 @@ pub const FRAME_CAP: usize = BYTES_ARGS_CAP + (64 << 10);
 pub const INIT_CAP: usize = 64 << 20;
 /// The version of the frames. The host and the worker are one executable, so a difference means
 /// that the file changed between the two starts. Both ends say so and stop.
-pub const VERSION: u64 = 5;
+pub const VERSION: u64 = 6;
 /// What a person reads when the two ends do not speak the same frames.
 pub const OTHER_BUILD: &str = "The process of the space is of another build than the application. Start the application again.";
 /// The kind of `ToWorker::Reply` on the pipe.
@@ -235,6 +235,12 @@ pub enum ToWorker {
     Paused {
         us: u64,
     },
+    /// Compile this script file and do not run it. Only for a worker with `Boot::compile`, which
+    /// answers each one with [`ToHost::Compiled`], in the same order.
+    Compile {
+        name: String,
+        source: String,
+    },
 }
 
 /// Worker to host.
@@ -311,6 +317,13 @@ pub enum ToHost {
         ok: bool,
         text: String,
     },
+    /// The answer to `ToWorker::Compile`. The place is one of the source, from 1, and 0 when there is
+    /// none. `text` is empty when the engine takes the file.
+    Compiled {
+        text: String,
+        line: u64,
+        col: u64,
+    },
 }
 
 fn state_out(out: Out, op: &StateOp) -> Out {
@@ -370,6 +383,7 @@ impl ToWorker {
             ToWorker::State(op) => state_out(Out::new(8), op),
             ToWorker::Report { heap } => Out::new(9).u8(*heap as u8),
             ToWorker::Paused { us } => Out::new(10).u64(*us),
+            ToWorker::Compile { name, source } => Out::new(11).text(name).text(source),
         }
         .done()
     }
@@ -420,6 +434,10 @@ impl ToWorker {
             8 => ToWorker::State(state_in(&mut r)?),
             9 => ToWorker::Report { heap: r.u8()? != 0 },
             10 => ToWorker::Paused { us: r.u64()? },
+            11 => ToWorker::Compile {
+                name: r.text()?,
+                source: r.text()?,
+            },
             _ => return Err(Bad),
         };
         r.end()?;
@@ -501,6 +519,7 @@ impl ToHost {
             ToHost::Inspected { seq, text } => Out::new(16).u64(*seq).text(text),
             ToHost::Report { text } => Out::new(17).text(text),
             ToHost::Evaluated { ask, ok, text } => Out::new(18).u64(*ask).u8(*ok as u8).text(text),
+            ToHost::Compiled { text, line, col } => Out::new(21).text(text).u64(*line).u64(*col),
         };
         bytes.extend_from_slice(&out.done());
     }
@@ -579,6 +598,11 @@ impl ToHost {
                 ok: r.u8()? != 0,
                 text: r.text()?,
             },
+            21 => ToHost::Compiled {
+                text: r.text()?,
+                line: r.u64()?,
+                col: r.u64()?,
+            },
             _ => return Err(Bad),
         };
         r.end()?;
@@ -612,6 +636,11 @@ mod tests {
                 ask: 3,
                 ok: true,
                 text: "42".into(),
+            },
+            ToHost::Compiled {
+                text: "no".into(),
+                line: 2,
+                col: 3,
             },
         ];
         let mut bytes = Vec::new();

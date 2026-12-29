@@ -996,7 +996,7 @@ impl AppState {
             .find(|id| projects.contains(id))
     }
 
-    /// The Kubiq agent is no start of this form: close it, and show the agent on the Dashboard.
+    /// The Kubiq agent is no start of this form: close it, and show the agent in its panel.
     pub fn pick_new_agent_kubiq(&mut self, cx: &mut Context<Self>) {
         let prompt = self.new_agent_initial_prompt.read(cx).value().to_string();
         self.close_new_agent(cx);
@@ -1863,6 +1863,9 @@ impl AppState {
         self.workbench.pending_definition_rename = replaces
             .clone()
             .map(|old| (old, definition.id.clone(), definition.project));
+        if self.on_kubiq_settings() {
+            self.workbench.settings.kubiq_written = Some("Saved.");
+        }
         self.bus.send(Message::SaveAgentDefinition {
             definition,
             replaces,

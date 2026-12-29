@@ -1,7 +1,7 @@
 // The sample source: two compose projects and a few loose containers. It has the shape of the real
 // one, so the interface does not know which it draws. No `kubiq` import. The seed is fixed.
 
-import type { Container, Image, LogLine, Source, Usage, Verb } from "./model";
+import type { Container, LogLine, Source, Usage, Verb } from "./model";
 
 interface Item {
   c: Container;

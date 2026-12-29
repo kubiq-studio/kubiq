@@ -114,7 +114,7 @@ as it is filled in has to be re-read after every answer.
 **A Project row comes first when the start is not about one project.** `NewAgentForm::pick_project`
 is set when the dialog opens while the rail mode is Control, or when the window has no active
 project. The row is a dropdown of the window's projects in rail order, each with its colour dot. **The first
-row is `Kubiq agent`**, above a separator (`D342`). It closes the dialog, shows the agent beside the Dashboard
+row is `Kubiq agent`**, above a separator (`D342`). It closes the dialog, shows the agent in its side panel
 and starts it. The text typed as the initial prompt becomes its draft. A start that needs a tag has no such row. It
 opens on the active project, else the first one. Picking a project re-seeds the form for it — the
 last start, the definitions, the Resume history, and the skills and MCP servers of its catalog
@@ -441,8 +441,8 @@ position: a hairline that did not take a place in the list would slide every row
 wrong verb.
 
 **The menu of the Kubiq agent has three more rows** (`D342`), above the last section. **Agent tasks** and **Agent
-wiki** open the board and the wiki that it writes for itself. **Edit its prompt…** opens its definition in
-Settings. A saved prompt applies at the next start.
+wiki** open the board and the wiki that it writes for itself. **Agent settings…** opens its page in
+Settings (`D345`), always for the host of this machine. A change applies to the next conversation.
 
 **Hide and Close are the two ends of the last section, and only one of them ends anything.** Hide
 closes the chat tab attached to this agent and nothing else — the conversation is the host's, keeps
@@ -681,8 +681,8 @@ right-click Rename, or the same field on an attached chat tab — sends `Message
 (`tech/transport-contract.md`) and counts as named, so this naming pass never overwrites it.
 
 **The Kubiq agent is the first row of the sidebar** (`D342`), in each project and over the window. It works
-over each open project, so it is under no session. While it runs, its row is that of any agent, with the badge
-`Kubiq` in place of the identity once it has a title. A click opens it as a column. The project does not hold it, so the column has it as a guest
+over each open project, so it is under no session. While it runs, its row is that of any agent, with the
+Kubiq mark in place of the identity (`conversation::kubiq_mark`). Its tabs and its card have the mark too. A click opens it as a column. The project does not hold it, so the column has it as a guest
 (`AgentsView::guests`), and it leaves the column when its conversation ends. With no agent the row says
 `start`, `starting`, `stopped`, `in another window` or `failed`, and a click does the next step
 (`AppState::wake_kubiq_agent`). The tooltip of `failed` has the error.

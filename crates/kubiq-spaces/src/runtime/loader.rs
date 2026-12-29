@@ -225,7 +225,12 @@ pub fn read(bundle: &Bundle, manifest: &Manifest, name: &str) -> Result<String, 
             }
         }
     }
-    String::from_utf8(bytes).map_err(|_| format!("`{name}` is not UTF-8 text."))
+    let text = String::from_utf8(bytes).map_err(|_| format!("`{name}` is not UTF-8 text."))?;
+    // The parser of JSON has a limit of its own.
+    if !name.ends_with(".json") && too_deep(&text) {
+        return Err(deep_fault(name));
+    }
+    Ok(text)
 }
 
 /// What is wrong with one file of a space, and where.
@@ -364,52 +369,114 @@ pub fn survey(bundle: &Bundle, manifest: &Manifest, line: &Line) -> (Graph, Vec<
                 continue;
             }
         };
-        let loaded = match compiled(&name, source.clone()) {
-            Ok(loaded) => loaded,
-            Err(fault) => {
-                faults.push(fault);
-                continue;
-            }
-        };
-        for (module, used) in transpile::names_of(&name, &loaded.code) {
-            let Some(exports) = line.exports().get(&module) else {
-                continue;
-            };
-            let place = || transpile::place_of(&name, &source, &module, Some(&used));
-            match exports.get(&used) {
-                Some(None) => {}
-                Some(Some(why)) => {
-                    graph.deprecated.push(format!(
-                        "`{name}` imports `{used}` from `{module}`, which is deprecated {why}"
-                    ));
-                    let (line, col) = place().unwrap_or_default();
-                    graph.deprecated_at.push((name.clone(), line, col));
-                }
-                None => {
-                    let text = format!(
-                        "`{name}` imports `{used}` from `{module}`. API {} has no such export.",
-                        line.version
-                    );
-                    faults.push(Fault::of(&name, place(), text));
-                }
-            }
-        }
-        let mut deps = Vec::new();
-        for spec in &loaded.imports {
-            match resolve(bundle, manifest, line, &name, spec) {
-                Ok(dep) => {
-                    deps.push(dep.clone());
-                    todo.push(dep);
-                }
-                Err(text) => {
-                    let place = transpile::place_of(&name, &source, spec, None);
-                    faults.push(Fault::of(&name, place, text));
-                }
-            }
-        }
+        let deps = examine(
+            bundle,
+            manifest,
+            line,
+            &name,
+            source,
+            &mut graph,
+            &mut faults,
+        );
+        todo.extend(deps.iter().cloned());
         graph.modules.insert(name, deps);
     }
     (graph, faults)
+}
+
+/// Compile the module `name` from this text, and look where each of its imports leads. The answer has
+/// the modules that it imports.
+pub fn examine(
+    bundle: &Bundle,
+    manifest: &Manifest,
+    line: &Line,
+    name: &str,
+    source: String,
+    graph: &mut Graph,
+    faults: &mut Vec<Fault>,
+) -> Vec<String> {
+    let loaded = match compiled(name, source.clone()) {
+        Ok(loaded) => loaded,
+        Err(fault) => {
+            faults.push(fault);
+            return Vec::new();
+        }
+    };
+    for (module, used) in transpile::names_of(name, &loaded.code) {
+        let Some(exports) = line.exports().get(&module) else {
+            continue;
+        };
+        let place = || transpile::place_of(name, &source, &module, Some(&used));
+        match exports.get(&used) {
+            Some(None) => {}
+            Some(Some(why)) => {
+                graph.deprecated.push(format!(
+                    "`{name}` imports `{used}` from `{module}`, which is deprecated {why}"
+                ));
+                let (line, col) = place().unwrap_or_default();
+                graph.deprecated_at.push((name.to_string(), line, col));
+            }
+            None => {
+                let text = format!(
+                    "`{name}` imports `{used}` from `{module}`. API {} has no such export.",
+                    line.version
+                );
+                faults.push(Fault::of(name, place(), text));
+            }
+        }
+    }
+    let mut deps = Vec::new();
+    for spec in &loaded.imports {
+        match resolve(bundle, manifest, line, name, spec) {
+            Ok(dep) => deps.push(dep),
+            Err(text) => {
+                let place = transpile::place_of(name, &source, spec, None);
+                faults.push(Fault::of(name, place, text));
+            }
+        }
+    }
+    deps
+}
+
+/// More levels than a program has, and far fewer than fill [`DEEP_STACK`].
+const DEPTH: usize = 10_000;
+
+/// Is this source too deep for the parser? It counts brackets, also those in a text, and the signs that
+/// stand before a value. A full stack ends the process, so this comes before each parse.
+pub fn too_deep(source: &str) -> bool {
+    let (mut open, mut signs) = (0usize, 0usize);
+    source.bytes().any(|b| {
+        match b {
+            b'(' | b'[' | b'{' => open += 1,
+            b')' | b']' | b'}' => open = open.saturating_sub(1),
+            b'!' | b'~' | b'+' | b'-' => signs += 1,
+            b if b.is_ascii_whitespace() => {}
+            _ => signs = 0,
+        }
+        open > DEPTH || signs > DEPTH
+    })
+}
+
+/// What a check says about such a file.
+pub fn deep_fault(name: &str) -> String {
+    format!("`{name}` has more than {DEPTH} levels of brackets.")
+}
+
+/// The stack for work on the sources of a space in the host.
+const DEEP_STACK: usize = 256 << 20;
+
+/// Do `work` on a thread with a deep stack. The parser and what walks its tree go one call deeper for
+/// each level of the source, and a full stack ends the process.
+pub fn deep<T: Send>(work: impl FnOnce() -> T + Send) -> std::io::Result<T> {
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new()
+            .name("spaces-check".into())
+            .stack_size(DEEP_STACK)
+            .spawn_scoped(scope, work)?;
+        Ok(thread
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+    })
 }
 
 #[cfg(test)]
@@ -501,7 +568,7 @@ mod tests {
         assert_eq!(r("src/main.ts", "lib").unwrap(), "vendor/lib.mjs");
         assert_eq!(
             r("src/main.ts", "kubiq").unwrap(),
-            "kubiq:internal/space.ts"
+            "kubiq:internal/latest.ts"
         );
         assert!(
             r("src/main.ts", "../../etc/passwd")

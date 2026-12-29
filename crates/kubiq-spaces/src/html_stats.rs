@@ -93,6 +93,31 @@ pub struct BrowserStats {
     pub cpu_percent: Option<f64>,
 }
 
+impl BrowserStats {
+    /// The numbers of two browsers as one. The pages are those of both already.
+    pub fn and(self, other: BrowserStats) -> BrowserStats {
+        fn sum<T: std::ops::Add<Output = T>>(a: Option<T>, b: Option<T>) -> Option<T> {
+            match (a, b) {
+                (Some(a), Some(b)) => Some(a + b),
+                (a, b) => a.or(b),
+            }
+        }
+        BrowserStats {
+            processes: sum(self.processes, other.processes),
+            memory: sum(self.memory, other.memory),
+            cpu_us: match (self.cpu_us, other.cpu_us) {
+                (Some(a), Some(b)) => Some(Tally {
+                    total: a.total + b.total,
+                    change: sum(a.change, b.change),
+                }),
+                (a, b) => a.or(b),
+            },
+            cpu_percent: sum(self.cpu_percent, other.cpu_percent),
+            ..self
+        }
+    }
+}
+
 /// What `HtmlHost::stats` gives.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

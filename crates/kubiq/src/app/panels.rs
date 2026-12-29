@@ -1028,6 +1028,10 @@ impl AppState {
                 }
             }
         }
+        // A panel that a saved arrangement brought back gets its agent here.
+        if self.holds_kind(&PanelKind::KubiqAgent, cx) {
+            self.open_kubiq_agent(cx);
+        }
         revealed
     }
 
@@ -1081,6 +1085,11 @@ impl AppState {
             return;
         };
         let dock = self.dock.clone();
+        // The tree is still the one of the mode before. The panel of the Kubiq agent is closed in a
+        // mode until the user opens it there (`D345`).
+        if let Some(panel) = self.panels.remove(&PanelKind::KubiqAgent) {
+            dock::remove(&dock, &panel, window, cx);
+        }
         dock.update(cx, |dock, cx| {
             for (region, want_open) in [
                 (Region::Left, left),

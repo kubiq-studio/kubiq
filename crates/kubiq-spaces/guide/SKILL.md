@@ -19,14 +19,16 @@ This guide is for an agent that writes spaces. Read this page, then only the pag
    `canvas` or `html`. It goes into `spaces/` of the project. When the project has a `space.toml` of its
    own, the project is the space: its path is `.`, and you make no other.
 2. Write the code.
-3. `space_check {path}`: problems with file and line.
+3. `space_check {path}`: every error with file and line, and warnings about the logic. Fix each error.
 4. `space_test {path}`: the tests in `tests/`, with no window.
 5. `space_run {path}`: the space opens in the user's window.
 6. `space_screenshot {path}`: look at it. Give `view` for one panel. Look again after each change of how
    it looks.
 7. `space_state {path}` and `space_logs {path}` read it. `space_act {path, steps}` and
    `space_eval {path, code}` use it.
-8. Fix. A save reloads the running space by itself. `space_stop {path}` ends it.
+8. `space_devtools {path}` when something is wrong or slow: the errors, the messages and the numbers.
+9. Fix. A save reloads the running space by itself. `space_restart {path}` starts it again and says how it
+   went. `space_stop {path}` ends it.
 
 ## A complete space
 
@@ -85,6 +87,7 @@ Take the first row that fits. A space can mix them.
 | Lists, tables, trees, forms, logs, details, standard charts | `ui.a2ui` | [k8s-explorer](recipes/k8s-explorer.md), [observability](recipes/observability.md), [docker-live](recipes/docker-live.md) |
 | Things with a place that people move or connect: boards, graphs, maps, editors | `ui.canvas` | [kanban](recipes/kanban.md), [agent-teams](recipes/agent-teams.md), [diagram-editor](recipes/diagram-editor.md) |
 | A picture that neither can draw: a force graph, a sunburst, a page from a library | `ui.html` | [chart-lab](recipes/chart-lab.md) |
+| A 3D scene, a shader, thousands of moving marks | `ui.html` with `[web] webgl = true` | [html.md](reference/html.md#webgl) |
 | A custom layout or control in native elements, on GPUI Fast only | `ui.nsh` | [nsh-queue](recipes/nsh-queue.md) |
 | A form, a chart or a page inside a box of a board | canvas node with `surface` | [azure-map](recipes/azure-map.md) |
 

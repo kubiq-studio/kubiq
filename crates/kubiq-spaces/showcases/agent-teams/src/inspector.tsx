@@ -13,8 +13,6 @@ export interface Actions {
   select(id: string | null): void;
 }
 
-const WHO = { you: "You", agent: "Agent", tool: "Tool" };
-
 function ask(a: Agent, actions: Actions) {
   const p = a.pending!;
   return (

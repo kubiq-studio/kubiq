@@ -6,7 +6,7 @@ import { Sim, bucket, type Team } from "./sim";
 import { Live, why } from "./live";
 import { liveAgent, liveTasks, liveTeam, nobody } from "./live-panels";
 import { SESSIONS } from "./scene";
-import { map, draw, rearrange, moved, places, tokens, STATE, type Filter } from "./draw";
+import { map, draw, rearrange, moved, tokens, STATE, type Filter } from "./draw";
 import { panel, agent, team, type Actions } from "./inspector";
 
 const sim = new Sim(Number(space.settings.seed) || 11);

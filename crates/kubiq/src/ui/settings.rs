@@ -371,6 +371,37 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
             |ctx, window, cx| agent_definitions(ctx.app, window, cx),
         ),
     );
+    // The definition of the Kubiq agent, on a page of its own (`D345`).
+    add(
+        ids::SETTINGS_APP_AGENTS,
+        SettingsSectionSpec {
+            on_show: Some(AppState::on_show_kubiq_agent),
+            ..section(
+                ids::KUBIQ_AGENT,
+                "Kubiq agent",
+                &[
+                    "kubiq",
+                    "coordinator",
+                    "system prompt",
+                    "mcp servers",
+                    "harness",
+                    "account",
+                    "model",
+                    "effort",
+                    "permission mode",
+                    "skills",
+                    "delegates",
+                    "token budget",
+                    "reset to defaults",
+                ],
+                || crate::ui::kit::KUBIQ_AGENT_ICON.into(),
+                |ctx, window, cx| {
+                    use crate::ui::agent_definitions::{Level, panel};
+                    panel(ctx.app, window, cx, Level::Kubiq, true)
+                },
+            )
+        },
+    );
     add(
         ids::SETTINGS_APP_AGENTS,
         SettingsSectionSpec {

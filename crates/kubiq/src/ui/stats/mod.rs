@@ -31,7 +31,10 @@ use crate::state::stats::StatsTab;
 use crate::theme;
 use crate::ui::indexed;
 use crate::ui::kit::panel::tab_strip;
-use crate::ui::kit::{Tab, ghost_button, key_tooltip, mono, primary_button, secondary_button};
+use crate::ui::kit::{
+    ButtonStyle, KUBIQ_AGENT_ICON, Tab, key_tooltip, mono, primary_button, secondary_button,
+    text_button,
+};
 
 /// What a figure reads as before the first answer has arrived. An em dash rather than a zero: the
 /// host has not said, and a host that has not said is not a host using nothing.
@@ -98,9 +101,10 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                         mono(tab.note(), theme::text_faint())
                             .text_size(theme::font(theme::Family::Chrome, theme::Role::Meta)),
                     )
-                    .child(ghost_button(
+                    .child(text_button(
                         "control-kubiq-agent",
-                        Some(IconName::Bot),
+                        ButtonStyle::Ghost,
+                        Some(KUBIQ_AGENT_ICON.into()),
                         "Kubiq agent",
                         cx.listener(|this, _, _, cx| this.show_kubiq_agent(cx)),
                     ))

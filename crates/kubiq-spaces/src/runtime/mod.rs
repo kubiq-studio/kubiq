@@ -6,6 +6,8 @@
 //! **step** with a deadline. The interrupt handler stops a step that passes it, and the drain of
 //! promise jobs checks it too.
 
+pub mod compile;
+pub mod lint;
 pub mod loader;
 pub mod transpile;
 
@@ -250,6 +252,8 @@ pub struct Boot {
     /// The version of the frames that the host speaks.
     #[serde(default)]
     pub wire: u64,
+    /// The worker compiles files and runs none ([`compile`]).
+    pub compile: bool,
 }
 
 /// The number of a console level on the pipe.
@@ -591,6 +595,15 @@ pub struct Book {
     pub live: BTreeSet<String>,
     /// The step that runs is the answer to a press, a key or a command of a person.
     pub by_user: bool,
+    /// That step opened a web page.
+    pub linked: bool,
+}
+
+impl Book {
+    /// A step begins or ends. `by_user` is for one that answers a person.
+    pub fn step(&mut self, by_user: bool) {
+        (self.by_user, self.linked) = (by_user, false);
+    }
 }
 
 /// What one message of a script is, after its checks.
@@ -759,6 +772,20 @@ pub fn send(book: &mut Book, instance: InstanceId, kind: &str, text: &str) -> Re
                 instance,
                 path,
                 line: line.filter(|n| *n > 0),
+            }
+        }
+        "openLink" => {
+            if !book.by_user {
+                return Err("links.open works only in the handler of an action of the user: a click, a key or a command. Call it before the first `await` that waits for something else.".into());
+            }
+            let url = value["url"].as_str().and_then(crate::links::clean);
+            let url = url.ok_or("links.open takes a full http or https address, with no user name and with each special character encoded (`encodeURI`).")?;
+            if std::mem::replace(&mut book.linked, true) {
+                return Err("links.open opens one page for each action of the user.".into());
+            }
+            Event::OpenLink {
+                instance,
+                url: url.into(),
             }
         }
         "status" => Event::Status {
@@ -1635,7 +1662,7 @@ impl Vm {
         }
         // The host decides again if a person started the step. This copy gives the script its
         // error at once.
-        self.shared.book.borrow_mut().by_user = by_user;
+        self.shared.book.borrow_mut().step(by_user);
         if kind == "call" {
             let msg: Value = serde_json::from_str(&text).unwrap_or_default();
             self.called = msg["ask"].as_str().map(str::to_string);
@@ -1651,7 +1678,7 @@ impl Vm {
                 }
             }
         });
-        shared.book.borrow_mut().by_user = false;
+        shared.book.borrow_mut().step(false);
         self.called = None;
         out
     }

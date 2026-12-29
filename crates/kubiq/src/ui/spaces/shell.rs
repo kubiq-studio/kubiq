@@ -68,10 +68,10 @@ impl Shell {
         })
         .detach();
         let docks = cx.new(|cx| Docks::new(&app, &hub, cx));
-        let shown = hub.clone();
+        let window_of = app.downgrade();
         let running = cx.new(|cx| {
-            let open = move |id, _: &mut Window, cx: &mut App| {
-                shown.update(cx, |hub, cx| hub.show(id, cx));
+            let open = move |id, window: &mut Window, cx: &mut App| {
+                let _ = window_of.update(cx, |app, cx| app.go_to_space(id, window, cx));
             };
             Running::new(hub.clone(), Rc::new(open), cx)
         });

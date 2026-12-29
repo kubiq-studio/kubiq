@@ -8,8 +8,8 @@ use kubiq_proto::spaces::{Picture, SpacesEvent, SpacesRequest};
 use kubiq_spaces::grants;
 use kubiq_spaces::manifest::Manifest;
 use kubiq_spaces::proto::{
-    Candidate, Event, FileSelect, Held, Layout, Panel, PickAsk, PickWhat, Quoted, Region, Request,
-    Setup, SetupAsk, SetupDefinition, SetupHarness, Source, Verb,
+    Candidate, Command, Event, FileSelect, Held, Layout, Panel, PickAsk, PickWhat, Quoted, Region,
+    Request, Setup, SetupAsk, SetupDefinition, SetupHarness, Source, Verb,
 };
 use kubiq_spaces::work::{Kind, Listed, Progress, Step, WorkOp, WorkReply};
 
@@ -310,6 +310,39 @@ fn spaces_capture() {
         },
     );
     fx.shot("spaces-run");
+    let command = |id: &str, title: &str, icon: &str, key: Option<&str>, pinned| Command {
+        id: id.into(),
+        title: title.into(),
+        icon: Some(icon.into()),
+        key: key.map(str::to_string),
+        pinned,
+    };
+    let commands = vec![
+        command("sort", "Sort the cards", "arrow-down", None, false),
+        command("add", "Add a card", "plus", Some("mod+n"), true),
+    ];
+    engine(
+        &mut fx,
+        Event::Commands {
+            instance: id,
+            commands,
+        },
+    );
+    let menu = |fx: &mut Fx, open: bool| {
+        update(fx, |s, _, cx| {
+            let view = s.spaces.hub().unwrap().read(cx).front().unwrap().clone();
+            view.update(cx, |view, cx| {
+                view.menu = open;
+                view.asks = true;
+                view.reloading = open;
+                view.dev.open = open;
+                cx.notify();
+            });
+        })
+    };
+    menu(&mut fx, true);
+    fx.shot("spaces-menu");
+    menu(&mut fx, false);
     let tools = |fx: &mut Fx| {
         update(fx, |s, _, cx| {
             let view = s.spaces.hub().unwrap().read(cx).front().unwrap().clone();
@@ -324,8 +357,7 @@ fn spaces_capture() {
     update(&mut fx, |s, _, cx| {
         let view = s.spaces.hub().unwrap().read(cx).front().unwrap().clone();
         view.update(cx, |view, cx| {
-            view.dev.show(kubiq::ui::spaces::dev::Tool::Inspector);
-            view.dev.aspect = kubiq::ui::spaces::dev::Aspect::Messages;
+            view.dev.show(kubiq::ui::spaces::dev::Tool::Messages);
             cx.notify();
         });
     });
@@ -345,11 +377,44 @@ fn spaces_capture() {
     );
     fx.shot("spaces-companion");
 
+    // A second project runs the same package, and one of the application is there too.
+    let mut site = snapshot();
+    site.record.name = "website".into();
+    site.record.path = "/tmp/website".into();
+    let second = site.record.id;
+    fx.cx
+        .update(|cx| cx.global_mut::<WindowRegistry>().apply(site));
+    update(&mut fx, |s, _, cx| s.take_project(second, cx));
+    fx.mode(RailMode::SPACES);
+    fx.project = second;
+    let again = start(&mut fx, "/r/logs.kubiqspace", &logs);
+    let clock = manifest("a.clock", "World clock", "globe", "scope = \"app\"");
+    let app = start(&mut fx, "/r/clock.kubiqspace", &clock);
+    for instance in [again, app] {
+        let event = Event::Ready {
+            instance,
+            ms: 40,
+            reload: false,
+        };
+        engine(&mut fx, event);
+    }
+    serve(&mut fx, &all);
+    update(&mut fx, |s, window, cx| {
+        let shell = s.spaces_shell(window, cx);
+        shell.update(cx, |shell, cx| {
+            shell.go(kubiq::ui::spaces::shell::Place::Running, cx)
+        });
+        s.open_mode_tab(RailMode::SPACES, cx);
+    });
+    serve(&mut fx, &all);
+    fx.shot("spaces-running");
+    fx.project = p;
+    update(&mut fx, |s, _, cx| s.activate_project(p, cx));
+
     fx.mode(RailMode::SPACES);
     update(&mut fx, |s, window, cx| {
         let shell = s.spaces_shell(window, cx);
         shell.update(cx, |shell, cx| {
-            shell.go(kubiq::ui::spaces::shell::Place::Running, cx);
             let code = shell.code.clone();
             code.update(cx, |code, cx| {
                 code.publish("Release board", BOARD.into(), Some(p), cx)

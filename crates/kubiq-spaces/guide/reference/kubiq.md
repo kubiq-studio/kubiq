@@ -362,6 +362,29 @@ panel.render(() => (
 * A space with `scope = "app"` opens the file in the project in front.
 * With no project no file opens, and the console says so.
 
+## Web pages
+
+A link opens a web page in a browser. It needs no permission. Kubiq shows the address, and the user selects
+the browser of the system or the one of Kubiq, for this time or for one hour. The hour is for the links of your
+space to that site alone.
+
+* A link in the Markdown of a `Text`, as `[Pull request 12](https://github.com/a/b/pull/12)`, and an
+  `<a href="https://…">` in an HTML page open on a click, with each version of the API.
+* `links.open(url)`, from `api = "0.9"`, is for a button, a row or a command. It works only in the handler of
+  an action of the user, as `ui.clipboard.write`, and opens one page for each action.
+
+```ts check
+import { links, ui } from "kubiq";
+import { Button } from "kubiq/a2ui";
+
+const panel = ui.a2ui("where");
+panel.render(() => Button({ label: "Open the page", onClick: () => links.open("https://github.com/kubiq-studio") }));
+```
+
+* Only `http` and `https`, with no user name. Each character must be plain ASCII: encode what comes from data
+  with `encodeURIComponent`, and a whole address with `encodeURI`.
+* The page is a page of the user. To read or drive a page use the tools of `kubiq-browser` ([Tools](#tools)).
+
 ## What there is not
 
 You cannot read what a selected agent says, answer a request of an agent, read or write a terminal, delete a

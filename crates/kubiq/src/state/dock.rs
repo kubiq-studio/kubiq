@@ -765,9 +765,9 @@ impl PanelKind {
                         .rail_mode
                         .is_some_and(|mode| mode.is_columns() || mode.spans_window())
             }
-            // The one conversation of the Dashboard. It is about no project of the user, so it needs
-            // none (`D342`).
-            PanelKind::KubiqAgent => matches!(at.rail_mode, Some(RailMode::CONTROL)),
+            // Opened by a gesture in any mode (`D345`). It is about no project of the user, so it
+            // needs none.
+            PanelKind::KubiqAgent => true,
             // No clause at all: help is about the application, so it is drawn wherever the reader
             // opened it — including in a window with no project, which is one of the places a
             // reader most needs it.

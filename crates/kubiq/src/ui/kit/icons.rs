@@ -182,7 +182,7 @@ pub enum KubiqIcon {
     SizeTextSmall,
     /// a tab protected from close, drawn before its label
     TabPin,
-    /// about Kubiq — the version, updates, releases and licences, behind the Kubiq mark
+    /// the Kubiq mark — the About dialog, and the Kubiq agent on each surface that shows it
     TitlebarAbout,
     /// open the project in a browser
     TitlebarBrowser,

@@ -798,7 +798,11 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         }
         Some(FileDialog::Share { rel_path }) => share_dialog(app, &rel_path, window, cx),
         Some(FileDialog::Publish { rel_path }) => publish_dialog(app, &rel_path, window, cx),
-        Some(FileDialog::OpenUrl { url, remember }) => {
+        Some(FileDialog::OpenUrl {
+            url,
+            remember,
+            space,
+        }) => {
             let body = div()
                 .flex()
                 .flex_col()
@@ -820,7 +824,10 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                                 .w(relative(1.))
                                 .text_size(theme::font(theme::Family::Chrome, theme::Role::Body))
                                 .text_color(theme::text_muted())
-                                .child("Remember for 1 hour"),
+                                .child(match space {
+                                    Some((_, site)) => format!("Remember for 1 hour for {site}"),
+                                    None => "Remember for 1 hour".to_string(),
+                                }),
                         ),
                 )
                 .into_any_element();

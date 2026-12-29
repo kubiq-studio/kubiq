@@ -22,8 +22,8 @@ use crate::theme::{self, Family, Role};
 use crate::ui::conversation::context_tip;
 use crate::ui::eid2;
 use crate::ui::kit::{
-    KubiqIcon, choice_group, field, harness_icon, hex_mark, icon_button, mono, primary_button,
-    progress_ring_in, secondary_button, section_label,
+    KUBIQ_AGENT_ICON, KubiqIcon, choice_group, field, harness_icon, hex_mark, icon_button, mono,
+    primary_button, progress_ring_in, secondary_button, section_label,
 };
 use crate::ui::project_face::project_face;
 use crate::ui::teams::status::status_mark;
@@ -649,6 +649,7 @@ fn agent_row(
             crate::ui::kit::quota_ring(("control-quota", index), snapshot, 14., now_ms())
         });
     let (project, agent, state) = (row.project, row.agent, row.state);
+    let kubiq = app.kubiq_agent(cx) == Some(agent);
     let now = now_ms();
 
     let open_tip: SharedString = format!("Open {}, {}", row.name, state.label()).into();
@@ -669,9 +670,12 @@ fn agent_row(
                     .gap_2()
                     .min_w(px(0.))
                     .child(
-                        Icon::new(harness_icon(&row.harness))
-                            .with_size(Size::Small)
-                            .text_color(theme::text_muted()),
+                        Icon::new(match kubiq {
+                            true => KUBIQ_AGENT_ICON,
+                            false => harness_icon(&row.harness),
+                        })
+                        .with_size(Size::Small)
+                        .text_color(theme::text_muted()),
                     )
                     .child(
                         div()

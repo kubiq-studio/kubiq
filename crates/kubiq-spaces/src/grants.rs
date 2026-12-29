@@ -167,6 +167,8 @@ pub const OLDER: &str = "version:older";
 
 /// The key of the ask to run pages in the browser of the system.
 pub const LIVE: &str = "web:live";
+/// The row of `[web] webgl = true`.
+pub const WEBGL: &str = "web:webgl";
 /// The row of `[ui] nsh = true`.
 pub const NSH: &str = "ui:nsh";
 /// What `ui.nsh` throws without that permission.
@@ -370,6 +372,15 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
             "Run HTML pages in a browser inside the window. This has less protection than the pictures that Kubiq uses otherwise.".into(),
             Risk::Medium,
             &serde_json::json!([LIVE]),
+        ));
+    }
+    if web.webgl {
+        out.push(ask(
+            WEBGL.into(),
+            "web",
+            "Let HTML pages use the graphics card, for WebGL. This has less protection than pages without it.".into(),
+            Risk::Medium,
+            &serde_json::json!([WEBGL]),
         ));
     }
     if manifest.ui.nsh {
@@ -776,6 +787,7 @@ fn scopes_of(manifest: &Manifest, key: &str) -> Vec<SpaceScope> {
     match namespace {
         "http" => vec![Http],
         "web" if key == LIVE => vec![WebLive],
+        "web" if key == WEBGL => vec![WebGl],
         "ui" => vec![UiNsh],
         "web" => vec![Web],
         "fs" if rest.ends_with(":write") => vec![FsRead, FsWrite],
@@ -1060,6 +1072,7 @@ impl Grants {
             connect: keep("connect", &web.connect),
             resource: keep("resource", &web.resource),
             live: web.live && self.allowed(LIVE),
+            webgl: web.webgl && self.allowed(WEBGL),
         }
     }
 

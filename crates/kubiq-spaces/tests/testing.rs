@@ -93,6 +93,9 @@ fn a_failure_says_what_it_looked_for() {
     assert_eq!(passed, [true, false, false, false], "{report:?}");
     assert_eq!(report.cases[1].name, "B");
     assert!(report.cases[2].failures[0].contains("`Nothing`"));
+    assert_eq!(report.cases[2].step, Some(1));
+    assert_eq!(report.cases[0].step, None);
+    assert!(report.cases[1].errors[0].contains("no"), "{report:?}");
     assert!(report.cases[3].failures[0].contains("stepz"));
     let one = run(dir.path(), Some("a.json"), &setup()).unwrap();
     assert_eq!(one.cases.len(), 1);

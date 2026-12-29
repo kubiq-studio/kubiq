@@ -1,4 +1,5 @@
-//! The list of the spaces that run, with what each one costs and a Stop button.
+//! The list of the spaces that run in the window, of every project, with what each one runs in, what it
+//! costs and a Stop button.
 
 use std::rc::Rc;
 
@@ -14,7 +15,7 @@ use gpui_component::{Icon, IconName, Sizable as _};
 use kubiq_spaces::html_stats::BrowserStats;
 use kubiq_spaces::proto::InstanceId;
 
-use crate::ui::spaces::hub::Hub;
+use crate::ui::spaces::hub::{Hub, scope_name};
 use crate::ui::spaces::metrics::{self, Eye, HANGS_MS, Metrics, Reading, Word};
 use crate::ui::spaces::tone;
 use crate::ui::spaces::view::{Phase, SpaceView};
@@ -34,7 +35,7 @@ impl EventEmitter<ToHome> for Running {}
 
 pub struct Running {
     hub: Entity<Hub>,
-    /// Bring a space to the front.
+    /// Bring a space to the front, with its project.
     open: Open,
     sort: Sort,
     /// The order while the pointer is over the list, so that no row moves away under a click.
@@ -49,6 +50,7 @@ const BUSY: f32 = 56.;
 const PAGES: f32 = 48.;
 const DRAWING: f32 = 64.;
 const STOP: f32 = 52.;
+const SCOPE: f32 = 160.;
 /// In a window narrower than this the state stands under the name.
 const NARROW: f32 = 900.;
 
@@ -221,12 +223,28 @@ impl Running {
         let frame = last.and_then(Reading::frame_us);
         let drawing = Word::of(frame, metrics::time);
         let hub = self.hub.clone();
-        let name = kit::elided(
-            ("running-name", id as usize),
-            s.name(),
-            theme::text(),
-            theme::font(Family::Chrome, Role::Body),
-        );
+        // Two instances of one space differ only in this. A long name of a project does not push the
+        // name of the space out.
+        let scope = div()
+            .max_w(px(theme::scaled(SCOPE)))
+            .truncate()
+            .child(kit::type_tag(&scope_name(s, cx)));
+        let name = div()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                kit::elided(
+                    ("running-name", id as usize),
+                    s.name(),
+                    theme::text(),
+                    theme::font(Family::Chrome, Role::Body),
+                )
+                .flex_initial(),
+            )
+            .child(scope.flex_none());
         let state = div().flex().child(kit::state_chip(state, ink, 1.0));
         line()
             .id(("running", id as usize))

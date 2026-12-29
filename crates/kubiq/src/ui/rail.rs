@@ -5,24 +5,26 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 
 use gpui::{
-    AnyElement, App, Context, ElementId, Image, ImageFormat, ImageSource, InteractiveElement,
-    IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, img,
-    px,
+    AnyElement, App, Context, Div, ElementId, Image, ImageFormat, ImageSource, InteractiveElement,
+    IntoElement, ParentElement, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    Window, div, img, px,
 };
 use gpui_component::{Icon, Sizable as _, Size};
 
-use crate::app::AppState;
+use crate::app::{AppState, KubiqStatus};
 use crate::ext::Registry;
 use crate::ext::ids;
 use crate::ext::rail::{Availability, RailModeSpec};
 use crate::state::dock::{PanelKind, Region};
 use crate::state::nav::View;
+use crate::state::status::conversation_status;
 use crate::state::teams::TeamsSelection;
 use crate::state::ui_id;
 use crate::state::{RailMode, WindowRegistry};
 use crate::theme;
+use crate::ui::conversation::{lifecycle_dot, lifecycle_pulses};
 use crate::ui::ident::Identified as _;
-use crate::ui::kit::{KubiqIcon, section_label};
+use crate::ui::kit::{KUBIQ_AGENT_ICON, KubiqIcon, section_label};
 use crate::ui::project_face::project_face;
 use kubiq_proto::ids::ProjectId;
 
@@ -518,7 +520,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
 }
 
 /// The agent in front of the focused column, in the project that owns it. The Kubiq agent can be in
-/// a column of any project, but its own place is its page on the Dashboard, so it is no destination
+/// a column of any project, but its own place is its side panel, so it is no destination
 /// of this screen.
 fn agents_destination(app: &AppState, project: &mut ProjectId, cx: &App) -> Option<View> {
     let agents = app.agents(cx)?;
@@ -594,6 +596,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
 
     let mut groups = Vec::new();
     for (label, modes) in RailMode::groups() {
+        let modes_of_app = is_app_group(&modes);
         let mut items = Vec::new();
         for mode in modes {
             if !app.on_rail(mode, cx) {
@@ -606,6 +609,9 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
                 _ => mode,
             };
             items.push(rail_item(mode, face, mode == active.entry(), cx));
+        }
+        if modes_of_app {
+            items.insert(0, kubiq_item(app, cx));
         }
         // A group whose every mode is hidden takes its heading with it.
         if items.is_empty() {
@@ -673,10 +679,12 @@ fn project_badge_capacity(app: &AppState, window: &Window, cx: &App) -> usize {
     let spent: f32 = RailMode::groups()
         .into_iter()
         .map(|(_, modes)| {
-            modes
-                .into_iter()
-                .filter(|mode| app.on_rail(*mode, cx))
-                .count()
+            // The entry of the Kubiq agent is one more in the application's group.
+            usize::from(is_app_group(&modes))
+                + modes
+                    .into_iter()
+                    .filter(|mode| app.on_rail(*mode, cx))
+                    .count()
         })
         .filter(|count| *count > 0)
         .map(|count| GROUP_HEIGHT + ITEM_HEIGHT * count as f32)
@@ -817,10 +825,23 @@ fn rail_item(
         (theme::text_muted(), theme::pane_bg())
     };
 
+    let id = format!("rail-{}", face.label().to_lowercase());
+    entry_box(id.into(), bg)
+        .child(
+            Icon::new(mode_icon(face))
+                .with_size(Size::Medium)
+                .text_color(fg),
+        )
+        .child(entry_label(face.label().into(), fg))
+        .on_click(cx.listener(move |this, _, _, cx| this.open_rail_entry(entry, cx)))
+        .ui_id(ui_id::rail_mode(face))
+        .into_any_element()
+}
+
+/// The box of one entry. The icon and the label go in it.
+fn entry_box(id: SharedString, bg: Rgba) -> Stateful<Div> {
     div()
-        .id(ElementId::Name(
-            format!("rail-{}", face.label().to_lowercase()).into(),
-        ))
+        .id(ElementId::Name(id))
         .w(px(item_width()))
         .h(px(ITEM_HEIGHT))
         .flex()
@@ -833,19 +854,77 @@ fn rail_item(
         .bg(bg)
         .cursor_pointer()
         .hover(|this| this.bg(theme::hover()))
-        .child(
-            Icon::new(mode_icon(face))
-                .with_size(Size::Medium)
-                .text_color(fg),
-        )
+}
+
+fn entry_label(label: SharedString, fg: Rgba) -> Div {
+    div()
+        .text_size(theme::font(theme::Family::Chrome, theme::Role::Micro))
+        .text_color(fg)
+        .child(label)
+}
+
+fn is_app_group(modes: &[RailMode]) -> bool {
+    modes.contains(&RailMode::CONTROL)
+}
+
+/// The state of the Kubiq agent, for the dot of its entry: the colour, whether it pulses, and the
+/// words of the tooltip.
+fn kubiq_state(app: &AppState, cx: &App) -> (Rgba, bool, String) {
+    let faint = |words: &str| (theme::text_faint(), false, words.to_string());
+    match app.kubiq_status(cx) {
+        KubiqStatus::Here(_) => match app.kubiq_conversation(cx).map(conversation_status) {
+            Some(status) => (
+                crate::ui::teams::status::card_colour(status),
+                lifecycle_pulses(status.lifecycle, cx),
+                status.label(),
+            ),
+            None => faint("Off"),
+        },
+        _ if app.stats.kubiq.error.is_some() => (theme::danger(), false, "Failed".to_string()),
+        KubiqStatus::Elsewhere => faint("In another window"),
+        KubiqStatus::Starting => faint("Starting"),
+        KubiqStatus::Stopped => faint("Stopped"),
+        KubiqStatus::Off => faint("Off"),
+    }
+}
+
+/// The Kubiq agent, first in the application's group (`D345`). It is no mode: a click opens or closes
+/// its panel in the mode on screen, so it never wears the fill of the active mode.
+fn kubiq_item(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+    let fg = match app.kubiq_panel_shown(cx) {
+        true => theme::accent(),
+        false => theme::text_muted(),
+    };
+    let (colour, pulse, words) = kubiq_state(app, cx);
+    let tip = SharedString::from(format!("Kubiq agent \u{b7} {words}"));
+    entry_box("rail-kubiq-agent".into(), theme::pane_bg())
         .child(
             div()
-                .text_size(theme::font(theme::Family::Chrome, theme::Role::Micro))
-                .text_color(fg)
-                .child(SharedString::from(face.label())),
+                .relative()
+                .child(
+                    Icon::new(KUBIQ_AGENT_ICON)
+                        .with_size(Size::Medium)
+                        .text_color(fg),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(-3.))
+                        .right(px(-6.))
+                        .child(lifecycle_dot(
+                            colour,
+                            pulse,
+                            theme::pane_bg(),
+                            "rail-kubiq-agent-dot",
+                        )),
+                ),
         )
-        .on_click(cx.listener(move |this, _, _, cx| this.open_rail_entry(entry, cx)))
-        .ui_id(ui_id::rail_mode(face))
+        .child(entry_label("Kubiq".into(), fg))
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+        })
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_kubiq_panel(cx)))
+        .ui_id(ui_id::RAIL_KUBIQ_AGENT)
         .into_any_element()
 }
 

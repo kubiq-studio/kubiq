@@ -574,9 +574,10 @@ fn a_mode_s_own_panels_say_so() {
     }
 }
 
-/// The Kubiq agent is beside the Dashboard and in no other mode, and it needs no project (`D342`).
+/// The Kubiq agent has a side panel in every mode, and it needs no project (`D345`). The panel
+/// belongs to the mode it was opened in, so a restore does not carry it to another one.
 #[test]
-fn the_kubiq_agent_is_a_side_panel_of_the_dashboard() {
+fn the_kubiq_agent_is_a_side_panel_of_every_mode() {
     let kind = PanelKind::KubiqAgent;
     assert_eq!(kind.home(), Region::Right);
     assert!(kind.closable());
@@ -585,9 +586,10 @@ fn the_kubiq_agent_is_a_side_panel_of_the_dashboard() {
         rail_mode: Some(mode),
         ..nothing()
     };
-    assert!(kind.is_drawn(at(RailMode::CONTROL)));
-    assert!(!kind.is_drawn(at(RailMode::IDE)));
-    assert!(!kind.is_drawn(at(RailMode::AGENTS)));
+    for spec in kubiq::ext::rail::modes() {
+        assert!(kind.is_drawn(at(RailMode(spec.id))), "{}", spec.label);
+    }
+    assert!(kind.is_mode_owned());
 }
 
 /// **In IDE mode the open files are the centre.** A file panel is drawn while its tab is open, and

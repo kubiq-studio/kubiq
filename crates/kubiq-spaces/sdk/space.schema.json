@@ -48,7 +48,8 @@
       "properties": {
         "connect": { "type": "array", "items": { "type": "string" }, "description": "Exact origins for connect-src: https, http, wss or ws." },
         "resource": { "type": "array", "items": { "type": "string" }, "description": "Exact origins for pictures, fonts and media." },
-        "live": { "type": "boolean", "default": false, "description": "A page may run in the browser of the system. Needs api 0.3." }
+        "live": { "type": "boolean", "default": false, "description": "A page may run in the browser of the system. Needs api 0.3." },
+        "webgl": { "type": "boolean", "default": false, "description": "The browser that draws the pages may use the graphics card, for WebGL. Needs api 0.9." }
       }
     },
     "ui": {

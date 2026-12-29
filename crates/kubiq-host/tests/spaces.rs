@@ -40,7 +40,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 
 fn main() {
     kubiq_host::spaces::main_if_worker();
-    let tests: [(&str, fn()); 10] = [
+    let tests: [(&str, fn()); 11] = [
         (
             "a_window_runs_a_space_of_its_project",
             a_window_runs_a_space_of_its_project,
@@ -60,6 +60,10 @@ fn main() {
         (
             "an_agent_makes_tests_and_uses_a_space",
             an_agent_makes_tests_and_uses_a_space,
+        ),
+        (
+            "an_agent_checks_restarts_and_looks_inside_a_space",
+            an_agent_checks_restarts_and_looks_inside_a_space,
         ),
         (
             "an_agent_sees_reads_evaluates_and_stops_a_space",
@@ -1072,7 +1076,7 @@ struct Agent {
     pictures: Arc<Mutex<Vec<Result<Picture, String>>>>,
     /// The view and the size of each picture that the window was asked for.
     views: Views,
-    /// The permission cards that the window shows.
+    /// The permission cards that the window shows, and each answer for its Inspector.
     cards: Arc<Mutex<Vec<Event>>>,
     /// What the host says to its own run loop.
     host: bus::HostEnd,
@@ -1248,7 +1252,7 @@ fn agent() -> Agent {
                 Message::SpacesEvent(SpacesEvent::Engine { event }) => {
                     let agents = ["Channel", "Called", "Emitted", "Evaluated"];
                     assert!(!agents.contains(&event.name()), "{event:?}");
-                    if matches!(*event, Event::Consent { .. }) {
+                    if matches!(*event, Event::Consent { .. } | Event::Inspect { .. }) {
                         shown.lock().unwrap().push(*event);
                     }
                     continue;
@@ -1685,6 +1689,126 @@ console.log("one");
 console.warn("two");
 console.error("three");
 "#;
+
+fn an_agent_checks_restarts_and_looks_inside_a_space() {
+    let agent = agent();
+    let call = |tool: &str, args: Value| agent.call(tool, args);
+    call("space_new", json!({ "name": "Counter" })).unwrap();
+    let at = json!({ "path": "counter" });
+    let main = agent.folder.path().join("spaces/counter/src/main.tsx");
+    let good = std::fs::read_to_string(&main).unwrap();
+
+    // ── the check and the tests ──
+    let ok = call("space_check", at.clone()).unwrap();
+    assert_eq!(
+        (&ok["ok"], &ok["errors"]),
+        (&json!(true), &json!(0)),
+        "{ok}"
+    );
+    let text = json!({ "path": "counter", "file": "src/new.ts", "text": "const a = ;\nnope();\n" });
+    let bad = call("space_check", text).unwrap();
+    assert_eq!(
+        (&bad["ok"], &bad["problems"][0]["line"]),
+        (&json!(false), &json!(1)),
+        "{bad}"
+    );
+    assert!(call("space_check", json!({ "path": "counter", "file": "a.ts" })).is_err());
+    let passed = call("space_test", at.clone()).unwrap();
+    assert_eq!(
+        (&passed["ran"], &passed["check"]["ok"]),
+        (&json!(true), &json!(true)),
+        "{passed}"
+    );
+    std::fs::write(&main, "const a = 1;\na = 2;\n").unwrap();
+    let stopped = call("space_test", at.clone()).unwrap();
+    assert_eq!(
+        (&stopped["ran"], &stopped["passed"]),
+        (&json!(false), &json!(false)),
+        "{stopped}"
+    );
+    assert_eq!(stopped["check"]["problems"][0]["line"], 2);
+    let all = call("space_test", json!({ "path": "counter", "check": false })).unwrap();
+    assert_eq!(all["ran"], true);
+    assert_eq!(all["cases"][0]["passed"], false, "{all}");
+    std::fs::write(&main, &good).unwrap();
+
+    // ── what runs ──
+    for tool in ["space_restart", "space_devtools"] {
+        assert!(
+            call(tool, at.clone()).unwrap_err().contains("ot running"),
+            "{tool}"
+        );
+    }
+    assert_eq!(call("space_run", at.clone()).unwrap()["status"], "ready");
+    let tools = |part: &str, more: Value| {
+        let mut args = json!({ "path": "counter", "part": part });
+        let args_map = args.as_object_mut().unwrap();
+        args_map.extend(more.as_object().unwrap().clone());
+        call("space_devtools", args)
+    };
+    let before = tools("messages", json!({})).unwrap();
+    let steps = json!([{ "click": "Click" }, { "expect": { "text": "1 clicks" } }]);
+    call("space_act", json!({ "path": "counter", "steps": steps })).unwrap();
+    let after = tools("messages", json!({ "after": before["cursor"] })).unwrap();
+    let rows = after["messages"].as_array().unwrap();
+    let has = |to: &str, kind: &str| rows.iter().any(|r| r["to"] == to && r["kind"] == kind);
+    assert!(
+        has("script", "action") && has("interface", "a2ui"),
+        "{after}"
+    );
+
+    let stats = tools("stats", json!({})).unwrap();
+    assert!(stats["memory"].as_u64().unwrap() > 0, "{stats}");
+    let inside = tools("inspector", json!({})).unwrap();
+    assert!(
+        inside["modules"].to_string().contains("src/main.tsx"),
+        "{inside}"
+    );
+    assert_eq!(inside["instance"]["crashed"], false);
+    let short = tools("summary", json!({})).unwrap();
+    assert_eq!(short["status"], "ready");
+    assert!(short["stats"]["memory"].is_u64(), "{short}");
+    assert!(tools("all", json!({})).is_err());
+    let heard = agent.cards.lock().unwrap().len();
+    assert_eq!(heard, 0, "the window hears nothing of a look");
+
+    // ── start again ──
+    let again = call("space_restart", at.clone()).unwrap();
+    assert_eq!(again["status"], "ready", "{again}");
+    let lines = json!({ "path": "counter", "after": again["cursor"] });
+    assert_eq!(call("space_logs", lines).unwrap()["opened_again"], false);
+    // A version that does not load leaves the one of before.
+    std::fs::write(&main, "let = = 3;\n").unwrap();
+    let kept = call("space_restart", at.clone()).unwrap();
+    assert_eq!(kept["status"], "not restarted", "{kept}");
+    assert!(
+        kept["reason"].as_str().unwrap().contains("src/main.tsx"),
+        "{kept}"
+    );
+    let errors = tools("errors", json!({})).unwrap();
+    assert_eq!(errors["status"], "ready");
+    assert!(errors["errors"].as_u64().unwrap() > 0, "{errors}");
+    // What stopped starts again too.
+    std::fs::write(
+        &main,
+        "console.log('once');\nsetTimeout(() => { throw new Error('later'); }, 5);\n",
+    )
+    .unwrap();
+    let loud = call("space_restart", at.clone()).unwrap();
+    assert_eq!(loud["status"], "ready", "{loud}");
+    assert!(loud["lines"].to_string().contains("once"), "{loud}");
+
+    // An agent of another project reaches none of it.
+    let mut other = agent.facts.clone();
+    other.project.id = ProjectId::generate().to_string();
+    for tool in ["space_restart", "space_devtools"] {
+        let error = agent.call_as(&other, tool, at.clone()).unwrap_err();
+        assert!(
+            error.contains("ot running") || error.contains("no space"),
+            "{tool}: {error}"
+        );
+    }
+}
 
 fn an_agent_sees_reads_evaluates_and_stops_a_space() {
     let agent = agent();

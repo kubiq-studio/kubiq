@@ -1134,11 +1134,12 @@ pub struct SettingsState {
     /// definition is a saved answer to the same questions — with the name read out of its field at
     /// save time, the way the login modal reads its own.
     pub definition_form: Option<crate::state::new_agent::NewAgentForm>,
-    /// The definition to open in the form when the host's list arrives, by its id.
-    pub definition_wanted: Option<String>,
-    /// The same definition out of that list. The next frame opens it, because the fields of the
-    /// form need the window.
-    pub definition_found: Option<kubiq_proto::messages::AgentDefinition>,
+    /// The definition that the page of the Kubiq agent draws (`D345`), out of the host's list. The
+    /// next frame opens the form on it, because the fields of the form need the window.
+    pub kubiq_found: Option<kubiq_proto::messages::AgentDefinition>,
+    /// That page saved its form or reset it: the next list replaces what the form holds, and the
+    /// page then shows this sentence.
+    pub kubiq_written: Option<&'static str>,
     /// The skills and MCP servers catalog: the application's layer, each project's, and the
     /// modals its pages raise. Each layer is only ever what the host last said it held.
     pub catalog: crate::state::catalog::CatalogState,

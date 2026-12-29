@@ -1001,6 +1001,8 @@ impl AppState {
         if mode == self.workbench.rail_mode {
             return;
         }
+        // A menu that is not on screen must not take the next Escape.
+        self.close_space_menu(cx);
         // The window is leaving one mode and entering another, so the outgoing mode's arrangement
         // is written down first — the rest of this function is about the incoming one.
         self.remember_view(cx);
@@ -1584,6 +1586,10 @@ impl AppState {
         }
         if self.notifications.open {
             self.close_notifications(cx);
+            return;
+        }
+        // The menu of a space, unless a dialog of the window is over it.
+        if self.top_layer().is_none() && self.close_space_menu(cx) {
             return;
         }
         let settings = &self.workbench.settings;
@@ -2366,9 +2372,7 @@ impl Render for AppState {
             self.restore_teams_chats(cx);
         }
         self.sync_composer_drafts(window, cx);
-        if let Some(definition) = self.workbench.settings.definition_found.take() {
-            self.open_definition_form(Some(definition), None, window, cx);
-        }
+        self.fill_kubiq_definition(window, cx);
         self.fill_project_form(window, cx);
         self.fill_ask_fields(window, cx);
         self.settle_publish(window, cx);

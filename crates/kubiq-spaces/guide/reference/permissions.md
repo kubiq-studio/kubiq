@@ -12,6 +12,7 @@ again on each call.
 | Network of a page | `[web]` with `connect` and `resource` | `fetch(url)` in the page |
 | A view in TSX inside Kubiq, `ui:nsh` | `[ui]` with `nsh = true`, from `api = "0.7"` | `ui.nsh(id, file)`: [nsh.md](nsh.md). Medium risk. The view itself has no power |
 | A page in the browser of the system | `[web]` with `live = true`, from `api = "0.3"` | `ui.html(id, page, { render: "live" })`: [html.md](html.md) |
+| The graphics card for a page, `web:webgl` | `[web]` with `webgl = true`, from `api = "0.9"` | `canvas.getContext("webgl2")` in the page: [html.md](html.md#webgl) |
 | A program that answers once | `[[permissions.proc]]`, one row for each use | `proc.exec("name", args)` |
 | A program that runs on | The same row with `stream = true` | `proc.spawn("name", args)` |
 | Projects, tasks and agents of Kubiq | `[permissions.kubiq]`, from `api = "0.2"` | `projects`, `tasks`, `agents`: [kubiq.md](kubiq.md) |
@@ -24,6 +25,7 @@ again on each call.
 | A sign-in at a service | `[[permissions.oidc]]`, from `api = "0.6"` | `oidc.authorize`: [below](#sign-in-at-a-service) |
 | Functions and events for agents | `[permissions.channel]`, from `api = "0.6"` | `channel`: [kubiq.md](kubiq.md#functions-and-events-for-agents) |
 | Files of the project in the editor | none | `editor.link`, `editor.open`: [kubiq.md](kubiq.md#files-in-the-editor) |
+| Web pages in the browser of the user | none, in a step of the user | `links.open`, from `api = "0.9"`: [kubiq.md](kubiq.md#web-pages) |
 | The clipboard, write only | none, in a step of the user | `ui.clipboard.write(text)` |
 
 ## Ask for the least

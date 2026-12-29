@@ -146,6 +146,8 @@ pub struct Web {
     pub resource: Vec<String>,
     /// A page may run in the browser of the system, in the window (`render: "live"`). Since API 0.3.
     pub live: bool,
+    /// The browser that draws the pages may use the graphics card, for WebGL. Since API 0.9.
+    pub webgl: bool,
 }
 
 /// What the interface may run for the space.
@@ -920,6 +922,7 @@ impl Manifest {
         self.check_oidc(&mut out);
         self.check_channel(&mut out);
         self.check_ui(&mut out);
+        self.check_webgl(&mut out);
         self.check_bound(&mut out);
         if let Some(kubiq) = &self.permissions.kubiq {
             if kubiq.projects.is_none() {
@@ -1063,6 +1066,18 @@ impl Manifest {
                     "{key} needs API 0.7, and space.api is `{major}.{minor}`."
                 ));
             }
+        }
+    }
+
+    /// `[web] webgl` came with API 0.9.
+    fn check_webgl(&self, out: &mut Vec<String>) {
+        let api = self.space.api.as_deref().and_then(crate::api::wanted);
+        if self.web.webgl
+            && let Some((major, minor)) = api.filter(|api| *api < (0, 9))
+        {
+            out.push(format!(
+                "web.webgl needs API 0.9, and space.api is `{major}.{minor}`."
+            ));
         }
     }
 
@@ -1378,6 +1393,18 @@ fn web_origin(origin: &str, schemes: &[&str]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn webgl_came_with_0_9() {
+        let read = |api: &str| {
+            Manifest::parse(&format!(
+                "manifest = 1\n[space]\nid = \"a.b\"\nname = \"N\"\nversion = \"0.1.0\"\napi = \"{api}\"\n\
+                 entry = \"src/main.ts\"\n[web]\nwebgl = true\n"
+            ))
+        };
+        assert!(read("0.9").unwrap().web.webgl);
+        assert!(format!("{:?}", read("0.8").unwrap_err()).contains("web.webgl needs API 0.9"));
+    }
 
     #[test]
     fn a_space_has_a_few_tags_and_one_side_to_open_on() {

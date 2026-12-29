@@ -15,6 +15,7 @@ pub(crate) mod listen;
 mod secrets;
 pub mod talk;
 mod tools;
+mod trace;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -34,7 +35,7 @@ use kubiq_spaces::agent_runs::{Offer, Start};
 use kubiq_spaces::host::{self, HostOptions, House};
 use kubiq_spaces::html::HtmlMode;
 use kubiq_spaces::mirror::Mirror;
-use kubiq_spaces::proto::{PickWhat, Setup as AgentSetup};
+use kubiq_spaces::proto::{ConsoleLine, Level, PickWhat, Setup as AgentSetup};
 use kubiq_spaces::scopes::Effective;
 use kubiq_spaces::services::Services;
 use kubiq_spaces::testing::Setup;
@@ -265,12 +266,36 @@ pub struct Live {
     window: Option<(ClientId, Mailbox)>,
     /// Who waits for the answer of a `Request::Eval`, by its `ask`.
     evals: HashMap<u64, flume::Sender<Evaluated>>,
+    /// The same for a `Request::Look`.
+    looks: HashMap<u64, flume::Sender<serde_json::Value>>,
+    /// The last messages between the interface and the script.
+    pub trace: trace::Trace,
 }
 
 /// The value, or the error that the code threw, as the console writes it.
 type Evaluated = Result<String, String>;
 
+/// How a [`Spaces::restart`] went.
+pub enum Went {
+    Settled,
+    /// The new version did not load, and the one of before still runs.
+    Kept(String),
+    Late,
+}
+
+pub struct Restarted {
+    pub went: Went,
+    /// The place in the console just before it, as a cursor has it.
+    pub run: u64,
+    pub line: u64,
+}
+
 impl Live {
+    /// The number of the next console line.
+    pub fn lines(&self) -> u64 {
+        self.dropped + self.mirror.console.len() as u64
+    }
+
     /// Why nothing can be done with the space now. The card is for the user alone.
     pub fn refuses(&self) -> Option<String> {
         if !self.asks.is_empty() {
@@ -286,9 +311,17 @@ impl Live {
         self.of_app || project.is_some_and(|p: ProjectId| p == place.root || p == place.owner)
     }
 
+    /// Does it run in the root of the agent itself, and not in the project that owns this workspace? The
+    /// same path can run in both.
+    fn is_own(&self, place: &Place) -> bool {
+        let project = self.project.as_ref().and_then(|p| p.parse().ok());
+        self.of_app || project == Some(place.root)
+    }
+
     /// Do what an agent asks for, and let the window of the user show it.
     pub fn act(&mut self, client: &flume::Sender<Request>, request: Request) {
         self.mirror.typed(&request);
+        self.trace.sent(&request, false);
         if let (
             Some((_, window)),
             Request::Input {
@@ -333,7 +366,7 @@ struct Owed {
 /// What the window said that changes a copy.
 enum Note {
     Open(InstanceId, Box<Live>),
-    Said(Request),
+    Said(InstanceId, Box<Request>),
 }
 
 struct Engine {
@@ -467,20 +500,11 @@ impl Spaces {
                         };
                         Some(Note::Open(*instance, Box::new(live)))
                     }
-                    Request::Input { .. }
-                    | Request::Answer { .. }
-                    | Request::Permissions { open: false, .. } => {
-                        Some(Note::Said((*request).clone()))
+                    other => {
+                        let instance = other.instance();
+                        let said = instance.zip(trace::request(other));
+                        said.map(|(id, said)| Note::Said(id, Box::new(said)))
                     }
-                    // The copy needs only that the dialog closed. A path and a secret stay out of it.
-                    Request::Picked { instance, pick, .. } => Some(Note::Said(Request::Picked {
-                        instance: *instance,
-                        pick: *pick,
-                        chosen: Default::default(),
-                        remember: false,
-                        setup: None,
-                    })),
-                    _ => None,
                 };
                 if let Some(note) = note {
                     let _ = engine.notes.send(note);
@@ -747,11 +771,13 @@ impl Spaces {
                 return Err("still loading".into());
             }
             live.evals.insert(ask, answer);
-            let _ = client.send(Request::Eval {
+            let request = Request::Eval {
                 instance,
                 source,
                 ask: Some(ask),
-            });
+            };
+            live.trace.sent(&request, false);
+            let _ = client.send(request);
             Ok(())
         });
         sent.ok_or(NOT_RUNNING)??;
@@ -760,6 +786,72 @@ impl Spaces {
                 live.evals.remove(&ask);
             })
         })
+    }
+
+    /// What the Inspector and the Resources tabs of the window show of a running space. No tab
+    /// changes, because the answer comes here alone.
+    pub fn look(
+        &self,
+        place: &Place,
+        path: &str,
+        wait: Duration,
+    ) -> Result<serde_json::Value, String> {
+        let ask = self.ticket();
+        let (answer, answered) = flume::bounded(1);
+        let sent = self.with_live(place, path, |instance, live, client| {
+            live.looks.insert(ask, answer);
+            let _ = client.send(Request::Look { instance, ask });
+        });
+        sent.ok_or(NOT_RUNNING)?;
+        answered.recv_timeout(wait).map_err(|e| {
+            self.gave_up(place, path, e, wait, "the space", |live| {
+                live.looks.remove(&ask);
+            })
+        })
+    }
+
+    /// Start a running space again from its files, and wait until it runs, stops, asks the user, or
+    /// does not load. The window does nothing for it. `None` when the space does not run.
+    pub fn restart(&self, place: &Place, path: &str, wait: Duration) -> Option<Restarted> {
+        let (run, starts, line) = self.with_live(place, path, |id, live, client| {
+            live.mirror.crashed = None;
+            let request = Request::Reload { instance: id };
+            live.trace.sent(&request, false);
+            let _ = client.send(request);
+            (live.run, live.starts, live.lines())
+        })?;
+        let end = Instant::now() + wait;
+        loop {
+            let went = self.with_live(place, path, |_, live, _| {
+                // The version of before goes on when the new one does not load. Only a line of the
+                // engine says it.
+                let new = live.mirror.console.iter();
+                let new = new.skip(line.saturating_sub(live.dropped) as usize);
+                let kept = |l: &ConsoleLine| {
+                    l.level == Level::Error && l.text.starts_with(host::RELOAD_FAILED)
+                };
+                match () {
+                    _ if live.starts > starts || live.run != run => Some(Went::Settled),
+                    _ if live.mirror.crashed.is_some() || !live.asks.is_empty() => {
+                        Some(Went::Settled)
+                    }
+                    _ => {
+                        let failed = new.clone().find(|l| kept(l));
+                        failed.map(|l| Went::Kept(l.text.clone()))
+                    }
+                }
+            });
+            let went = match went {
+                None => Went::Settled,
+                Some(Some(went)) => went,
+                Some(None) if Instant::now() >= end => Went::Late,
+                Some(None) => {
+                    std::thread::sleep(LOOK_EVERY);
+                    continue;
+                }
+            };
+            return Some(Restarted { went, run, line });
+        }
     }
 
     /// Why no answer came from `whom` in a running space. `forget` takes the question back.
@@ -795,11 +887,14 @@ impl Spaces {
         path: &str,
         read: impl FnOnce(&Live) -> T,
     ) -> Option<T> {
-        for (lives, _) in self.windows(place) {
-            let all = lives.lock();
-            let mut ended = all.ended.iter().rev();
-            if let Some((_, live)) = ended.find(|(_, l)| l.path == path && l.is_of(place)) {
-                return Some(read(live));
+        for own in [true, false] {
+            for (lives, _) in self.windows(place) {
+                let all = lives.lock();
+                let mut ended = all.ended.iter().rev();
+                let fits = |l: &Live| l.path == path && l.is_of(place) && (!own || l.is_own(place));
+                if let Some((_, live)) = ended.find(|(_, l)| fits(l)) {
+                    return Some(read(live));
+                }
             }
         }
         None
@@ -824,11 +919,14 @@ impl Spaces {
         path: &str,
         read: impl FnOnce(InstanceId, &mut Live, &flume::Sender<Request>) -> T,
     ) -> Option<T> {
-        for (lives, client) in self.windows(place) {
-            let mut all = lives.lock();
-            let mut here = all.open.iter_mut();
-            if let Some((id, live)) = here.find(|(_, l)| l.path == path && l.is_of(place)) {
-                return Some(read(*id, live, &client));
+        for own in [true, false] {
+            for (lives, client) in self.windows(place) {
+                let mut all = lives.lock();
+                let mut here = all.open.iter_mut();
+                let fits = |l: &Live| l.path == path && l.is_of(place) && (!own || l.is_own(place));
+                if let Some((id, live)) = here.find(|(_, l)| fits(l)) {
+                    return Some(read(*id, live, &client));
+                }
             }
         }
         None
@@ -837,11 +935,14 @@ impl Spaces {
     /// Read each space that runs in this project now, and one of the application in one window.
     pub fn each_live<T>(&self, place: &Place, read: impl Fn(&Live) -> T) -> Vec<T> {
         let (mut out, mut seen) = (Vec::new(), HashSet::new());
-        for (lives, _) in self.windows(place) {
-            let all = lives.lock();
-            for live in all.open.values().filter(|l| l.is_of(place)) {
-                if seen.insert(live.path.clone()) {
-                    out.push(read(live));
+        for own in [true, false] {
+            for (lives, _) in self.windows(place) {
+                let all = lives.lock();
+                let fits = |l: &&Live| l.is_of(place) && (!own || l.is_own(place));
+                for live in all.open.values().filter(fits) {
+                    if seen.insert(live.path.clone()) {
+                        out.push(read(live));
+                    }
                 }
             }
         }
@@ -861,12 +962,14 @@ fn note_down(lives: &Lives, note: Note) {
         Note::Open(instance, live) => {
             all.open.insert(instance, *live);
         }
-        Note::Said(request) => {
-            let live = request.told().and_then(|id| all.open.get_mut(&id));
-            let Some(live) = live else { return };
+        Note::Said(id, request) => {
+            let Some(live) = all.open.get_mut(&id) else {
+                return;
+            };
+            live.trace.sent(&request, true);
             live.mirror.typed(&request);
             // The user closed the card that shows the answers of before.
-            if matches!(request, Request::Permissions { .. }) {
+            if matches!(*request, Request::Permissions { open: false, .. }) {
                 live.asks.clear();
             }
         }
@@ -899,6 +1002,18 @@ fn take(lives: &Lives, event: &Event) -> Option<talk::Heard> {
         }
         return None;
     }
+    if let Event::Inspect {
+        ask: Some(ask),
+        value,
+        ..
+    } = event
+    {
+        if let Some(answer) = live.looks.remove(ask) {
+            let _ = answer.send(value.clone());
+        }
+        return None;
+    }
+    live.trace.came(event);
     // Not for the mirror: each agent can read that one, and an answer is for the agent that asked.
     if matches!(event, Event::Called { .. } | Event::Emitted { .. }) {
         return live.talk.take(event);
@@ -971,6 +1086,7 @@ fn for_agents(event: &Event) -> bool {
     matches!(
         event,
         Event::Evaluated { .. }
+            | Event::Inspect { ask: Some(_), .. }
             | Event::Channel { .. }
             | Event::Called { .. }
             | Event::Emitted { .. }
@@ -985,7 +1101,9 @@ impl Copies {
         live.mirror.crashed = whole.crashed;
         live.asks.clear();
         live.evals.clear();
+        live.looks.clear();
         live.talk = Default::default();
+        live.trace = Default::default();
         live.window = None;
         let same = |l: &Live| {
             let one = l.project == live.project || (l.of_app && live.of_app);

@@ -34,6 +34,11 @@ is active, and the active one is shown by the accent colour on both its icon and
 group is not decoration: a `PROJECT` mode with no folder open draws the page saying so, and an `APP`
 mode answers whether or not one is open.
 
+**The first entry under `APP` is no mode: it is the Kubiq agent** (`D345`), with the Kubiq mark and the label
+`Kubiq`. A click opens or closes its side panel in the mode on screen (`AppState::toggle_kubiq_panel`). The dot on
+the mark is its state, and the tooltip says it in words. The icon and the label have the accent colour while the
+panel is on screen. No setting hides the entry.
+
 **Under the modes, the projects this window holds, once it holds more than one.** Bottom-justified
 badges, each in the project's own colour with its initial — or, where project settings set an
 override, up to two letters of its own choosing — and its full name as the tooltip; a click
@@ -968,8 +973,8 @@ knowledge-base source rather than the project — `wip/kb.md`), one per open cha
 document — and one each for the explorer, the log console — which is [`logs.md`](./logs.md) — the
 outline, and the centre. A mode with side furniture of its own adds to that list: Git's four, the
 knowledge base's documents explorer, the board's task (`PanelKind::Task`, the report or the form for
-whatever the columns select) and the agents list (`PanelKind::AgentsExplorer`). The Dashboard has the Kubiq agent
-(`PanelKind::KubiqAgent`), which needs no project.
+whatever the columns select) and the agents list (`PanelKind::AgentsExplorer`). Every mode can have the Kubiq agent
+(`PanelKind::KubiqAgent`), which needs no project. The rail opens it, and it is closed in a mode until then (`D345`).
 
 **Placement is a property of the kind of panel, not a special case.** The explorer sits in the left
 or the right region and nowhere else, because an explorer squeezed into the bottom is a sixty-pixel
@@ -3112,7 +3117,8 @@ host only ever holds paths it handed out; `split_line_suffix()` reads a `:line[:
 `file_link()` an absolute path or `file://` URL. `AppState::follow_link` (`app/editor.rs`) is the
 one link policy: a file link goes through `project_relative` to `navigate()`, or to
 `open_guest_file` plus `reveal_ide` for its line; a web link raises `FileDialog::OpenUrl` unless
-`WorkbenchState::url_choice` holds an unexpired answer (`BROWSER_REMEMBER`, an hour). `app/nav.rs` is the router. `current_destination()` matches
+`WorkbenchState::url_choice` holds an unexpired answer (`BROWSER_REMEMBER`, an hour). A link of a space goes
+through `open_space_link()`, which keeps its answers by instance and site (`D346`). `app/nav.rs` is the router. `current_destination()` matches
 the rail mode, reads the screen's own selection and asks `where_locus()`; `navigate()` resolves the
 project — handing the whole destination to another window's `AppState` and raising that window when
 it is the one holding the project — sets the rail mode, calls one `reveal_*`, and keeps the

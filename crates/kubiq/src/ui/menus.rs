@@ -378,7 +378,10 @@ pub fn hidden_agents(app: &AppState, cx: &App) -> Vec<MenuEntry> {
             rows.push(
                 with_identity(MenuEntry::new(label.title.clone()), &label.identity)
                     .tooltip(label.tooltip)
-                    .icon(IconName::Bot)
+                    .icon(match app.kubiq_agent(cx) == Some(id) {
+                        true => Icon::new(crate::ui::kit::KUBIQ_AGENT_ICON),
+                        false => Icon::new(IconName::Bot),
+                    })
                     .on(move |this, _, cx| this.reveal_agent_for_mode(id, cx)),
             );
         }

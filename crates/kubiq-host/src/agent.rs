@@ -2102,10 +2102,22 @@ impl Agents {
         &self,
         default: Option<&DefaultAgent>,
     ) -> Result<(AgentDefinition, bool)> {
-        let definitions = self.definitions()?;
-        if let Some(it) = definitions.iter().find(|it| it.id == KUBIQ_DEFINITION) {
-            return Ok((it.clone(), false));
+        let written = self
+            .definitions()?
+            .into_iter()
+            .find(|it| it.id == KUBIQ_DEFINITION);
+        match written {
+            Some(it) => Ok((it, false)),
+            None => Ok((self.reset_kubiq_definition(default)?, true)),
         }
+    }
+
+    /// Write the built-in definition of the Kubiq agent, over the one that is there (`D345`).
+    pub fn reset_kubiq_definition(
+        &self,
+        default: Option<&DefaultAgent>,
+    ) -> Result<AgentDefinition> {
+        let definitions = self.definitions()?;
         let (agent_type, model) = self
             .shipped_harness(default)
             .ok_or_else(|| anyhow!("no harness is installed on this machine"))?;
@@ -2115,8 +2127,8 @@ impl Agents {
         let definition = AgentDefinition {
             id: KUBIQ_DEFINITION.to_string(),
             description: Some(
-                "Coordinates the agents and the tasks of every open project. It runs on the \
-                 side panel of the Dashboard."
+                "Coordinates the agents and the tasks of every open project. Its chat is a side \
+                 panel that the rail opens in each mode."
                     .to_string(),
             ),
             agent_type,
@@ -2154,7 +2166,7 @@ impl Agents {
         };
         self.save_definition(definition.clone())
             .context("writing the definition of the Kubiq agent")?;
-        Ok((definition, true))
+        Ok(definition)
     }
 
     /// Point the definitions [`Self::ensure_default_definitions`] seeds at `default` — the

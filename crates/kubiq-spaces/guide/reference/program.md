@@ -156,8 +156,9 @@ export async function log(count: number): Promise<string> {
 
 ## Commands, status and messages
 
-* `commands.add` puts an action in the command list. `pinned` shows it as a button in the title row
-  with its full `title`, so keep a pinned title to one or two words. Adding the same id replaces it.
+* `commands.add` puts an action in the menu of the space, which is behind its three dots. `pinned` puts it
+  before the others. Give a command that the user needs often a `key`, or a button in a form. Adding the same
+  id replaces it.
 * `ui.status` sets the line at the bottom. Use it for counts and connection state.
 * `ui.toast` confirms something that the user did. Do not use it for background events.
 * `await ui.confirm({ title, text, ok, danger: true })` before anything that destroys.

@@ -3097,3 +3097,97 @@ fn the_definition_form_keeps_its_delegates(cx: &mut TestAppContext) {
     );
     assert_eq!(saved, ["gone", "reviewer"]);
 }
+
+/// The page of the Kubiq agent edits the global definition `Kubiq`, and needs no start of the agent
+/// (`D345`).
+#[gpui::test]
+fn the_kubiq_agent_page_edits_and_resets_its_definition(cx: &mut TestAppContext) {
+    use kubiq::ext::ids;
+    use kubiq_proto::messages::KUBIQ_DEFINITION;
+    let fixture = Fixture::open(cx);
+    fixture.said();
+    fixture
+        .state
+        .update(cx, |state, cx| state.open_kubiq_settings(cx));
+    cx.run_until_parked();
+    let resets = |said: &[Message]| -> Vec<bool> {
+        said.iter()
+            .filter_map(|message| match message {
+                Message::EnsureKubiqDefinition { reset } => Some(*reset),
+                _ => None,
+            })
+            .collect()
+    };
+    let said = fixture.said();
+    assert_eq!(resets(&said), [false], "the page needs a definition");
+    assert!(
+        !said
+            .iter()
+            .any(|message| matches!(message, Message::OpenKubiqAgent { .. })),
+        "and no agent"
+    );
+    let answer = |cx: &mut TestAppContext, definition: &kubiq_proto::messages::AgentDefinition| {
+        let definitions = vec![a_definition("Worker", None), definition.clone()];
+        fixture
+            .host
+            .send(To::Everyone, Message::AgentDefinitions { definitions });
+        cx.run_until_parked();
+        draw(&fixture, cx);
+    };
+    let mut built_in = a_definition(KUBIQ_DEFINITION, None);
+    built_in.prompt = Some("Coordinate.".to_string());
+    built_in.mcps = vec!["kubiq-agents".to_string()];
+    answer(cx, &built_in);
+    let prompt = |cx: &mut TestAppContext| {
+        fixture.state.read_with(cx, |state, cx| {
+            assert_eq!(state.workbench.settings.nav, section(ids::KUBIQ_AGENT));
+            assert!(state.workbench.settings.definition_form.is_some());
+            state.new_agent_prompt.read(cx).value().to_string()
+        })
+    };
+    assert_eq!(prompt(cx), "Coordinate.");
+
+    fixture.with(cx, |state, window, cx| {
+        state
+            .new_agent_prompt
+            .update(cx, |field, cx| field.set_value("Be brief.", window, cx));
+        let form = state.workbench.settings.definition_form.as_mut().unwrap();
+        form.model = Some("opus".to_string());
+        form.mcps.clear();
+    });
+    // A list that arrives for another reason does not take the changes.
+    answer(cx, &built_in);
+    assert_eq!(prompt(cx), "Be brief.");
+
+    fixture.said();
+    fixture.with(cx, |state, _, cx| state.save_new_agent_definition(cx));
+    let saved = fixture
+        .said()
+        .into_iter()
+        .find_map(|message| match message {
+            Message::SaveAgentDefinition {
+                definition,
+                replaces: None,
+            } => Some(definition),
+            _ => None,
+        })
+        .expect("the page saves the definition");
+    assert_eq!(saved.id, KUBIQ_DEFINITION);
+    assert_eq!(saved.project, None);
+    assert_eq!(saved.prompt.as_deref(), Some("Be brief."));
+    assert_eq!(saved.model.as_deref(), Some("opus"));
+    assert!(saved.mcps.is_empty());
+    answer(cx, &saved);
+    assert_eq!(prompt(cx), "Be brief.", "the page stays after a save");
+
+    fixture.with(cx, |state, _, cx| state.reset_kubiq_definition(cx));
+    assert_eq!(resets(&fixture.said()), [true]);
+    answer(cx, &built_in);
+    assert_eq!(prompt(cx), "Coordinate.");
+
+    // The list of the definitions does not draw the form of this page.
+    fixture.with(cx, |state, _, cx| {
+        state.set_settings_nav(section(ids::AGENT_DEFINITIONS), cx);
+        assert!(state.workbench.settings.definition_form.is_none());
+    });
+}

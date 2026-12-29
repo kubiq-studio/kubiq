@@ -28,17 +28,18 @@ Do not raise `api` because a newer version exists. Raise it when you use somethi
 number runs for more users.
 
 One Kubiq can hold more than one version, and it then runs spaces of each side by side. Today it has 0.1,
-0.2, 0.3, 0.4, 0.5, 0.6, 0.7 and 0.8. The newest is 0.8. Version 0.2 added `projects`, `tasks` and `agents` ([kubiq.md](kubiq.md)). Version 0.3 added split
+0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8 and 0.9. The newest is 0.9. Version 0.2 added `projects`, `tasks` and `agents` ([kubiq.md](kubiq.md)). Version 0.3 added split
 regions and docks ([compose.md](compose.md)), live pages ([html.md](html.md)) and seven components of Kubiq
 ([a2ui.md](a2ui.md)). Version 0.4 added
 `scopes` ([scopes.md](scopes.md)). Version 0.5 added what the user selects, `connections`, `secrets`, `shell`,
 `tools` and agents that a space writes to and starts ([permissions.md](permissions.md), [kubiq.md](kubiq.md)).
 Version 0.6 added `oidc` ([permissions.md](permissions.md)), `editor` and `channel` ([kubiq.md](kubiq.md)), and
 `layout.dock` ([compose.md](compose.md)). Version 0.7 added NSH views, `ui.nsh` ([nsh.md](nsh.md)).
-Version 0.8 added `kubiq/nsh/kit`, the controls of Kubiq for a view ([nsh.md](nsh.md#the-look-of-kubiq)). None changed anything else. A manifest with a table of 0.5 needs
+Version 0.8 added `kubiq/nsh/kit`, the controls of Kubiq for a view ([nsh.md](nsh.md#the-look-of-kubiq)).
+Version 0.9 added `links` ([kubiq.md](kubiq.md#web-pages)) and `[web] webgl` ([html.md](html.md#webgl)). None changed anything else. A manifest with a table of 0.5 needs
 `api = "0.5"`, and one with `[[permissions.oidc]]`, `[permissions.channel]` or `scope = "app"`
 ([package.md](package.md#project-or-application)) needs `api = "0.6"`. `[ui] nsh = true` needs
-`api = "0.7"`.
+`api = "0.7"`, and `[web] webgl = true` needs `api = "0.9"`.
 
 ## Read it in the script
 

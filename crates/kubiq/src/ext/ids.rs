@@ -51,6 +51,8 @@ pub const SEARCH: SlotId = SlotId::new("kubiq.settings.search");
 pub const DATABASES: SlotId = SlotId::new("kubiq.settings.databases");
 pub const HARNESSES: SlotId = SlotId::new("kubiq.settings.harnesses");
 pub const AGENT_DEFINITIONS: SlotId = SlotId::new("kubiq.settings.agent-definitions");
+/// The definition of the Kubiq agent, as a page of its own (`D345`).
+pub const KUBIQ_AGENT: SlotId = SlotId::new("kubiq.settings.kubiq-agent");
 pub const SKILLS: SlotId = SlotId::new("kubiq.settings.skills");
 pub const MCP_SERVERS: SlotId = SlotId::new("kubiq.settings.mcp-servers");
 pub const ISOLATION: SlotId = SlotId::new("kubiq.settings.isolation");

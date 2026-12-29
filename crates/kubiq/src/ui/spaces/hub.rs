@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 use web_time::Instant;
 
+use crate::state::windows::WindowRegistry;
 use crate::theme;
 use gpui::{App, AppContext as _, Context, Entity, Rgba, Window};
 use kubiq_proto::ids::ProjectId;
@@ -18,7 +19,7 @@ use kubiq_spaces::scopes::Effective;
 use kubiq_spaces::work::{Progress, WorkOp, WorkReply};
 
 use crate::ui::spaces::setup::Probe;
-use crate::ui::spaces::view::{OpenFile, Phase, Send, SpaceView};
+use crate::ui::spaces::view::{OpenFile, OpenLink, Phase, Send, SpaceView};
 
 /// The time between two batches of events. The window draws at most once for each batch, whatever a
 /// script sends.
@@ -43,12 +44,15 @@ pub struct Hub {
     pub unsaved: BTreeSet<PathBuf>,
     /// The space whose tab comes forward. The docks take it.
     pub raise: Option<InstanceId>,
-    /// In the order of their tabs.
+    /// Those of every project of the window, in the order of their tabs.
     pub open: Vec<(InstanceId, Entity<SpaceView>)>,
+    /// The space in front. It is always one that the project in front shows ([`Hub::here`]).
     pub active: Option<InstanceId>,
-    /// The spaces that an agent opened in a project that was not in front. One of the application
+    /// The space that was in front in each other project.
+    last: HashMap<Option<ProjectId>, InstanceId>,
+    /// The spaces that opened in a project that was not in front. One of the application
     /// comes forward when its manifest says that it is one.
-    pub behind: BTreeSet<InstanceId>,
+    behind: BTreeSet<InstanceId>,
     /// The project in front. For a linked workspace it is the project that owns it.
     project: Option<ProjectId>,
     /// The folder that holds the project in front, when it is on this machine. A new space goes
@@ -66,6 +70,8 @@ pub struct Hub {
     pub probe: Option<Probe>,
     /// Opens a file of a project in the editor of the window.
     pub files: Option<OpenFile>,
+    /// Opens a web address in the browser that the user selects.
+    pub links: Option<OpenLink>,
 }
 
 impl Hub {
@@ -80,6 +86,7 @@ impl Hub {
             raise: None,
             open: Vec::new(),
             active: None,
+            last: HashMap::new(),
             behind: BTreeSet::new(),
             project: None,
             beside: None,
@@ -90,6 +97,7 @@ impl Hub {
             dark: None,
             probe: None,
             files: None,
+            links: None,
         }
     }
 
@@ -145,7 +153,14 @@ impl Hub {
         cx: &mut Context<Self>,
     ) {
         if self.project != project {
+            if let Some(active) = self.active {
+                self.last.insert(self.project, active);
+            }
             self.project = project;
+            self.active = self.last.get(&project).copied().or(self.active);
+            self.settle_active(cx);
+            // It was for the project that went.
+            self.raise = None;
             cx.notify();
         }
         if self.rules != *rules {
@@ -178,19 +193,56 @@ impl Hub {
         self.rules.effective(project, id)
     }
 
+    /// Does the project in front show this space? It shows its own and those of the application. One
+    /// that runs under no project has no other place, so each project shows it.
+    pub fn here(&self, view: &SpaceView, cx: &App) -> bool {
+        view.is_app() || view.project.is_none_or(|id| self.in_front(id, cx))
+    }
+
+    /// Is this the project in front, or a linked workspace of it?
+    pub fn in_front(&self, project: ProjectId, cx: &App) -> bool {
+        self.project == Some(owner(project, cx))
+    }
+
+    /// The open spaces that the project in front shows, in the order of their tabs.
+    fn shown<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = InstanceId> + 'a {
+        let here = self.open.iter().filter(|(_, v)| self.here(v.read(cx), cx));
+        here.map(|(id, _)| *id)
+    }
+
+    /// The space in front is one that the project shows, or none.
+    fn settle_active(&mut self, cx: &App) {
+        let first = self.shown(cx).next();
+        let stays = self.active.filter(|id| self.shown(cx).any(|s| s == *id));
+        self.active = stays.or(first);
+    }
+
+    /// The user looks at the tab of this space now.
+    pub fn look_at(&mut self, instance: InstanceId, cx: &mut Context<Self>) {
+        // The tab can say so after another project came to the front.
+        let here = self.shown(cx).any(|id| id == instance);
+        if here && self.active.replace(instance) != Some(instance) {
+            cx.notify();
+        }
+    }
+
     /// The space of this path under this project, when it is open. One of the application is under
-    /// each project.
+    /// each project. A linked workspace counts for the project that owns it.
     pub fn find(
         &self,
         path: &str,
         project: Option<ProjectId>,
         cx: &App,
     ) -> Option<(InstanceId, Entity<SpaceView>)> {
-        let of = |v: &Entity<SpaceView>| {
-            let v = v.read(cx);
-            v.path == path && (v.is_app() || v.project == project)
+        let same = |of: &dyn Fn(&SpaceView) -> bool| {
+            let mut open = self.open.iter().map(|(id, v)| (id, v, v.read(cx)));
+            let found = open.find(|(_, _, v)| v.path == path && of(v));
+            found.map(|(id, view, _)| (*id, view.clone()))
         };
-        self.open.iter().find(|(_, v)| of(v)).cloned()
+        let own = |id: Option<ProjectId>| id.map(|id| owner(id, cx));
+        same(&|v| v.is_app() || v.project == project)
+            .or_else(|| same(&|v| v.project == own(project)))
+            .or_else(|| same(&|v| own(v.project) == own(project)))
     }
 
     /// Open a space under a project and bring it forward. One that is open already comes forward as
@@ -207,19 +259,35 @@ impl Hub {
             self.show(id, cx);
             return view;
         }
+        self.start(path, project, window, cx)
+    }
+
+    /// Run a space that is not open under this project. It comes forward when the project in front
+    /// shows it.
+    pub fn start(
+        &mut self,
+        path: String,
+        project: Option<ProjectId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<SpaceView> {
         self.tell_theme();
         let instance = self.next;
         self.next += 1;
         let send = self.send.clone();
         let (probe, files) = (self.probe.clone(), self.files.clone());
+        let links = self.links.clone();
         let view = cx.new(|cx| {
             let mut view = SpaceView::new(instance, path.clone(), project, send, window, cx);
             view.probe = probe;
             view.files = files;
+            view.links = links;
             view
         });
         self.open.push((instance, view.clone()));
-        self.show(instance, cx);
+        if !self.show(instance, cx) {
+            self.behind.insert(instance);
+        }
         (self.send)(Request::Open {
             instance,
             path,
@@ -228,10 +296,15 @@ impl Hub {
         view
     }
 
-    /// Bring a space that is open to the front.
-    pub fn show(&mut self, instance: InstanceId, cx: &mut Context<Self>) {
-        (self.active, self.raise) = (Some(instance), Some(instance));
+    /// Bring a space that is open to the front. `false` when it belongs to another project, which
+    /// `AppState::go_to_space` brings to the front first.
+    pub fn show(&mut self, instance: InstanceId, cx: &mut Context<Self>) -> bool {
+        let here = self.shown(cx).any(|id| id == instance);
+        if here {
+            (self.active, self.raise) = (Some(instance), Some(instance));
+        }
         cx.notify();
+        here
     }
 
     /// Ask the host about files. The own spaces of `project` are on its list too. `then` runs after
@@ -296,14 +369,16 @@ impl Hub {
         let Some(at) = self.open.iter().position(|(id, _)| *id == instance) else {
             return;
         };
+        let tabs: Vec<InstanceId> = self.shown(cx).collect();
         let (_, view) = self.open.remove(at);
         self.behind.remove(&instance);
+        self.last.retain(|_, id| *id != instance);
         view.update(cx, |v, cx| v.close(cx));
         if self.active == Some(instance) {
-            self.active = self
-                .open
-                .get(at.min(self.open.len().saturating_sub(1)))
-                .map(|o| o.0);
+            // The tab after it, or else the one before it.
+            let at = tabs.iter().position(|id| *id == instance);
+            let next = at.and_then(|at| tabs.get(at + 1).or_else(|| tabs.get(at.checked_sub(1)?)));
+            self.active = next.copied();
         }
         cx.notify();
     }
@@ -390,6 +465,8 @@ impl Hub {
     /// one of the same path closes, and the first one stands for it.
     fn settle_app(&mut self, instance: InstanceId, cx: &mut Context<Self>) {
         let behind = self.behind.remove(&instance);
+        // The scope can be another one now, and then other projects show the space.
+        self.settle_active(cx);
         let view = self.open.iter().find(|(id, _)| *id == instance);
         let Some(view) = view.map(|(_, view)| view.read(cx)).filter(|v| v.is_app()) else {
             return;
@@ -420,6 +497,23 @@ impl Hub {
                 tokens: tokens(),
             });
         }
+    }
+}
+
+/// The project that owns this one, for a linked workspace, or the project itself.
+fn owner(project: ProjectId, cx: &App) -> ProjectId {
+    let registry = cx.try_global::<WindowRegistry>();
+    registry.map_or(project, |registry| registry.project_of(project))
+}
+
+/// What a space runs in, for a list that has the spaces of every project.
+pub fn scope_name(view: &SpaceView, cx: &App) -> String {
+    let registry = cx.try_global::<WindowRegistry>();
+    let known = |id| registry?.project(owner(id, cx)).map(|p| &p.record.name);
+    match view.project {
+        _ if view.is_app() => "App".into(),
+        Some(id) => known(id).cloned().unwrap_or_else(|| "Project".into()),
+        None => "No project".into(),
     }
 }
 

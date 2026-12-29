@@ -862,6 +862,7 @@ fn a_web_link_asks_which_browser_and_remembers_a_ticked_answer(cx: &mut TestAppC
         Some(FileDialog::OpenUrl {
             url: url.clone(),
             remember: false,
+            space: None,
         })
     );
 

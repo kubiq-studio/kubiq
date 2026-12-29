@@ -199,8 +199,6 @@ pub struct BrowserTab {
     /// "Browse via remote": the tab's webview goes through the loopback forward proxy that
     /// browses as this saved remote host. Per tab; toggling it rebuilds the webview.
     pub via_remote: Option<ViaRemote>,
-    /// The space that used the tab last, and when. The bar shows the name for a moment.
-    pub driven_by: Option<(String, web_time::Instant)>,
 }
 
 /// Where a proxied tab's traffic leaves from: a saved remote host, through a proxy on this port.
@@ -231,7 +229,6 @@ impl BrowserTab {
             zoom: 1.0,
             viewport: None,
             via_remote: None,
-            driven_by: None,
         }
     }
 

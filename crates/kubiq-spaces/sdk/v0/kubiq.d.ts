@@ -181,7 +181,8 @@ declare module "kubiq" {
        * `"live"` runs the page in a browser inside the window: smooth, with every gesture and input
        * method. It needs `live = true` under `[web]`. A page is a picture where the system has no
        * such browser, where the user said no, and when the page stands inside another surface.
-       * `"picture"` draws the page elsewhere and shows pictures of it. It is the default.
+       * `"picture"` draws the page elsewhere and shows pictures of it. It is the default. For WebGL in a
+       * picture, write `webgl = true` under `[web]`, from API 0.9.
        * @since 0.3
        */
       render?: "live" | "picture";
@@ -499,6 +500,23 @@ declare module "kubiq" {
   };
 
   /**
+   * Web pages in a browser. It needs no permission: Kubiq shows the address, and the user selects the
+   * browser of the system or the one of Kubiq. In both the page is a page of the user, and the space gets
+   * nothing back.
+   *
+   * A link in the Markdown of a `Text` and an `<a href="https://…">` in an HTML page do the same on a
+   * click, with no call.
+   * @since 0.9
+   */
+  export const links: {
+    /**
+     * Open an `http` or `https` address. Only while the space handles an action of the user, as
+     * `ui.clipboard.write`. Encode what comes from data with `encodeURIComponent`.
+     */
+    open(url: string): void;
+  };
+
+  /**
    * What the running space has for the agents of Kubiq: functions that they call, and events that they
    * subscribe to. An agent reaches them with the tools `space_functions`, `space_call`,
    * `space_subscribe` and `space_events` of the MCP server `kubiq-spaces`. Needs
@@ -721,7 +739,7 @@ declare module "kubiq" {
    * `projects`, `projects-all`, `tasks-read`, `tasks-write`, `agents-read`, `clipboard`. Since 0.5
    * also `fs-pick`, `connections`, `connections-write`, `secrets`, `agents-message`, `agents-start`,
    * `agents-headless`, `shell`, `tools-read`, `tools-write`. Since 0.6 also `oidc`
-   * and `channel`.
+   * and `channel`. Since 0.9 also `web-gl`.
    * @since 0.4
    */
   type ScopeId = string;

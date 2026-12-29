@@ -31,6 +31,11 @@ definition is always written against a harness. It asks the target, **Model**, *
 agent as its opening instruction, a description and tags. The form is opened from a project's settings for a
 project definition, and from the application's settings for a global one.
 
+**Kubiq agent**, in the application's settings, is the same form for the one agent over every open project. It has
+no name and no **Delete**. **Reset to defaults** gives the first settings back, after a confirm. You can change it
+before the agent runs for the first time. A change applies to its next conversation: close the one that runs, and
+start the agent again.
+
 ## What you can do here
 
 - Create a definition from scratch with **Add agent**, or from a start you configured with **Save agent** in

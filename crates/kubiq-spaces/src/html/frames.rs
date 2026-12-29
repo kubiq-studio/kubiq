@@ -1,7 +1,8 @@
 //! `HtmlMode::Frames`: a headless Chromium draws the pages of the origin, and the interface gets
 //! pictures. For a platform with no embedded web view, and for headless runs.
 //!
-//! One browser for each host, started for the first page that somebody looks at. One browser
+//! One browser for each host, started for the first page that somebody looks at, and a second one for
+//! the pages that may use the graphics card (`[web] webgl`). One browser
 //! context for each surface, so cookies and storage never meet. One thread for each drawn page.
 //!
 //! **Pictures.** `Page.startScreencast` sends a frame when the page has painted, and only then. By
@@ -75,6 +76,7 @@ type Key = (InstanceId, u64, String);
 struct Slot {
     url: String,
     reach: String,
+    webgl: bool,
     opened: Instant,
     /// The way to the thread that draws it. `None` until somebody looks at the page.
     drawn: Option<flume::Sender<Msg>>,
@@ -86,7 +88,9 @@ type Pages = Arc<Mutex<HashMap<Key, Slot>>>;
 struct Shared {
     /// Used in place of what `cdp::find` would find.
     binary: Option<PathBuf>,
-    browser: Mutex<Option<Result<Arc<Browser>, String>>>,
+    /// The one without the graphics card, and the one with it. A page of the first is safe from what the
+    /// second allows.
+    browsers: [Mutex<Option<Result<Arc<Browser>, String>>>; 2],
     sink: OnceLock<HtmlSink>,
     theme: Mutex<(bool, BTreeMap<String, String>)>,
     /// The instances that know that there is no browser.
@@ -99,9 +103,9 @@ struct Shared {
 }
 
 impl Shared {
-    /// The browser of this host, started when there is none.
-    fn browser(&self) -> Result<Arc<Browser>, String> {
-        let mut slot = self.browser.lock().unwrap();
+    /// The browser of this host for these pages, started when there is none.
+    fn browser(&self, webgl: bool) -> Result<Arc<Browser>, String> {
+        let mut slot = self.browsers[webgl as usize].lock().unwrap();
         if self.stopped.load(Ordering::Relaxed) {
             return Err("The host has stopped.".into());
         }
@@ -112,8 +116,8 @@ impl Shared {
             _ => {}
         }
         let made = match &self.binary {
-            Some(path) => Browser::launch(path),
-            None => cdp::find().and_then(|path| Browser::launch(&path)),
+            Some(path) => Browser::launch(path, webgl),
+            None => cdp::find().and_then(|path| Browser::launch(&path, webgl)),
         };
         *slot = Some(made.clone());
         made
@@ -148,7 +152,7 @@ impl Frames {
             origin: Origin::new(),
             shared: Arc::new(Shared {
                 binary,
-                browser: Mutex::default(),
+                browsers: Default::default(),
                 sink: OnceLock::new(),
                 theme: Mutex::default(),
                 told: Mutex::default(),
@@ -168,9 +172,9 @@ impl Frames {
         cdp::find()
     }
 
-    /// The process of the browser, while it runs.
+    /// The process of the browser without the graphics card, while it runs.
     pub fn pid(&self) -> Option<u32> {
-        match &*self.shared.browser.lock().unwrap() {
+        match &*self.shared.browsers[0].lock().unwrap() {
             Some(Ok(browser)) => browser.pid(),
             _ => None,
         }
@@ -209,6 +213,7 @@ impl Frames {
             surface: key.2.clone(),
             url: slot.url.clone(),
             reach: slot.reach.clone(),
+            webgl: slot.webgl,
             opened: slot.opened,
             tx: tx.clone(),
             rx,
@@ -239,6 +244,7 @@ impl HtmlHost for Frames {
         let url = self.origin.open(open)?;
         let slot = Slot {
             reach: reach(&url, &web),
+            webgl: web.webgl,
             meter: Arc::new(Meter::new(base(&url))),
             url: url.clone(),
             opened,
@@ -383,7 +389,7 @@ impl HtmlHost for Frames {
 fn collect(shared: &Shared, pages: &Pages, switch: &flume::Receiver<bool>) {
     let mut on = false;
     let mut next = Instant::now();
-    let mut tree = Tree::default();
+    let mut trees: [Tree; 2] = Default::default();
     loop {
         let told = if on {
             switch.recv_deadline(next)
@@ -402,7 +408,7 @@ fn collect(shared: &Shared, pages: &Pages, switch: &flume::Receiver<bool>) {
             meter.switch(on);
         }
         if !on {
-            tree = Tree::default();
+            trees = Default::default();
             *shared.whole.lock().unwrap() = None;
         }
         // The switch does not make a collection come sooner.
@@ -415,12 +421,17 @@ fn collect(shared: &Shared, pages: &Pages, switch: &flume::Receiver<bool>) {
         }
         let drawn = meters.iter().filter(|m| m.drawn()).count() as u32;
         // The lock is held while a browser starts. Then there is nothing to read yet.
-        let pid = shared.browser.try_lock().ok().and_then(|b| match &*b {
-            Some(Ok(browser)) if browser.alive() => browser.pid(),
-            _ => None,
+        let pids = shared.browsers.each_ref().map(|browser| {
+            browser.try_lock().ok().and_then(|b| match &*b {
+                Some(Ok(browser)) if browser.alive() => browser.pid(),
+                _ => None,
+            })
         });
         // This looks at each process of the machine, so it is not done under the lock of `stats`.
-        let whole = pid.map(|pid| (Instant::now(), tree.collect(pid, drawn)));
+        let whole = (trees.iter_mut().zip(pids))
+            .filter_map(|(tree, pid)| Some(tree.collect(pid?, drawn)))
+            .reduce(BrowserStats::and)
+            .map(|stats| (Instant::now(), stats));
         *shared.whole.lock().unwrap() = whole;
     }
 }
@@ -434,14 +445,11 @@ impl Drop for Frames {
             }
         }
         // A poisoned lock still holds a browser that has to go.
-        let browser = self
-            .shared
-            .browser
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
-        if let Some(Ok(browser)) = browser {
-            browser.stop();
+        for browser in &self.shared.browsers {
+            let browser = browser.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(Ok(browser)) = browser {
+                browser.stop();
+            }
         }
     }
 }
@@ -458,6 +466,7 @@ struct Painter {
     surface: String,
     url: String,
     reach: String,
+    webgl: bool,
     opened: Instant,
     tx: flume::Sender<Msg>,
     rx: flume::Receiver<Msg>,
@@ -521,7 +530,7 @@ impl Painter {
     fn run(mut self) {
         loop {
             let began = Instant::now();
-            let browser = match self.shared.browser() {
+            let browser = match self.shared.browser(self.webgl) {
                 Ok(browser) => browser,
                 Err(why) => {
                     let first = self.shared.told.lock().unwrap().insert(self.instance);
@@ -992,7 +1001,7 @@ mod tests {
         let web = Web {
             connect: vec!["https://a.example".into(), "ws://[::1]:9".into()],
             resource: vec!["http://[fd00::1]".into()],
-            live: false,
+            ..Web::default()
         };
         assert_eq!(
             reach("http://127.0.0.1:4000/token/web/x.html", &web),

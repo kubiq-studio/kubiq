@@ -312,12 +312,16 @@ fn a_doc(revision: u64, packs: &[Pack]) -> CanvasDoc {
 
 /// A bundle with no files in it.
 fn an_archive() -> PathBuf {
-    let path = std::env::temp_dir().join(format!("kubiq-canvas-pack-{}", std::process::id()));
-    let mut bytes = b"[]".to_vec();
-    bytes.extend_from_slice(&0u64.to_le_bytes());
-    bytes.extend_from_slice(b"KUBQBND1");
-    std::fs::write(&path, bytes).unwrap();
-    path
+    // Written one time: the tests run side by side, and a second write empties the file first.
+    static PATH: std::sync::LazyLock<PathBuf> = std::sync::LazyLock::new(|| {
+        let path = std::env::temp_dir().join(format!("kubiq-canvas-pack-{}", std::process::id()));
+        let mut bytes = b"[]".to_vec();
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        bytes.extend_from_slice(b"KUBQBND1");
+        std::fs::write(&path, bytes).unwrap();
+        path
+    });
+    PATH.clone()
 }
 
 #[gpui::test]

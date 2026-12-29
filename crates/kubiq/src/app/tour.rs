@@ -384,7 +384,12 @@ fn drill_ins() -> Vec<Step> {
         step("settings-agent-definitions-edit", |s, window, cx| {
             app_section(s, ids::AGENT_DEFINITIONS, cx);
             later(window, cx, |s, window, cx| {
-                let first = s.workbench.settings.definitions.first().cloned();
+                let list = &s.workbench.settings.definitions;
+                // The Kubiq agent has a page of its own.
+                let first = list
+                    .iter()
+                    .find(|it| it.id != kubiq_proto::messages::KUBIQ_DEFINITION)
+                    .cloned();
                 s.open_definition_form(first, None, window, cx);
             });
         }),

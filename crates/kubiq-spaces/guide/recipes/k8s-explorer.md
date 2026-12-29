@@ -17,7 +17,7 @@ Complete source: the example `k8s-explorer`, pages `examples/k8s-explorer/<file>
 |   Pods    14 | Logs of the chosen pod          following | Overview, YAML|
 | other cluster| log, follows new lines                   | Events        |
 +--- a2ui -----+----------------- a2ui -------------------+---- a2ui -----+
-| title row: Pause   status: cluster, ready pods, warnings, clock          |
+| menu: Pause        status: cluster, ready pods, warnings, clock          |
 ```
 
 ## Decisions

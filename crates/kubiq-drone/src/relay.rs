@@ -1320,6 +1320,7 @@ fn refusal(message: &Message) -> Option<Message> {
         | OpenProjectBehind { .. }
         | ProjectOpenedBehind { .. }
         | OpenKubiqAgent { .. }
+        | EnsureKubiqDefinition { .. }
         | KubiqAgent { .. }
         | RefreshProject { .. }
         | GetPreferences { .. }

@@ -7,7 +7,7 @@ summary: Spaces, the small TypeScript applications that run inside Kubiq — the
 read_when: you are changing how a space runs, what it may do, the Spaces mode, how a space is edited or published, the settings of spaces, the manifest editor, the space API, a space test or the `kubiq-spaces` tools
 updated: 2026-12-29
 verified: 2026-12-29
-code_anchors: [crates/kubiq-spaces/src/lib.rs, crates/kubiq-spaces/src/host.rs, crates/kubiq-spaces/src/nsh.rs, crates/kubiq/src/ui/spaces/nsh.rs, crates/kubiq-spaces/src/scopes.rs, crates/kubiq-spaces/src/testing.rs, crates/kubiq-spaces/src/work.rs, crates/kubiq-spaces/src/workshop.rs, crates/kubiq-spaces/src/manifest_edit.rs, crates/kubiq-spaces/src/assets.rs, crates/kubiq-proto/src/spaces.rs, crates/kubiq-host/src/spaces/mod.rs, crates/kubiq-host/src/spaces/bench.rs, crates/kubiq-host/src/mcp/spaces.rs, crates/kubiq-host/src/mcp/space_channel.rs, crates/kubiq-host/src/mcp/format.rs, crates/kubiq-host/src/spaces/talk.rs, crates/kubiq-host/src/spaces/listen.rs, crates/kubiq-spaces/src/channel.rs, crates/kubiq/src/app/spaces.rs, crates/kubiq/src/app/space_picture.rs, crates/kubiq/src/ui/spaces/places.rs, crates/kubiq/src/ui/spaces/hub.rs, crates/kubiq/src/ui/spaces/code.rs, crates/kubiq/src/ui/spaces/docks.rs, crates/kubiq/src/ui/spaces/settings.rs, crates/kubiq/src/ui/spaces/manifest.rs, crates/kubiq-spaces/src/picks.rs, crates/kubiq-spaces/src/connections.rs, crates/kubiq-spaces/src/secrets.rs, crates/kubiq-spaces/src/shell.rs, crates/kubiq-spaces/src/tools.rs, crates/kubiq-spaces/src/agent_runs.rs, crates/kubiq-spaces/src/grants.rs, crates/kubiq-host/src/spaces/connections.rs, crates/kubiq-host/src/spaces/secrets.rs, crates/kubiq-host/src/spaces/tools.rs, crates/kubiq-host/src/spaces/agent_runs.rs, crates/kubiq/src/ui/spaces/pick.rs, crates/kubiq/src/ui/spaces/setup.rs, crates/kubiq/src/ui/spaces/step.rs, crates/kubiq-spaces/src/dialogs.rs, crates/kubiq-spaces/src/instances.rs, crates/kubiq-host/src/spaces/instances.rs, crates/kubiq-host/src/mcp/space_user.rs, crates/kubiq-host/src/mcp/sql/space.rs, crates/kubiq-host/src/mcp/store/space.rs, crates/kubiq-host/src/mcp/browser/space.rs, crates/kubiq/src/app/browser/space.rs, crates/kubiq-spaces/src/oidc.rs, crates/kubiq-spaces/src/editor.rs, crates/kubiq/src/ui/spaces/view.rs, crates/kubiq/src/ui/spaces/surface.rs]
+code_anchors: [crates/kubiq-spaces/src/lib.rs, crates/kubiq-spaces/src/host.rs, crates/kubiq-spaces/src/nsh.rs, crates/kubiq/src/ui/spaces/nsh.rs, crates/kubiq-spaces/src/scopes.rs, crates/kubiq-spaces/src/testing.rs, crates/kubiq-spaces/src/work.rs, crates/kubiq-spaces/src/workshop.rs, crates/kubiq-spaces/src/check.rs, crates/kubiq-spaces/src/runtime/lint.rs, crates/kubiq-spaces/src/runtime/compile.rs, crates/kubiq-host/src/spaces/trace.rs, crates/kubiq-spaces/src/manifest_edit.rs, crates/kubiq-spaces/src/assets.rs, crates/kubiq-proto/src/spaces.rs, crates/kubiq-host/src/spaces/mod.rs, crates/kubiq-host/src/spaces/bench.rs, crates/kubiq-host/src/mcp/spaces.rs, crates/kubiq-host/src/mcp/space_channel.rs, crates/kubiq-host/src/mcp/format.rs, crates/kubiq-host/src/spaces/talk.rs, crates/kubiq-host/src/spaces/listen.rs, crates/kubiq-spaces/src/channel.rs, crates/kubiq/src/app/spaces.rs, crates/kubiq/src/app/space_picture.rs, crates/kubiq/src/ui/spaces/places.rs, crates/kubiq/src/ui/spaces/hub.rs, crates/kubiq/src/ui/spaces/code.rs, crates/kubiq/src/ui/spaces/docks.rs, crates/kubiq/src/ui/spaces/settings.rs, crates/kubiq/src/ui/spaces/manifest.rs, crates/kubiq-spaces/src/picks.rs, crates/kubiq-spaces/src/connections.rs, crates/kubiq-spaces/src/secrets.rs, crates/kubiq-spaces/src/shell.rs, crates/kubiq-spaces/src/tools.rs, crates/kubiq-spaces/src/agent_runs.rs, crates/kubiq-spaces/src/grants.rs, crates/kubiq-host/src/spaces/connections.rs, crates/kubiq-host/src/spaces/secrets.rs, crates/kubiq-host/src/spaces/tools.rs, crates/kubiq-host/src/spaces/agent_runs.rs, crates/kubiq/src/ui/spaces/pick.rs, crates/kubiq/src/ui/spaces/setup.rs, crates/kubiq/src/ui/spaces/step.rs, crates/kubiq-spaces/src/dialogs.rs, crates/kubiq-spaces/src/instances.rs, crates/kubiq-host/src/spaces/instances.rs, crates/kubiq-host/src/mcp/space_user.rs, crates/kubiq-host/src/mcp/sql/space.rs, crates/kubiq-host/src/mcp/store/space.rs, crates/kubiq-host/src/mcp/browser/space.rs, crates/kubiq/src/app/browser/space.rs, crates/kubiq-spaces/src/oidc.rs, crates/kubiq-spaces/src/editor.rs, crates/kubiq-spaces/src/links.rs, crates/kubiq/src/ui/spaces/view.rs, crates/kubiq/src/ui/spaces/surface.rs]
 depends_on: [tech-transport, tech-architecture, feat-workbench]
 review_cycle: monthly
 ---
@@ -25,12 +25,13 @@ test it while it runs. No mode is only for writing spaces (`D314`).
 
 ### Where spaces come from
 
-The page of the mode has three groups. **Current projects** has the spaces of the projects that are open in
-the window. It is not there when no open project has a space. **Registry** has the packages, and **Examples**
+The page of the mode has three groups. **Current project** has the spaces of the project in front, and the
+spaces of the application that the other open projects hold. **Registry** has the packages, and **Examples**
 the examples of the build. A group with nothing in it is not drawn. *Open folder* and *Open package* run a
 space that is in no group. The page and the settings show the examples only while
 *Enable dev settings* is on (`Tier::Dev`). An open example keeps running when it goes off. A project keeps its spaces in `spaces/<name>`, so they are in
-version control with it. A project whose own folder has a `space.toml` is a space too.
+version control with it. A project whose own folder has a `space.toml` is a space too. A card shows the state of the
+space when it runs in the project in front.
 
 A space has two places. The **folder** is where it is written, and it runs from there. A space from a folder
 has the badge `dev`. The **registry** is the local list of packages, with each published version of a space.
@@ -41,6 +42,11 @@ Both can be open at the same time. They have separate data and separate answers.
 - **The manifest says what a space runs in** (`D338`). `scope` is `project`, which is the default, or `app`.
 - A space of a project opens in the project that holds it, or else in the project in front, and stays in that
   project. `$project` in its manifest is that folder. It closes when the project leaves the window.
+- **A space of a project runs once in each open project** (`D344`), so one path can have several instances. To
+  open it again in the same project shows the one that runs. A linked workspace counts for the project that owns it.
+  The space of an agent is the exception: an agent reaches only an instance of its workspace or of the owner project.
+- **Each instance has a process of its own.** The instances of one path share the saved state (`data/<id>/`) and the
+  browser of the pages (`G695`).
 - A space of the application runs once in a window, whichever project is in front. It has no `$project`, and
   a permission for a folder there is an error of the manifest. It does not close with a project. The answers
   of the user count for all projects. `projects = "current"` is the project that the window shows, as for each
@@ -50,18 +56,21 @@ Both can be open at the same time. They have separate data and separate answers.
 - Before the script runs, the **consent card** shows each power that the manifest asks for. A row with no
   answer is denied. Kubiq asks again when the ask, the code source or the project changes.
 - A folder reloads on each save. The old runtime runs until the new one has loaded, and the state stays.
-- A space that stops keeps its last picture and shows the reason.
-- Spaces run on the machine of the window. They do not run on a drone.
+- A space that stops keeps its last picture and shows the reason. Spaces run on the machine of the window, not on a drone.
 
 ### Where a space stands
 
-A space that runs is a tab of the window, with its icon and a mark for its state. Under the tab there is one
-row, with the name of the space, its commands and its buttons.
+A space that runs is a tab of the window, with its name, its icon and a mark for its state. Under the tab there is
+one thin row with one button, the menu. The row also shows a reload that is not finished. The menu has the version
+and the source, then *Permissions*, *Reload* and *Developer tools*, then the commands of the script with the pinned
+ones first. A space that the user can write also has *Edit code*, *Publish* and *Ask an agent*. The keys of the
+commands work with the menu closed.
 
 - **The manifest names the side.** `pane` is `centre`, `left`, `right` or `bottom`. A space in a side dock stands beside the main view. A space whose manifest is not read yet has no tab.
-- **The tab is in the Spaces, IDE and Explorer modes.** The Spaces mode shows each space that runs. The other
-  two show the spaces of the project in front and those of the application, which stand there with no project
-  too. A project with one space of its own that runs has it in the main view there, beside the files. A space
+- **The tab is in the Spaces, IDE and Explorer modes.** They show the spaces of the project in front and those of
+  the application, which stand there with no project too. A switch of the project switches the tabs, the side
+  panels and the developer tools, and the other spaces go on. The window remembers the space in front for each
+  project. A space that runs under no project shows in the Spaces mode of each one. A project with one space of its own that runs has it in the main view there, beside the files. A space
   of the application does not count for that.
 - **An agent that opens a space of another project** does not change what is in front. A space of the
   application comes to the front when its manifest is read.
@@ -69,16 +78,17 @@ row, with the name of the space, its commands and its buttons.
   Spaces mode. In the other modes, and for a companion, they stand inside the tab of the space. `dock: false`
   keeps a panel there always.
 - **`layout.dock(side, panel)` opens a panel in the docks at any time** and brings it to the front. The side is
-  `left`, `right`, `bottom` or `centre`. The panel stands in the Spaces, IDE and Explorer modes, where the
-  space has its tab. A space holds 8 of them. `layout.set` does not close one, unless it names the same id.
-  `closable` is `true` when the panel does not say it, and `close`, `focus`, `update` and `on("close")` work
-  for it.
-- **The developer tools are tabs of the bottom dock**: Console, Inspector and Checks. The
-  Inspector has three tabs of its own: Inspector, Messages and Stats. One
-  button of the space shows and hides them. The × of a tool hides that tool.
+  `left`, `right`, `bottom` or `centre`. The panel stands in the Spaces, IDE and Explorer modes, where the space has
+  its tab. A space holds 8 of them. `layout.set` does not close one, unless it names the same id. `closable` is `true`
+  when the panel does not say it, and `close`, `focus`, `update` and `on("close")` work for it.
+- **The developer tools are one panel of the bottom dock**, with the tabs Console, Inspector, Messages, Stats and
+  Checks. A package has no Checks. The panel shows the tools of the space in front, and has its name. The tab that
+  the user looked at last comes back, for each space. An error puts a dot on the panel and on Console. The menu of
+  the space shows and hides the panel, and its × hides it.
 - **The × of a space closes it.** The files that are written stay.
-- **The list of running spaces** shows what each one uses. When the last one closes, the page of spaces comes
-  back.
+- **The list of running spaces** has each instance of the window, from every project, and shows what each one uses.
+  Each has its scope: `App`, or the name of its project. A click goes to that project and shows the space. When the
+  last one closes, the page of spaces comes back.
 - `tags` in the manifest are words that the card of the space shows, 12 at most.
 
 ### Switches and scopes
@@ -123,9 +133,8 @@ The host takes only an entry of its own list. An agent cannot answer the dialog.
 - A dialog for a file is one of Kubiq first. Its button opens the dialog of the system.
 - A space sees a picked file under `$picked/<n>/<name>`, never its path on the disk. A pick holds 64 files at
   most, a space 512, and a file 16 MiB.
-- The user selects only databases and stores that are open to agents, in projects that the space sees. The
-  script gets the id, the name and the driver, and no address. A changed definition is another entry, so the
-  user selects again.
+- The user selects only databases and stores that are open to agents, in projects that the space sees. The script gets
+  the id, the name and the driver, and no address. A changed definition is another entry, so the user selects again.
 - A connection with a database binds the space to that database. A connection without one opens all databases
   of the server that the account can read.
 
@@ -193,8 +202,7 @@ yes of the user (`D323`).
   that is not allowed.
 - `browser_open` always opens a new tab, 8 at most. `browser_list_tabs` gives the id and the loading state only.
 - `browser_screenshot` is refused, because a picture also shows frames and images of other sites.
-- The tab bar shows `In use: Space <name>` for 10 seconds after a command. The tabs stay open when the space
-  closes.
+- The bar of a tab does not name the space (`D346`). The tabs stay open when the space closes.
 
 ### Views in TSX
 
@@ -204,10 +212,9 @@ yes of the user (`D323`).
   network, no process, no clipboard, no window and no file dialog.
 - It draws only inside its surface. It gets the keys after a press in it or the Tab key, and not by its own code.
 - The manifest needs `[ui] nsh = true`. The consent card has a row for it, and the scope is `ui-nsh`.
-- The view has the look of the theme and follows a change of it: the colours, square corners, the type sizes and
-  the interface size. `kubiq/nsh/kit` (API 0.8) has the controls of Kubiq, with the coloured left edge. The
-  template and the guide use it. `look: "standard"` of `ui.nsh` keeps the
-  corners and the type sizes of Tailwind for one view.
+- The view has the look of the theme and follows a change of it: the colours, square corners, the type sizes and the
+  interface size. `kubiq/nsh/kit` (API 0.8) has the controls of Kubiq, with the coloured left edge. The template and
+  the guide use it. `look: "standard"` of `ui.nsh` keeps the corners and the type sizes of Tailwind for one view.
 - Its console lines and its errors are in the Console of the space.
 - A call into the view that is too long ends. A view that cannot continue shows a note, and the program goes on.
 - `requires = ["gpui-fast"]` under `[space]` names a need of the space. `[ui] nsh = true` includes it. A build
@@ -231,11 +238,15 @@ and API 0.6 adds `oidc`.
   to `http://127.0.0.1/callback` with a free port, or to the `redirect` of the row. The endpoint opens before
   the dialog and takes one `GET` with the state of this sign-in. The user has 5 minutes, and 10 at most. A newer
   sign-in of the space ends the one before. `form_post` and the implicit flow are not supported.
-- **A space opens a file of its project in the editor** with no permission. `editor.link` makes a
-  `kubiq://./files/` link for the Markdown of a `Text` or for `<a>` in an HTML page. A page opens one file a
-  second at most. `editor.open` works only in an action of the user. A space of the application opens
-  the file in the project in front. With no project no file opens, and the console says so.
-
+- **A space opens a file of its project in the editor** with no permission. `editor.link` makes a `kubiq://./files/`
+  link for the Markdown of a `Text` or for `<a>` in an HTML page, one file a second at most. `editor.open` works only in
+  an action of the user. A space of the application opens the file in the project in front, or none without a project.
+- **A space opens a web page in a browser** with no permission (`D346`). A press on an `http` or `https` link in the
+  Markdown of a `Text` or on an `<a>` of an HTML page does it, and `links.open` (API 0.9) in an action of the user.
+  In the dialog **Open link** the user selects **Default browser** or **Kubiq browser**, for this time, or for one hour
+  for that instance and site. One action opens one page. The space cannot read the page.
+- **An HTML page draws with WebGL on the graphics card** with `[web] webgl = true` (API 0.9) and the permission
+  `web:webgl` (`D348`). Without a card the processor draws.
 - **An agent of a space** runs on the same conversation code as a chat of the user. Its title is the name of
   the space. A chat is a tab that stays. A headless agent has no tab, answers no to each permission request,
   and ends when the space closes, crashes or loses the permission.
@@ -246,9 +257,7 @@ and API 0.6 adds `oidc`.
   assignee of a task.
 - **A space never writes into `.kubiq` of a project,** also not in a folder that the user selected. Those files
   say what runs with no question. A space cannot rename or delete a folder that holds `.kubiq`.
-- **A space keeps 8 plans (8 MiB)** in a project, and a new one removes only its own oldest one.
-- **A test has fakes** for connections, secrets, agents, tools, instances and the dialogs. Shell and HTTP are
-  real.
+- **A space keeps 8 plans (8 MiB)** in a project, and a new one removes its own oldest one. **A test has fakes** for connections, secrets, agents, tools, instances and the dialogs. Shell and HTTP are real.
 
 ### Making one
 
@@ -294,18 +303,27 @@ the file at its line. The space under test is the one that the user uses, so eac
 ### The agent
 
 The MCP server `kubiq-spaces` gives an agent the guide, the types and the examples (`space_docs`), and the
-loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `space_screenshot`,
-`space_state`, `space_logs`, `space_act`, `space_eval`, `space_stop`, `space_pin_libs`, `space_pack`,
-`space_list`. The agent and the user look at the same running space. Four more tools are for the functions and
-events of a space that runs ([below](#an-agent-and-a-space-that-runs)).
+loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `space_restart`,
+`space_screenshot`, `space_state`, `space_logs`, `space_devtools`, `space_act`, `space_eval`, `space_stop`,
+`space_pin_libs`, `space_pack`, `space_list`. The agent and the user look at the same running space.
 
-- **`space_screenshot` gives a picture of the space, or of one panel or surface.** The space and the view come
-  to the front first. The picture holds the space alone, because the rest of the window can show another
-  project. There is no picture while a card, a dialog or a menu covers the window, while the user looks at
-  another project, or while the window capture is off in the settings. A build on GPUI Fast gives no
-  picture (`G684`). The text of the answer names each part
-  that is blank, as a live page is.
-- **`space_run` starts a space that runs again**, and `space_stop` closes it with its tab.
+- **`space_check` finds the errors without a run** (`D347`): every syntax error, an import that leads nowhere, a
+  module that the script engine does not compile, an assignment to a constant or an import, and a test file with
+  an unknown step. It warns about a name that is not declared, about what nothing uses and about code that never
+  runs. An error stops a publish, and a warning does not. A script that no module imports gives warnings alone,
+  unless the space has `[ui] nsh = true`. With `file` and `text` it checks a text before the agent writes it.
+  Types are not checked. The Checks tool, `spaces-cli check` and a publish use the same check.
+- **`space_test` checks first**, and runs no test when the check has an error outside `tests/`. A failed case has
+  the number of the step, the reason, the error lines of the console and the texts on the surfaces.
+- **`space_restart` starts a running space again** and gives the console lines since then. When the new version
+  does not load, the one of before still runs. The saved state stays.
+- **`space_devtools` gives the messages, the numbers, the runtime and the errors.** No tab of the window
+  changes. What the user selected, answered, copied, typed or did in a control has its kind and its size alone.
+- **`space_screenshot` gives a picture of the space, or of one panel or surface.** The space and the view come to the
+  front first. The picture holds the space alone, because the rest of the window can show another project. There is no
+  picture while a card, a dialog or a menu covers the window, while the user looks at another project, or while the
+  window capture is off in the settings. A build on GPUI Fast gives no picture (`G684`). The text of the answer names
+  each part that is blank, as a live page is.
 - **`space_logs` reads the console** from a cursor, so an agent gets each line one time. It says how many lines
   are gone and why the space stopped. The console of a closed space stays until its window closes.
 - **`space_eval` runs code and answers its value.** It works only in a space of the project of the agent, whose
@@ -314,7 +332,6 @@ events of a space that runs ([below](#an-agent-and-a-space-that-runs)).
   click throws. No code runs while the card waits.
 - **An agent never signs and never publishes.** `space_pack` writes a package with no signature.
 - **`space_new` makes a space in `spaces/` of the project of the agent.** Its sandbox lets it write there.
-- **An agent never answers the consent card.** `space_run` answers that the space waits for the user.
 - **A step is only what the user does inside the space.** `testing::act` holds the list of steps, for a test
   and for `space_act`. The answer to a card or to a dialog of Kubiq, the files of spaces and the rules of
   the settings are not on it.
@@ -325,7 +342,7 @@ events of a space that runs ([below](#an-agent-and-a-space-that-runs)).
 - A link in `spaces/` or in the library that leads out of it makes no space there. A space from elsewhere
   can have powers that the user gave to it.
 - A built-in example is read-only, because its folder goes with the build. The user clones it.
-- An agent never answers a dialog of Kubiq for a running space. A test answers its own.
+- **An agent never answers the consent card or a dialog of Kubiq** for a running space. A test answers its own.
 
 ### An agent and a space that runs
 
@@ -367,10 +384,9 @@ four tools of `kubiq-spaces` (`D339`):
 
 ## Contract
 
-- **Messages.** `Spaces` and `SpacesEvent` (`kubiq-proto/src/spaces.rs`). They carry the message set of the
-  engine whole. An instance number belongs to one window. The rows are in
-  [the transport contract](../tech/transport-contract.md). `SpacesEvent::Agent` comes before the start of an
-  agent of a space.
+- **Messages.** `Spaces` and `SpacesEvent` (`kubiq-proto/src/spaces.rs`). They carry the message set of the engine
+  whole. An instance number belongs to one window. The rows are in [the transport
+  contract](../tech/transport-contract.md). `SpacesEvent::Agent` comes before the start of an agent of a space.
 - **Settings.** `HostSettings::spaces`: the rules of the application and of each project, by the id of the
   owner project.
 - **Files.** `spaces/` under the config root: `library/`, `examples/<hash>/`, `data/<id>/<source>/` and
@@ -378,8 +394,7 @@ four tools of `kubiq-spaces` (`D339`):
   `library/publishers.json` has the folder that published each id last. `picks.json`, beside `grants.json`, has the
   choices that the user told Kubiq to remember. A secret is in the keychain, under the key kind `space`.
   On macOS and Linux only the user can read the file.
-- **The space API** has a version of its own. Its rules, the package
-  format, the pages and the safe mode have notes in the folder `docs` of `crates/kubiq-spaces`.
+- **The space API** has its own version. The folder `docs` of `crates/kubiq-spaces` has its rules and more notes.
 
 ## Implementation
 
@@ -390,16 +405,16 @@ four tools of `kubiq-spaces` (`D339`):
 - **Host.** `kubiq-host/src/spaces/mod.rs`: `Spaces` holds one engine for each window, from its first request
   until `client_gone()`. `Shared` is the engine's `House`: it answers rules and project folders. It asks the
   run loop through `SpacesAsk`. `bench.rs` gives projects, tasks and agents.
-- **The powers of API 0.5.** `kubiq-spaces/src/` checks each call in `picks.rs`, `connections.rs`,
-  `secrets.rs`, `shell.rs`, `tools.rs`, `instances.rs` and `agent_runs.rs`. The host does the work in
-  `spaces/connections.rs`, `spaces/secrets.rs`, `spaces/tools.rs`, `spaces/instances.rs` and
-  `spaces/agent_runs.rs`.
+- **The powers of API 0.5.** `kubiq-spaces/src/` checks each call in `picks.rs`, `connections.rs`, `secrets.rs`,
+  `shell.rs`, `tools.rs`, `instances.rs` and `agent_runs.rs`. The host does the work in `spaces/connections.rs`,
+  `spaces/secrets.rs`, `spaces/tools.rs`, `spaces/instances.rs` and `spaces/agent_runs.rs`.
+- **Links to web pages.** `links.rs` checks the address. `SpaceView::open_link()` gives it to
+  `AppState::open_web_link()`, which each other link of Kubiq uses too.
 - **The sign-in and the files of API 0.6.** `oidc.rs` makes the address, holds the endpoint and reads the
   answer. `editor.rs` reads the links. `ui/spaces/pick.rs` opens the browser. `SpaceView::open_file()` and
   `follow()` in `ui/spaces/view.rs` open the file.
-- **Tools.** A call goes through `mcp::server::Desk`, the dispatch of the MCP listener. The tables `READS`,
-  `WRITES` and `REFUSED` in `tools.rs` classify each tool, and a test of the host compares them with the
-  catalogue.
+- **Tools.** A call goes through `mcp::server::Desk`, the dispatch of the MCP listener. The tables `READS`, `WRITES`
+  and `REFUSED` in `tools.rs` classify each tool, and a test of the host compares them with the catalogue.
 - **Dialogs.** `kubiq-spaces/src/dialogs.rs` holds the line of dialogs and the calm rule.
 - **The user of a tool call.** `kubiq-host/src/mcp/space_user.rs` is how a handler asks: `confirm`, `site` and
   `selected`. It is `None` for an agent. The handlers of a space are in `mcp/sql/space.rs`, `mcp/store/space.rs`,
@@ -416,6 +431,12 @@ four tools of `kubiq-spaces` (`D339`):
   tool, for 15 s at most. `app/space_picture.rs` draws the window and cuts the space out of the same frame.
   `ui/spaces/places.rs` has the box of each surface from that draw. `kit::overlay::raise()` counts what covers
   the window. The capture of the operating system is no fallback, because it sees other windows.
+- **The check.** `check.rs` puts the parts together, for a space or for one text. `runtime/lint.rs` has the rules over
+  the semantic model of oxc, and `GLOBALS`, the names of the runtime. `runtime/compile.rs` compiles each module in
+  QuickJS and runs none. That is a locked worker with `Boot::compile`. `loader::deep()` gives the parser a deep stack.
+- **The developer tools of an agent.** `spaces/trace.rs` keeps the last 200 messages of each space, and 256 KiB
+  of them at most. `Request::Look` asks for the runtime and the numbers, and `Event::Inspect` with an `ask` goes to
+  the tool alone. A look counts the pages for the next 60 s.
 - **An answer of an eval.** `Request::Eval` carries `ask`, and `Event::Evaluated` gives it back with the value
   or the error. It goes to the tool that asked and not to the window.
 - **The functions and events for agents.** `mcp/space_channel.rs` has the tools and `mcp/format.rs` the formats.
@@ -433,7 +454,9 @@ four tools of `kubiq-spaces` (`D339`):
   reference for authors and agents is `crates/kubiq-spaces/guide/reference/nsh.md`. The index of the full
   documentation is <https://nsh.dev/llms.txt>.
 - **Docks.** `ui/spaces/docks.rs` says which tabs and panels the spaces have in the mode that is in front, and
-  `sync()` makes the docks of the window agree. `SpaceView::project` is `None` for a space of the application,
+  `sync()` makes the docks of the window agree. `Hub::here()` is the one rule for what the project in front shows,
+  and `Hub::active` is always such a space. `AppState::go_to_space()` brings another project to the front.
+  `ui/spaces/dev.rs` draws the developer tools under one key for all spaces. `SpaceView::project` is `None` for a space of the application,
   and `opened_in` is the project of its start. `Instance::project()` in `host.rs` is the same rule in the engine.
   The editor of a manifest is a viewer of `space.toml`.
 - **Interface.** `AppState::spaces_hub()` makes the `Hub` of the window. It takes events in batches, so a fast
@@ -443,12 +466,10 @@ four tools of `kubiq-spaces` (`D339`):
 
 | What fails | What happens |
 |---|---|
-| A script does not stop | The host ends its worker. The space shows the reason and a Reload button |
-| A worker dies | The same. Its programs end. The other spaces go on |
+| A script does not stop, or a worker dies | The worker and its programs end. The space shows the reason and a Reload button. The other spaces go on |
 | A manifest does not read | The list shows the space with the reason. The editor shows the problem at its line |
 | A publish is refused | The dialog says why. The registry and the manifest do not change |
 | A selected connection is removed | The next call of it is refused |
-| The user cancels a dialog that a call needs | The call fails with `denied` and the permission `dialog`. Nothing changes |
 | No answer of a sign-in in time | The call fails with `timeout`. A no at the service (`access_denied`) is `denied` with the permission `oidc` |
 | The port of a sign-in is not available | The call fails before the dialog |
 | What a confirm showed changes before the yes | It does not run |
@@ -460,21 +481,20 @@ four tools of `kubiq-spaces` (`D339`):
 | A view does not compile, or the user refused `ui:nsh` | `ui.nsh` throws. The program can open a form |
 | An NSH view fails when it starts, or its program stops | The view ends and its surface shows a note. The Console has the reason |
 | An NSH view sends too much | A call rejects. Other messages are lost, and the Console says so once |
+| The process of the compiler does not start | The check says so in a warning, and gives the rest |
 | The window gives no picture for an agent | The tool answers the reason, and what the user can do |
-| The code of an eval gives no answer in 10 s | The tool says so. What the code started can still run |
-| A function for agents fails, or gives no answer in time | The tool gives the error, or says so. What the function started can still run |
+| The code of an eval (10 s) or a function for agents fails, or gives no answer in time | The tool gives the error, or says so. What it started can still run |
 | An agent calls a function that is not there | The error names the functions of the space |
 | The window closes | Each of its spaces ends, with each program that it started |
 
 ## Related docs
 
 - [Transport contract](../tech/transport-contract.md) — the message rows
-- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314`, `D317` to `D323`, `D337` to `D339`, `D341`
+- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314`, `D317` to `D323`, `D337` to `D339`, `D341`, `D344`, `D346` to `D348`
 - [Workbench](./workbench.md) — the modes and the panels
 
 ## Next steps
 
 - Lock the worker on macOS and Windows as on Linux.
-- Run the browser of a space in a real web view.
-- Run live pages on macOS and Windows.
+- Run the browser of a space in a real web view, and live pages on macOS and Windows.
 - Let a user install a package from a web address.

@@ -1241,6 +1241,28 @@ fn config_root_flag(args: impl Iterator<Item = String>) -> Option<PathBuf> {
     None
 }
 
+#[cfg(all(test, feature = "ui"))]
+mod tool_names {
+    /// The chat draws each tool of Kubiq by its plain name. This crate sees the two halves, so the
+    /// check that no tool is without one is here.
+    #[test]
+    fn every_tool_of_the_catalogue_has_a_plain_name() {
+        let missing: Vec<_> = kubiq_host::mcp::catalogue::catalogue()
+            .into_iter()
+            .flat_map(|server| {
+                let slug = server.name;
+                let tools = server.tools.into_iter();
+                tools.map(move |tool| (slug.clone(), tool.name))
+            })
+            .filter(|(server, tool)| kubiq::state::tool_names::known(server, tool).is_none())
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "add these to KUBIQ in crates/kubiq/src/state/tool_names.rs: {missing:?}"
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

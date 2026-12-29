@@ -44,6 +44,12 @@ impl AppState {
             .is_some_and(|panel| dock::on_screen(&self.dock, panel, cx))
     }
 
+    /// Whether a panel of this kind is the tab that its group displays. The region can be closed.
+    pub(crate) fn kind_displayed(&self, kind: &PanelKind, cx: &App) -> bool {
+        let id = self.panels.get(kind).map(|p| PanelId::from(p.entity_id()));
+        id.is_some_and(|id| dock::displayed(&self.dock, cx).contains(&id))
+    }
+
     /// The place on screen.
     pub(super) fn place(&self, cx: &App) -> Option<Place> {
         self.project(cx).map(|id| (id, self.workbench.rail_mode))

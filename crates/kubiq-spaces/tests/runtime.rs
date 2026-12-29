@@ -8,6 +8,21 @@ use kubiq_spaces::html::{HtmlMessage, Sent};
 use kubiq_spaces::proto::{Dialog, Event, LayoutChange, Level, Request};
 use serde_json::json;
 
+/// The check of a name that is not declared has a list of the names that are there.
+#[test]
+fn the_check_knows_each_global() {
+    let dir = space(&[(
+        "src/main.ts",
+        "console.log(Object.getOwnPropertyNames(globalThis).sort().join(\" \"));",
+    )]);
+    let mut h = Harness::new(Policy::AllowAll);
+    h.open(1, dir.path());
+    let line = h.line("structuredClone").text;
+    let mut known = kubiq_spaces::runtime::lint::GLOBALS.to_vec();
+    known.sort();
+    assert_eq!(line.split_whitespace().collect::<Vec<_>>(), known);
+}
+
 #[test]
 fn the_standard_globals_work() {
     let dir = space(&[(

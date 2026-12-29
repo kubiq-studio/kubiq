@@ -9,9 +9,6 @@
 //! `location` cannot be replaced by a page, and the check uses no function of the page. A script of
 //! an earlier command can change its own document only, and that one is on an allowed site.
 
-use std::time::Duration;
-use web_time::Instant;
-
 use gpui::Context;
 use kubiq_proto::browser::{
     BrowserCmd, BrowserContentFormat, NEEDS_SITE, NEEDS_TAB, SPACE_TABS_MAX, SpaceReach,
@@ -21,9 +18,6 @@ use serde_json::{Value, json};
 
 use super::{CONTENT_MAX, Pending, unquote, wrap_eval};
 use crate::app::AppState;
-
-/// How long the bar of a tab names the space after a command.
-pub(super) const DRIVEN: Duration = Duration::from_secs(10);
 
 /// The longest error of a page that goes on.
 const ERROR_MAX: usize = 2_000;
@@ -193,7 +187,6 @@ impl AppState {
                 let Some(id) = self.open_browser_in(project, url, true, cx) else {
                     return Some(Err("The project is not open in this window.".into()));
                 };
-                self.space_drives(&id, reach);
                 return Some(Ok(json!({"tab": id, "url": url, "new_tab": true})));
             }
             _ => {}
@@ -210,7 +203,6 @@ impl AppState {
                 None => return Some(Ok(json!({ NEEDS_TAB: true }))),
             },
         };
-        self.space_drives(&id, reach);
         let (loading, committed) = self
             .space_tab(&id)
             .map(|tab| (tab.loading, tab.committed))
@@ -259,13 +251,6 @@ impl AppState {
     /// A tab of any project of this window.
     fn space_tab(&self, id: &str) -> Option<&crate::state::browser::BrowserTab> {
         self.projects.values().find_map(|open| open.browser.tab(id))
-    }
-
-    fn space_drives(&mut self, id: &str, reach: &SpaceReach) {
-        let tab = self.projects.values_mut();
-        if let Some(tab) = tab.into_iter().find_map(|open| open.browser.tab_mut(id)) {
-            tab.driven_by = Some((reach.name.clone(), Instant::now()));
-        }
     }
 }
 

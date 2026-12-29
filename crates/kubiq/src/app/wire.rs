@@ -3524,13 +3524,20 @@ impl AppState {
             // Split by scope on arrival rather than at every read: `settings.definitions` is the
             // global list every surface without a project already draws, and the project-scoped
             // ones are only ever reached through `definitions_in`.
+            // A late answer of another host must not fill the page of the Kubiq agent, which saves here.
+            Message::AgentDefinitions { .. }
+                if host != HostRef::Local
+                    && self.workbench.settings.open
+                    && self.on_kubiq_settings() => {}
             Message::AgentDefinitions { definitions } => {
                 let (scoped, global): (Vec<_>, Vec<_>) =
                     definitions.into_iter().partition(|it| it.project.is_some());
-                self.workbench.settings.definitions = global;
-                self.workbench.settings.project_definitions = scoped;
-                self.workbench.settings.definition_form = None;
-                self.settle_definition_edit();
+                let settings = &mut self.workbench.settings;
+                let before = std::mem::replace(&mut settings.definitions, global);
+                settings.project_definitions = scoped;
+                if !self.settle_kubiq_definition(&before, cx) {
+                    self.workbench.settings.definition_form = None;
+                }
                 self.follow_definition_rename();
                 cx.notify();
             }
@@ -3644,10 +3651,11 @@ impl AppState {
                 cx.notify();
             }
             Message::AccountError { error } => {
-                // Harness entries are shown on the harness and both definition pages.
+                // Harness entries are shown on the harness page and on each definition page.
                 for section in [
                     SettingsSection(ext_ids::HARNESSES),
                     SettingsSection(ext_ids::AGENT_DEFINITIONS),
+                    SettingsSection(ext_ids::KUBIQ_AGENT),
                     SettingsSection(ext_ids::PROJECT_AGENT_DEFINITIONS),
                 ] {
                     self.workbench.settings.errors.insert(
@@ -3655,6 +3663,7 @@ impl AppState {
                         crate::state::settings::Notice::error(error.clone()),
                     );
                 }
+                self.workbench.settings.kubiq_written = None;
                 // A host that refuses the harness family (a drone) refuses a registry check or
                 // install with this, so neither may be left reading as in flight.
                 self.workbench.settings.acp_registry.checking = false;

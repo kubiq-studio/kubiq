@@ -55,7 +55,9 @@ use crate::theme::{Family, Role};
 use crate::ui::conversation::lineage;
 use crate::ui::kit::blocks::{self, Board, Fence, Look, Word};
 use crate::ui::kit::canvas::{self, Wire};
-use crate::ui::kit::{KubiqIcon, elided_with, harness_icon, mono, progress_ring_in};
+use crate::ui::kit::{
+    KUBIQ_AGENT_ICON, KubiqIcon, elided_with, harness_icon, mono, progress_ring_in,
+};
 use crate::ui::mark;
 use crate::ui::project_face::{ProjectFace, project_face};
 use crate::ui::teams::status::{card_colour, project_chip, status_chip, status_mark};
@@ -88,6 +90,8 @@ const BACKGROUND_EDGE: f32 = 4.0;
 
 /// What a card says about the other agents: who controls it, and what waits for it.
 struct Marks {
+    /// It is the Kubiq agent, which wears its own mark in the place of the harness's (`D345`).
+    kubiq: bool,
     /// It works for its parent and not for the user.
     background: bool,
     /// The agent that started it, with its handle.
@@ -99,8 +103,9 @@ struct Marks {
 impl Marks {
     /// The parent is looked for in every project that the window holds and not only in the work on
     /// the canvas: in the `Teams` of one project, the mark is what names a parent that is elsewhere.
-    fn of(app: &AppState, agent: &WorkAgent) -> Self {
+    fn of(app: &AppState, agent: &WorkAgent, cx: &App) -> Self {
         Marks {
+            kubiq: app.kubiq_agent(cx) == Some(agent.id),
             background: agent.control.background,
             parent: app
                 .controller_of(agent)
@@ -543,7 +548,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 // The live conversation is the better witness of what a card is doing than the
                 // host's periodic reading of it, and this mode draws no card without one.
                 status,
-                Marks::of(app, agent),
+                Marks::of(app, agent, cx),
                 context,
                 spend,
                 project,
@@ -926,11 +931,15 @@ fn agent_card(
             .flex_none()
             .items_center()
             .gap(px(5.0 * zoom))
-            .children((!agent.harness.is_empty()).then(|| {
-                Icon::new(harness_icon(&agent.harness))
+            .children((marks.kubiq || !agent.harness.is_empty()).then(|| {
+                let (icon, colour) = match marks.kubiq {
+                    true => (KUBIQ_AGENT_ICON, theme::accent()),
+                    false => (harness_icon(&agent.harness), theme::text_muted()),
+                };
+                Icon::new(icon)
                     .with_size(theme::icon_sm() * zoom)
                     .flex_none()
-                    .text_color(theme::text_muted())
+                    .text_color(colour)
             }))
             .child(
                 mono(label.identity.clone(), theme::text_muted())

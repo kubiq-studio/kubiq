@@ -7943,6 +7943,114 @@ browser build has no syntax colours in the editor, no TLS dialer, no `ssh`, no w
 panel. A new control that needs the machine of the interface must read `IN_PAGE`, and no check finds one that
 does not.
 
+### D344 — Spaces follow the project in front, and a project space has one instance for each project
+
+This changes `D317` and `D338`.
+
+- **The tabs of the Spaces mode are those of the project in front** and of the application. A space of a project
+  runs once in each open project. One path can have an instance in each of them at the same time.
+- **The list of running spaces has every instance of the window**, with its scope. It is the way to a space of
+  another project, and the place to stop it.
+- **The developer tools are one dock panel** with five tabs. Its key is the same for all spaces.
+- **The row of a space has only its menu.** The tab has the name and the icon.
+
+**Why:** the Spaces mode was the only one that showed work of another project. The same package is useful in two
+projects, with the folder and the permissions of each. The tools were three tabs of the dock, and one of them had
+three tabs of its own.
+
+**Rejected:** one process for all the instances of a space. Each worker process has its own lock, memory limit,
+pause and end, and the answers to the consent card differ for each project. With one process, the permissions of
+one project would reach the code that runs for another one, and one bad instance would stop them all. The
+instances share the saved state and the browser of the pages.
+
+**Cost:** each instance uses the memory of a process (`G695`). A pinned command of a script is no longer a button,
+so it takes two clicks or its key. A space that runs in another project shows only in the list.
+
+### D345 — The Kubiq agent opens in every mode from the rail, and has its own settings page
+
+This changes `D342`.
+
+- **The rail has an entry for it, first in the application's group.** The entry has the Kubiq mark and a dot for
+  the state. It is no `RailModeSpec`, because it changes no mode.
+- **A click opens or closes `PanelKind::KubiqAgent` in the mode on screen** (`AppState::toggle_kubiq_panel`). The
+  mode and the project stay. The panel is drawn in every mode and needs no project. It stays mode-owned, so each
+  mode keeps its own answer, and a mode that was never arranged opens without it.
+- **One mark on each surface**: `kit::KUBIQ_AGENT_ICON`, which is the icon `titlebar-about`.
+- **Its definition has a page in the application settings**, `kubiq.settings.kubiq-agent`. The page is the editor
+  of the definitions (`Level::Kubiq`) on the global definition `Kubiq`. There is no second store.
+- **The page needs no start.** `EnsureKubiqDefinition` writes the built-in definition when there is none, with no
+  system project and no agent. With `reset` it writes it over the one there is, after a confirm.
+- **A change applies to the next conversation.** A conversation keeps the prompt it started with.
+
+**Why the rail and not the titlebar:** a narrow window puts the titlebar's icons in its **More** panel, and the
+titlebar has the same mark for **About**. The group of the application is in every mode, with or without a project,
+and its first entry is never cut off.
+
+**Rejected:** a rail mode for the agent, because the user would leave the work that the question is about. A
+settings record of its own, because the host launches from the definition.
+
+**Cost:** the rail has room for one project badge less.
+
+### D346 — A link of a space opens where the user selects, and a tab does not name the space
+
+This changes the mark of `D323`.
+
+- **A press on a web link of a space opens it** through the dialog of each other link of Kubiq: the browser of the
+  system or the one of Kubiq. Before, such a link did nothing, and only the tool `browser_open` opened a page.
+- **A kept answer holds for the site and the instance of the space that gave the link.** The answer for the other
+  links of Kubiq (`WorkbenchState::url_choice`) opens no link of a space, because the code of a space is not trusted.
+- **One action opens one page.** The host counts `links.open` in each step. For a page that the host draws, it also
+  needs a press or a key of the user on that page in the last two seconds.
+- **No permission is necessary.** The space gets nothing back, and nothing opens without a press of the user. The
+  dialog shows the address. The answer can hold for one hour.
+- **The script cannot select the browser.** The dialog is what shows the address, so nothing goes around it.
+- **The bar of a browser tab has no `In use: Space …` mark**, also not after a command of `kubiq-browser`. The
+  sites that the user allowed, and the check in the page (`D323`), do not change.
+
+**Why:** a link is the usual way out of a dashboard, and a user reads most pages in the browser of the system. The
+mark stood on a page that the user opened and said nothing that helps.
+
+**Cost:** an address can carry data of the space to its site, after a press. In the hour of a kept answer no dialog
+shows an address of that site. The host sees no press on a page with `render: "live"`, so a script there can send
+one link a second (`G701`). A user does not see any more which tab a space drives.
+
+### D347 — The check of a space finds errors of logic, and its compile in QuickJS runs in a locked worker
+
+- **One check for all.** `kubiq_spaces::check` serves the Checks tool, `spaces-cli check`, a publish and
+  `space_check`.
+- **The rules over the logic are few**, and read the semantic model of oxc. A rule stays out when a good space
+  can break it. So a promise that nobody waits for is no finding, because many calls are made that way.
+- **What fails for certain is an error.** The rest is a warning, and never stops a publish.
+- **QuickJS compiles each module in a worker** with the lock of a space, and runs none. The host reads the answer
+  as data from an attacker.
+- **An agent reads the developer tools from the host.** A ring of messages and `Request::Look` give them. No
+  question goes to the window, so no tab of the user changes.
+
+**Why:** an agent fixes what it can read. One error for each call costs one turn for each error.
+
+**Rejected:** `oxc_linter`, because it is large and most of its rules are about style. The compile in the host,
+because a fault of QuickJS would then be in the host (`D312`). A `clear_state` for `space_restart`, because the
+state belongs to all that run from one source, and `space_eval` with `state.clear()` does it in a space of the
+project.
+
+**Cost:** each check starts a process. The list of the globals is in Rust, and a test compares it with the
+runtime.
+
+### D348 — A page of a space uses the graphics card only with a line in its manifest, in a browser of its own
+
+`[web] webgl = true` (API 0.9) asks for the permission `web:webgl` and the scope `web-gl`. The pages of such a
+space are drawn by a second headless Chromium, which can use the graphics card. Without a card, the renderer of
+Chromium for the processor draws. All other pages stay in the first browser, which has `--disable-gpu`.
+
+**Why:** WebGL in the first browser is slow, and Chromium can remove that renderer at any time. The flags of
+Chromium hold for the whole browser, so one browser for both would give the driver of the card to each page.
+
+**Rejected:** WebGL on the card for each page, because a page is code that is not trusted. JPEG for these pictures:
+at 1200x800 it was not faster than PNG.
+
+**Cost:** one more browser process while such a page is open. A live page (`render: "live"`) uses the web view of
+the system, which has WebGL with or without the line.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

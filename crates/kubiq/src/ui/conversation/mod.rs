@@ -56,6 +56,7 @@ use crate::state::conversation::{
 use crate::state::figures::Home;
 use crate::state::file_picker::{SizeReading, size_label, size_reading};
 use crate::state::settings::snapshot_from_rate_limit;
+use crate::state::tool_names::alias;
 use crate::state::transcript_find::user_source;
 use crate::state::work::format_tokens;
 use crate::state::{AttachmentPreview, MenuId};
@@ -476,10 +477,22 @@ pub fn lifecycle_header(
                 .items_center()
                 .gap_1p5()
                 .child(lifecycle_menu(app, conversation, view, cx))
+                .children(kubiq_mark(app, conversation.id, cx))
                 .children(switch),
         )
         .child(crate::ui::teams::status::status_chip(status, 1.0))
         .into_any_element()
+}
+
+/// The mark of the Kubiq agent, beside the name of the agent that is it (`D345`). `None` for any
+/// other agent.
+pub fn kubiq_mark(app: &AppState, agent: AgentId, cx: &App) -> Option<Icon> {
+    (app.kubiq_agent(cx) == Some(agent)).then(|| {
+        Icon::new(kit::KUBIQ_AGENT_ICON)
+            .with_size(Size::XSmall)
+            .flex_none()
+            .text_color(theme::accent())
+    })
 }
 
 /// The state mark on its own, for a surface that puts it somewhere other than beside the menu.
@@ -2521,17 +2534,37 @@ fn status_label(status: ToolStatus) -> &'static str {
 /// A tool's title: plain for most kinds, a code chip for a command. A command reads the way one
 /// does in the app's own markdown — monospace on a raised surface — because the title has no room
 /// for the coloured edge every other surface here is identified by.
-fn tool_title(kind: ToolKind, title: String) -> gpui::Div {
-    let text = mono(title, theme::text())
+///
+/// A tool that Kubiq knows is drawn by its plain name, with the exact name as the tooltip
+/// ([`crate::state::tool_names`]).
+fn tool_title(id: ElementId, kind: ToolKind, title: &str) -> gpui::Stateful<gpui::Div> {
+    let (shown, exact) = match alias(kind, title) {
+        Some(alias) => (alias.text, Some(alias.exact)),
+        None => (title.to_string(), None),
+    };
+    let text = mono(shown, theme::text())
         .text_size(theme::font(theme::Family::Conversation, theme::Role::Label));
     if kind != ToolKind::Execute {
-        return text;
+        return named(text.id(id), exact);
     }
-    div()
-        .bg(theme::surface_raised())
-        .px_1()
-        .py(px(1.))
-        .child(text)
+    named(
+        div()
+            .id(id)
+            .bg(theme::surface_raised())
+            .px_1()
+            .py(px(1.))
+            .child(text),
+        exact,
+    )
+}
+
+/// `this` with the exact name of a tool as its tooltip, where its text is the plain name.
+fn named(this: gpui::Stateful<gpui::Div>, exact: Option<String>) -> gpui::Stateful<gpui::Div> {
+    this.when_some(exact, |this, exact| {
+        this.tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(exact.clone()).build(window, cx)
+        })
+    })
 }
 
 /// A tool call: what it did, to what, and how it went — before any of what it produced.
@@ -2598,9 +2631,13 @@ fn tool_block(
                 .mt(px(1.)),
         )
         .child(
-            tool_title(call.kind, call.title.clone())
-                .flex_1()
-                .min_w(px(0.)),
+            tool_title(
+                view.eid(&format!("tool-title-{index}")),
+                call.kind,
+                &call.title,
+            )
+            .flex_1()
+            .min_w(px(0.)),
         );
 
     header = header.child(
@@ -2745,6 +2782,12 @@ fn permission(
 ) -> AnyElement {
     let request_id = pending.request_id.clone();
     let what = prompt_what(pending, call);
+    // The dialog shows the exact text, so an answer never rests on the plain name alone.
+    let kind = pending.tool_call.kind.or(call.map(|call| call.kind));
+    let (what, exact) = match alias(kind.unwrap_or_default(), &what) {
+        Some(alias) => (alias.text, Some(alias.exact)),
+        None => (what, None),
+    };
     let items: &[ToolContent] = pending.tool_call.content.as_deref().unwrap_or_default();
 
     // The request's own detail, which is what a `switch_mode` prompt's plan and a pre-approval
@@ -2783,8 +2826,9 @@ fn permission(
                     mono("NEEDS YOU", theme::warning())
                         .text_size(theme::font(theme::Family::Conversation, theme::Role::Micro)),
                 )
-                // Only when something was cut: the way to the rest, with the same answers.
-                .when(clamped, |this| {
+                // Only when something was cut or has a plain name: the way to the exact request, with
+                // the same answers.
+                .when(clamped || exact.is_some(), |this| {
                     let request_id = request_id.clone();
                     this.child(icon_button_if(
                         view.eid(&format!("permission-expand-{request_id}")),
@@ -2798,14 +2842,17 @@ fn permission(
                 }),
         )
         .child(
-            div()
-                .w_full()
-                .text_size(theme::font(theme::Family::Conversation, theme::Role::Body))
-                .text_color(theme::text())
-                .when(title_clamped, |this| {
-                    this.line_clamp(PROMPT_CLAMP_LINES).text_ellipsis()
-                })
-                .child(SharedString::from(what)),
+            named(
+                div().id(view.eid(&format!("permission-what-{request_id}"))),
+                exact,
+            )
+            .w_full()
+            .text_size(theme::font(theme::Family::Conversation, theme::Role::Body))
+            .text_color(theme::text())
+            .when(title_clamped, |this| {
+                this.line_clamp(PROMPT_CLAMP_LINES).text_ellipsis()
+            })
+            .child(SharedString::from(what)),
         )
         // The request's own content is what a long diff or a long plan makes unreadable (T-175):
         // capped and scrolled in its own region so it cannot push the answer buttons below it out
@@ -2907,13 +2954,18 @@ fn prompt_lines(what: &str, items: &[ToolContent]) -> (usize, usize) {
 /// re-measure rather than a stale height.
 fn prompt_shape(pending: &Pending) -> u64 {
     let items: &[ToolContent] = pending.tool_call.content.as_deref().unwrap_or_default();
-    let (title, detail) = prompt_lines(pending.tool_call.title.as_deref().unwrap_or(""), items);
+    let title = pending.tool_call.title.as_deref().unwrap_or("");
+    let plain = alias(pending.tool_call.kind.unwrap_or_default(), title);
+    let named = plain.is_some();
+    let title = plain.map_or_else(|| title.to_string(), |alias| alias.text);
+    let (title, detail) = prompt_lines(&title, items);
     hashed((
         &pending.request_id,
         title.min(PROMPT_CLAMP_LINES + 1),
         detail.min(PROMPT_CLAMP_LINES + 1),
         items.len(),
         pending.options.len(),
+        named,
     ))
 }
 
@@ -3122,20 +3174,29 @@ fn needs_you_strip(
 ) -> AnyElement {
     // The same join the prompt itself does: the patch names the operation only sometimes, and the
     // call in the transcript names it always.
+    let call = match conversation
+        .tool_block_index(&oldest.tool_call.id)
+        .and_then(|ix| conversation.blocks.get(ix))
+    {
+        Some(ConvBlock::Tool { call, .. }) => Some(call),
+        _ => None,
+    };
+    let kind = oldest.tool_call.kind.or(call.map(|call| call.kind));
     let what = oldest
         .tool_call
         .title
         .clone()
-        .or_else(|| {
-            match conversation
-                .tool_block_index(&oldest.tool_call.id)
-                .and_then(|ix| conversation.blocks.get(ix))
-            {
-                Some(ConvBlock::Tool { call, .. }) => Some(call.title.clone()),
-                _ => None,
-            }
-        })
+        .or_else(|| call.map(|call| call.title.clone()))
         .unwrap_or_else(|| "an operation".to_string());
+    let plain = alias(kind.unwrap_or_default(), &what);
+    let named = plain.is_some();
+    let (what, tip) = match plain {
+        Some(alias) => (
+            alias.text,
+            format!("{}. Go to what is waiting", alias.exact),
+        ),
+        None => (what, "Go to what is waiting".to_string()),
+    };
     // Whose question it is, named where it is not this transcript's own: with a delegate blocked
     // and the main agent on screen, "an operation" is not enough to go on.
     let whose = conversation
@@ -3222,7 +3283,7 @@ fn needs_you_strip(
     // command, and drawn whole it wrapped into a column hundreds of pixels tall with the answers
     // centred out of reach. Cut to `STRIP_CLAMP_LINES` with an ellipsis; when it may have been cut
     // (estimated, like the inline prompt's clamp), the dialog holds the rest.
-    let cut = wrapped_lines_at(&what, STRIP_COLS) > STRIP_CLAMP_LINES;
+    let cut = named || wrapped_lines_at(&what, STRIP_COLS) > STRIP_CLAMP_LINES;
     let full = oldest.request_id.clone();
 
     strip
@@ -3251,8 +3312,8 @@ fn needs_you_strip(
                         .text_ellipsis()
                         .text_size(theme::font(theme::Family::Conversation, theme::Role::Label)),
                 )
-                .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Go to what is waiting").build(window, cx)
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.reveal_permission(agent, slot, request.clone(), cx)

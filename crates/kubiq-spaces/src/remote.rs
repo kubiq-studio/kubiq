@@ -7,7 +7,7 @@
 //! the host keeps, a surface, an instance and a generation are the host's own, and every number
 //! that a limit uses is counted or measured here.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -173,6 +173,8 @@ pub struct Remote {
     life: Box<dyn Life>,
 
     book: Book,
+    /// The pages that run in a browser in the window. The host sees no press on them.
+    live: BTreeSet<String>,
     calls: HashMap<u64, Call>,
     last_call: u64,
     /// The events of the step that runs. They leave together when it ends.
@@ -267,6 +269,7 @@ impl Remote {
             state: options.state.lock().unwrap().values.clone(),
             lock: options.mode.locks(),
             wire: wire::VERSION,
+            compile: false,
         };
         // The SDK is compiled once in the host, from its own files, and each worker gets the
         // result. So a worker starts without that work, and a test can give a line of its own.
@@ -349,6 +352,7 @@ impl Remote {
             credit,
             life: link.life,
             book: Book::default(),
+            live: BTreeSet::new(),
             calls: HashMap::new(),
             last_call: options.generation << 32,
             staged: Vec::new(),
@@ -555,7 +559,7 @@ impl Remote {
                     cpu: self.life.cpu(),
                     by_user,
                 });
-                self.book.by_user = by_user;
+                self.book.step(by_user);
                 self.lines = 0;
             }
             ToHost::End {
@@ -574,7 +578,7 @@ impl Remote {
                 if self.close_seq == Some(seq) {
                     self.closed = true;
                 }
-                self.book.by_user = false;
+                self.book.step(false);
                 self.memory = memory;
                 self.timers = timers.min(TIMERS_CAP as u64) as u32;
                 self.staged_bytes = 0;
@@ -762,6 +766,8 @@ impl Remote {
                 };
                 self.stage(event, bytes);
             }
+            // Only a worker that compiles has this answer.
+            ToHost::Compiled { .. } => {}
             ToHost::Report { text } => {
                 if text.len() <= REPORT_CAP
                     && let Ok(mut report) = serde_json::from_str::<WorkerStats>(&text)
@@ -1034,6 +1040,10 @@ impl Remote {
                     self.tokens.push(token.to_string());
                 }
                 let live = live && env.grants.web(&env.manifest.web).live;
+                match live {
+                    true => self.live.insert(surface.clone()),
+                    false => self.live.remove(&surface),
+                };
                 let event = Event::Html {
                     instance: self.instance,
                     surface,
@@ -1308,6 +1318,11 @@ impl Remote {
 
     pub fn fatal(&self) -> Option<&str> {
         self.fatal.as_deref()
+    }
+
+    /// Is this page in a browser in the window?
+    pub fn is_live(&self, surface: &str) -> bool {
+        self.live.contains(surface)
     }
 
     pub fn surfaces(&self) -> Vec<String> {

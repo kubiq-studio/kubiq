@@ -25,17 +25,17 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use kubiq_proto::ids::ProjectId;
-use kubiq_proto::spaces::work::{Kind, Listed, Place as Home};
+use kubiq_proto::spaces::work::{Kind, Listed, Place as Home, Problem, Report, Severity};
 use kubiq_proto::spaces::{WorkOp, WorkReply, manifest_edit};
 use kubiq_spaces::mirror::Mirror;
-use kubiq_spaces::proto::Level;
+use kubiq_spaces::proto::{ConsoleLine, Level};
 use kubiq_spaces::{assets, testing};
 use serde_json::{Value, json};
 
 use super::ServiceReach;
 use super::catalogue::KUBIQ_SPACES;
 use super::registry::AgentFacts;
-use crate::spaces::{Live, Place, Spaces};
+use crate::spaces::{Live, Place, Spaces, Went};
 
 /// How long `space_run` waits for the space to load.
 const START: Duration = Duration::from_secs(20);
@@ -57,6 +57,10 @@ const SIDES: (u64, u64) = (64, 4096);
 const STOP: Duration = Duration::from_secs(10);
 /// How long the code of `space_eval` has for its answer.
 const EVAL: Duration = Duration::from_secs(10);
+/// How long a space has to say what the Inspector shows.
+const LOOK: Duration = Duration::from_secs(5);
+/// The problems of one check, errors first.
+const PROBLEMS: usize = 100;
 /// The console lines of one `space_logs`: the usual number, and the most.
 const LINES: u64 = 100;
 const MOST_LINES: u64 = 500;
@@ -122,23 +126,60 @@ pub fn call(
         }
         "space_check" | "space_test" | "space_pin_libs" | "space_pack" | "space_run"
         | "space_state" | "space_act" | "space_screenshot" | "space_stop" | "space_logs"
-        | "space_eval" => {
+        | "space_eval" | "space_restart" | "space_devtools" => {
             let space = find(spaces, &place, need(args, "path")?)?;
             let path = space.path.clone();
             match tool {
-                "space_check" => match work(WorkOp::Check { path })? {
-                    WorkReply::Checked(report) => Ok(json!(report)),
-                    other => Err(odd(&other)),
-                },
+                "space_check" => {
+                    let op = match (text(args, "file"), args["text"].as_str()) {
+                        (None, None) => WorkOp::Check { path },
+                        (Some(file), Some(text)) => WorkOp::CheckText {
+                            path,
+                            file: file.into(),
+                            text: text.into(),
+                        },
+                        _ => return Err("`file` and `text` go together: the path in the space, and the text to check in its place".into()),
+                    };
+                    match work(op)? {
+                        WorkReply::Checked(report) => Ok(checked(&report)),
+                        other => Err(odd(&other)),
+                    }
+                }
                 "space_test" => {
                     mine(&space)?;
                     let file = text(args, "file").map(str::to_string);
+                    let mut check = None;
+                    if args["check"].as_bool().unwrap_or(true) {
+                        let report = match work(WorkOp::Check { path: path.clone() })? {
+                            WorkReply::Checked(report) => report,
+                            other => return Err(odd(&other)),
+                        };
+                        // A bad test file fails as a case of its own, and the others still run.
+                        let stops =
+                            |p: &Problem| p.level == Severity::Error && !testing::is_test(&p.file);
+                        if report.problems.iter().any(stops) {
+                            return Ok(json!({
+                                "passed": false,
+                                "ran": false,
+                                "reason": "The check has errors, so no test ran.",
+                                "check": checked(&report),
+                            }));
+                        }
+                        check = Some(checked(&report));
+                    }
                     match work(WorkOp::Test { path, file })? {
-                        WorkReply::Tested(report) => Ok(json!({
-                            "passed": report.failed() == 0,
-                            "failed": report.failed(),
-                            "cases": report.cases,
-                        })),
+                        WorkReply::Tested(report) => {
+                            let mut answer = json!({
+                                "passed": report.failed() == 0,
+                                "ran": true,
+                                "failed": report.failed(),
+                                "cases": report.cases,
+                            });
+                            if let Some(check) = check {
+                                answer["check"] = check;
+                            }
+                            Ok(answer)
+                        }
                         other => Err(odd(&other)),
                     }
                 }
@@ -158,6 +199,14 @@ pub fn call(
                     mine(&space)?;
                     let settled = spaces.show(&facts.key, &place, &path, START)?;
                     Ok(status(spaces, &place, &path, settled))
+                }
+                "space_restart" => {
+                    mine(&space)?;
+                    restart(spaces, &place, &path)
+                }
+                "space_devtools" => {
+                    mine(&space)?;
+                    devtools(spaces, &place, &path, args)
                 }
                 "space_state" => {
                     mine(&space)?;
@@ -301,6 +350,165 @@ pub(super) fn word(live: &Live, settled: bool) -> &'static str {
     }
 }
 
+/// The answer of a check. An agent that made many errors reads the first ones.
+fn checked(report: &Report) -> Value {
+    let errors = report.errors();
+    let all = report.problems.len();
+    json!({
+        "ok": errors == 0,
+        "errors": errors,
+        "warnings": all - errors,
+        "problems": report.problems.iter().take(PROBLEMS).collect::<Vec<_>>(),
+        "more": all.saturating_sub(PROBLEMS),
+        "api": report.api,
+        "modules": report.modules,
+        "permissions": report.permissions,
+    })
+}
+
+/// Start a running space again. The console lines are the ones since then.
+fn restart(spaces: &Spaces, place: &Place, path: &str) -> Result<Value, String> {
+    let done = spaces.restart(place, path, START);
+    let done = done.ok_or("Not running. Start the space with space_run.")?;
+    let ask = Ask {
+        level: 0,
+        after: Some((done.run, done.line)),
+        limit: LINES as usize,
+    };
+    let settled = !matches!(done.went, Went::Late);
+    let read = |live: &Live| {
+        let console = logs(live, "", &ask);
+        json!({
+            "status": word(live, settled),
+            "reason": live.mirror.crashed,
+            "asks": live.asks,
+            "cursor": console["cursor"],
+            "more": console["more"],
+            "lines": console["lines"],
+        })
+    };
+    let answer = spaces.with_live(place, path, |_, live, _| read(live));
+    let mut answer = answer.unwrap_or_else(|| json!({ "status": "not running" }));
+    if let Went::Kept(why) = done.went {
+        answer["status"] = json!("not restarted");
+        answer["reason"] = json!(format!("{why}. The version of before still runs."));
+    }
+    Ok(answer)
+}
+
+/// What the developer tools of the window show, read from the host. No tab of the user changes.
+fn devtools(spaces: &Spaces, place: &Place, path: &str, args: &Value) -> Result<Value, String> {
+    let part = text(args, "part").unwrap_or("summary");
+    let live = |read: &dyn Fn(&Live) -> Value| {
+        let found = spaces.with_live(place, path, |_, live, _| read(live));
+        found.ok_or("Not running. Start the space with space_run.")
+    };
+    let look = || -> Result<Value, String> {
+        // The runtime of a space that stopped is gone, and its card has none yet.
+        if let Some(why) = spaces
+            .with_live(place, path, |_, live, _| live.refuses())
+            .ok_or("Not running. Start the space with space_run.")?
+        {
+            return Err(why);
+        }
+        spaces.look(place, path, LOOK)
+    };
+    let errors = |live: &Live| {
+        let bad = |l: &&ConsoleLine| weight(l.level) == 3;
+        let mut last: Vec<_> = live
+            .mirror
+            .console
+            .iter()
+            .filter(bad)
+            .rev()
+            .take(20)
+            .collect();
+        last.reverse();
+        json!({
+            "status": word(live, true),
+            "reason": live.mirror.crashed,
+            "errors": live.mirror.console.iter().filter(bad).count(),
+            "last": last,
+        })
+    };
+    match part {
+        "errors" => Ok(live(&errors)?),
+        "messages" => {
+            let after = cursor(args)?;
+            let limit = args["limit"].as_u64().unwrap_or(LINES).clamp(1, MOST_LINES) as usize;
+            Ok(live(&|live| {
+                let from = after.map(|(run, n)| if run == live.run { n } else { 0 });
+                let (messages, next, rest) = live.trace.since(from, limit, ANSWER);
+                json!({
+                    "status": word(live, true),
+                    "cursor": format!("{}:{next}", live.run),
+                    "opened_again": after.is_some_and(|(run, _)| run != live.run),
+                    (if from.is_some() { "more" } else { "earlier" }): rest,
+                    "messages": messages,
+                })
+            })?)
+        }
+        "stats" => {
+            let mut found = look()?;
+            Ok(found["stats"].take())
+        }
+        "inspector" => {
+            let mut found = look()?;
+            if let Some(all) = found.as_object_mut() {
+                all.remove("stats");
+            }
+            whole(found, "Use space_state for the content of the surfaces.")
+        }
+        "summary" => {
+            let mut answer = live(&|live| {
+                let mut answer = errors(live);
+                answer["asks"] = json!(live.asks);
+                answer["starts"] = json!(live.starts);
+                answer["surfaces"] = json!(live.mirror.surfaces.keys().collect::<Vec<_>>());
+                answer["messages"] = json!(live.trace.count());
+                answer
+            })?;
+            // A space that hangs or that stopped still has the rest.
+            match look() {
+                Ok(found) => {
+                    let s = &found["stats"];
+                    answer["stats"] = json!({
+                        "memory": s["memory"],
+                        "memoryLimit": s["memoryLimit"],
+                        "cpuPercent": s["host"]["cpuPercent"],
+                        "busy": s["worker"]["busy"],
+                        "stepP95Us": s["worker"]["stepP95Us"],
+                        "longestUs": s["longestUs"],
+                        "timers": s["timers"],
+                        "pendingCalls": found["pendingCalls"],
+                    });
+                }
+                Err(why) => answer["stats"] = json!(why),
+            }
+            Ok(answer)
+        }
+        other => Err(format!(
+            "`part` is summary, messages, stats, inspector or errors, not `{other}`"
+        )),
+    }
+}
+
+/// A value, or the start of its text when it is longer than one answer.
+fn whole(value: Value, hint: &str) -> Result<Value, String> {
+    let mut text = serde_json::to_string(&value).map_err(|e| e.to_string())?;
+    if text.len() <= ANSWER {
+        return Ok(value);
+    }
+    let size = text.len();
+    let mut end = ANSWER;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    text.push_str(&format!("\n… cut: {size} bytes in all. {hint}"));
+    Ok(Value::String(text))
+}
+
 /// What a caller needs to know after a start.
 fn status(spaces: &Spaces, place: &Place, path: &str, settled: bool) -> Value {
     let found = spaces.with_live(place, path, |_, live, _| {
@@ -330,18 +538,7 @@ fn state(spaces: &Spaces, place: &Place, path: &str, part: &str) -> Result<Value
     };
     let found = spaces.with_live(place, path, |_, live, _| read(&live.mirror));
     let value = found.ok_or("Not running. Start the space with space_run.")??;
-    let mut text = serde_json::to_string(&value).map_err(|e| e.to_string())?;
-    if text.len() > ANSWER {
-        let whole = text.len();
-        let mut end = ANSWER;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
-        text.push_str(&format!("\n… cut: {whole} bytes in all. Ask for one part."));
-        return Ok(Value::String(text));
-    }
-    Ok(value)
+    whole(value, "Ask for one part.")
 }
 
 fn screenshot(spaces: &Spaces, place: &Place, path: &str, args: &Value) -> Result<Value, String> {
