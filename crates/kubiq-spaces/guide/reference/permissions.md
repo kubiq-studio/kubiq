@@ -12,6 +12,7 @@ again on each call.
 | Network of a page | `[web]` with `connect` and `resource` | `fetch(url)` in the page |
 | A view in TSX inside Kubiq, `ui:nsh` | `[ui]` with `nsh = true`, from `api = "0.7"` | `ui.nsh(id, file)`: [nsh.md](nsh.md). Medium risk. The view itself has no power |
 | A page in the browser of the system | `[web]` with `live = true`, from `api = "0.3"` | `ui.html(id, page, { render: "live" })`: [html.md](html.md) |
+| The graphics card for a page, `web:webgl` | `[web]` with `webgl = true`, from `api = "0.9"` | `canvas.getContext("webgl2")` in the page: [html.md](html.md#webgl) |
 | A program that answers once | `[[permissions.proc]]`, one row for each use | `proc.exec("name", args)` |
 | A program that runs on | The same row with `stream = true` | `proc.spawn("name", args)` |
 | Projects, tasks and agents of Kubiq | `[permissions.kubiq]`, from `api = "0.2"` | `projects`, `tasks`, `agents`: [kubiq.md](kubiq.md) |

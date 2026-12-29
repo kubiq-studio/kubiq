@@ -155,7 +155,27 @@ fn profile() -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
-fn command(binary: &Path, profile: &Path, read: &OwnedFd, write: &OwnedFd) -> Command {
+/// What a browser with `webgl` starts with: the graphics card, or the processor when there is none.
+/// Chromium calls its renderer for the processor unsafe, because it compiles what a page writes. So the
+/// user allows it together with the card.
+const WEBGL: &[&str] = &[
+    "--enable-unsafe-swiftshader",
+    // Without these, a headless Chromium on Linux does not look for a card.
+    #[cfg(target_os = "linux")]
+    "--use-angle=vulkan",
+    #[cfg(target_os = "linux")]
+    "--enable-features=Vulkan",
+    #[cfg(target_os = "linux")]
+    "--disable-vulkan-surface",
+];
+
+fn command(
+    binary: &Path,
+    profile: &Path,
+    webgl: bool,
+    read: &OwnedFd,
+    write: &OwnedFd,
+) -> Command {
     let mut command = Command::new(binary);
     command
         .args([
@@ -185,12 +205,12 @@ fn command(binary: &Path, profile: &Path, read: &OwnedFd, write: &OwnedFd) -> Co
             "--disable-backgrounding-occluded-windows",
             "--disable-renderer-backgrounding",
             "--disable-background-timer-throttling",
-            "--disable-gpu",
             "--force-color-profile=srgb",
             "--mute-audio",
             "--password-store=basic",
             "--use-mock-keychain",
         ])
+        .args(if webgl { WEBGL } else { &["--disable-gpu"] })
         .arg(format!("--user-data-dir={}", profile.display()))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -229,14 +249,14 @@ fn command(binary: &Path, profile: &Path, read: &OwnedFd, write: &OwnedFd) -> Co
 }
 
 impl Browser {
-    pub fn launch(binary: &Path) -> Result<Arc<Browser>, String> {
+    pub fn launch(binary: &Path, webgl: bool) -> Result<Arc<Browser>, String> {
         let fail =
             |e: std::io::Error| format!("The browser {} did not start: {e}", binary.display());
         if !binary.is_file() {
             return Err(format!("There is no browser at {}.", binary.display()));
         }
         let profile = profile().map_err(fail)?;
-        let started = Browser::start(binary, &profile);
+        let started = Browser::start(binary, &profile, webgl);
         let browser = started.map_err(|e| {
             let _ = std::fs::remove_dir_all(&profile);
             fail(e)
@@ -257,10 +277,10 @@ impl Browser {
         }
     }
 
-    fn start(binary: &Path, profile: &Path) -> std::io::Result<Arc<Browser>> {
+    fn start(binary: &Path, profile: &Path, webgl: bool) -> std::io::Result<Arc<Browser>> {
         let (their_in, our_out) = pipe()?;
         let (our_in, their_out) = pipe()?;
-        let mut command = command(binary, profile, &their_in, &their_out);
+        let mut command = command(binary, profile, webgl, &their_in, &their_out);
         let (tell, told) = flume::bounded(1);
         let (give, given) = flume::bounded::<Arc<Browser>>(1);
         let profile = profile.to_path_buf();

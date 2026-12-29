@@ -147,3 +147,27 @@ live = true
   must work both ways. Do not depend on more than a click, a key and the wheel.
 * A live page lies over the window. A toast is under it. It hides while a dialog or a menu is open.
 * The files, the policy and the bridge are the same in both.
+
+## WebGL
+
+Write `webgl = true` for a 3D scene, a shader or thousands of moving marks. From `api = "0.9"`.
+
+```toml
+[web]
+webgl = true
+```
+
+```js
+const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+if (!gl) drawFlat(canvas.getContext("2d"));   // no WebGL: a plain picture, not an empty panel
+```
+
+* The pages of the space are then drawn by a browser that can use the graphics card. Without a card the
+  processor does the work, which is slower. The script does not change, and `render` can be either value.
+* The user must agree to `web:webgl`. After a no, and without the line, WebGL is slow or absent. So always write
+  the second way.
+* In a picture, each frame of an animation is sent as an image. A large panel gets some 25 frames a second, or less.
+  Draw only when something changes. For full speed, use `render: "live"` too.
+* Listen to `webglcontextlost` on the canvas, and draw again after `webglcontextrestored`.
+* A library such as three.js goes in `[libs]`. It must not use `eval`. Textures come from the files of the page.
+* There is no WebGPU.

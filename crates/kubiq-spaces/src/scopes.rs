@@ -16,6 +16,7 @@ pub enum SpaceScope {
     Http,
     Web,
     WebLive,
+    WebGl,
     UiNsh,
     FsRead,
     FsWrite,
@@ -51,7 +52,7 @@ pub struct ScopeInfo {
     pub api: &'static str,
 }
 
-pub const ALL: [ScopeInfo; 26] = [
+pub const ALL: [ScopeInfo; 27] = [
     ScopeInfo {
         scope: SpaceScope::Http,
         id: "http",
@@ -72,6 +73,13 @@ pub const ALL: [ScopeInfo; 26] = [
         label: "Live pages",
         note: "Run pages in the browser of the system, inside the window.",
         api: "ui.html with render: \"live\"",
+    },
+    ScopeInfo {
+        scope: SpaceScope::WebGl,
+        id: "web-gl",
+        label: "Graphics card for pages",
+        note: "Let the browser that draws the pages use the graphics card, for WebGL.",
+        api: "[web] webgl",
     },
     ScopeInfo {
         scope: SpaceScope::UiNsh,
@@ -263,6 +271,9 @@ pub fn wanted(manifest: &Manifest) -> BTreeSet<SpaceScope> {
     }
     if manifest.web.live {
         out.insert(WebLive);
+    }
+    if manifest.web.webgl {
+        out.insert(WebGl);
     }
     if manifest.ui.nsh {
         out.insert(UiNsh);

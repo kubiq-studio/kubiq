@@ -36,10 +36,10 @@ regions and docks ([compose.md](compose.md)), live pages ([html.md](html.md)) an
 Version 0.6 added `oidc` ([permissions.md](permissions.md)), `editor` and `channel` ([kubiq.md](kubiq.md)), and
 `layout.dock` ([compose.md](compose.md)). Version 0.7 added NSH views, `ui.nsh` ([nsh.md](nsh.md)).
 Version 0.8 added `kubiq/nsh/kit`, the controls of Kubiq for a view ([nsh.md](nsh.md#the-look-of-kubiq)).
-Version 0.9 added `links` ([kubiq.md](kubiq.md#web-pages)). None changed anything else. A manifest with a table of 0.5 needs
+Version 0.9 added `links` ([kubiq.md](kubiq.md#web-pages)) and `[web] webgl` ([html.md](html.md#webgl)). None changed anything else. A manifest with a table of 0.5 needs
 `api = "0.5"`, and one with `[[permissions.oidc]]`, `[permissions.channel]` or `scope = "app"`
 ([package.md](package.md#project-or-application)) needs `api = "0.6"`. `[ui] nsh = true` needs
-`api = "0.7"`.
+`api = "0.7"`, and `[web] webgl = true` needs `api = "0.9"`.
 
 ## Read it in the script
 

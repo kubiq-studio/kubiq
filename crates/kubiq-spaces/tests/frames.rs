@@ -583,3 +583,57 @@ fn latency() {
         );
     }
 }
+
+/// A page draws with WebGL in both browsers, and only the permission starts the one with the card.
+#[test]
+fn a_page_draws_with_webgl() {
+    if !browser() {
+        return;
+    }
+    const PAGE: &str = r#"
+const gl = document.getElementById("c").getContext("webgl2", { preserveDrawingBuffer: true });
+gl.clearColor(1, 0, 0, 1);
+gl.clear(gl.COLOR_BUFFER_BIT);
+const dot = new Uint8Array(4);
+gl.readPixels(5, 5, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, dot);
+console.log("dot " + dot.join(","));
+"#;
+    let flags = |allow: bool| {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            &[
+                (
+                    "space.toml",
+                    "manifest = 1\n[space]\nid = \"t.gl\"\nname = \"GL\"\nversion = \"0.1.0\"\napi = \"0.9\"\nentry = \"src/main.ts\"\n[web]\nwebgl = true\n",
+                ),
+                (
+                    "src/main.ts",
+                    "import { ui, layout } from \"kubiq\";\nlayout.set({ centre: ui.html(\"p\", \"web/index.html\") });\n",
+                ),
+                (
+                    "web/index.html",
+                    "<!doctype html><canvas id=\"c\" width=\"50\" height=\"50\"></canvas><script type=\"module\" src=\"page.js\"></script>",
+                ),
+                ("web/page.js", PAGE),
+            ],
+        );
+        let frames = Arc::new(Frames::new());
+        let given = frames.clone();
+        let policy = if allow { Policy::AllowAll } else { Policy::DenyAll };
+        let mut h = Harness::with(policy, |o| {
+            o.html_host = Some(given);
+            o.watch = false;
+        });
+        h.run(1, dir.path());
+        size(&h, "p", 200, 200, 1.);
+        if allow {
+            h.line("dot 255,0,0,255");
+        }
+        frame(&mut h, "p");
+        // `pid` is the browser without the card.
+        frames.pid().is_some()
+    };
+    assert!(!flags(true), "the page with the permission used the locked browser");
+    assert!(flags(false), "the page without the permission did not");
+}

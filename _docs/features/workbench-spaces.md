@@ -238,15 +238,15 @@ and API 0.6 adds `oidc`.
   to `http://127.0.0.1/callback` with a free port, or to the `redirect` of the row. The endpoint opens before
   the dialog and takes one `GET` with the state of this sign-in. The user has 5 minutes, and 10 at most. A newer
   sign-in of the space ends the one before. `form_post` and the implicit flow are not supported.
-- **A space opens a file of its project in the editor** with no permission. `editor.link` makes a
-  `kubiq://./files/` link for the Markdown of a `Text` or for `<a>` in an HTML page. A page opens one file a
-  second at most. `editor.open` works only in an action of the user. A space of the application opens
-  the file in the project in front. With no project no file opens, and the console says so.
+- **A space opens a file of its project in the editor** with no permission. `editor.link` makes a `kubiq://./files/`
+  link for the Markdown of a `Text` or for `<a>` in an HTML page, one file a second at most. `editor.open` works only in
+  an action of the user. A space of the application opens the file in the project in front, or none without a project.
 - **A space opens a web page in a browser** with no permission (`D346`). A press on an `http` or `https` link in the
   Markdown of a `Text` or on an `<a>` of an HTML page does it, and `links.open` (API 0.9) in an action of the user.
-  The dialog **Open link** shows the address, and the user selects **Default browser** or **Kubiq browser**, for this
-  time or for one hour. The page is a page of the user: the space cannot read it. A page of a space opens one link a
-  second at most. While another dialog of the window is open, no link opens, and the console says so.
+  In the dialog **Open link** the user selects **Default browser** or **Kubiq browser**, for this time or for one hour.
+  The space cannot read the page. A page of a space opens one link a second at most, and none under another dialog.
+- **An HTML page draws with WebGL on the graphics card** with `[web] webgl = true` (API 0.9) and the permission
+  `web:webgl` (`D348`). Without a card the processor draws.
 - **An agent of a space** runs on the same conversation code as a chat of the user. Its title is the name of
   the space. A chat is a tab that stays. A headless agent has no tab, answers no to each permission request,
   and ends when the space closes, crashes or loses the permission.
@@ -490,7 +490,7 @@ four tools of `kubiq-spaces` (`D339`):
 ## Related docs
 
 - [Transport contract](../tech/transport-contract.md) — the message rows
-- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314`, `D317` to `D323`, `D337` to `D339`, `D341`, `D344`, `D346`, `D347`
+- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314`, `D317` to `D323`, `D337` to `D339`, `D341`, `D344`, `D346` to `D348`
 - [Workbench](./workbench.md) — the modes and the panels
 
 ## Next steps

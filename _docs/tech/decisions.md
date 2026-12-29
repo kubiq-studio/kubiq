@@ -8031,6 +8031,21 @@ project.
 **Cost:** each check starts a process. The list of the globals is in Rust, and a test compares it with the
 runtime.
 
+### D348 — A page of a space uses the graphics card only with a line in its manifest, in a browser of its own
+
+`[web] webgl = true` (API 0.9) asks for the permission `web:webgl` and the scope `web-gl`. The pages of such a
+space are drawn by a second headless Chromium, which can use the graphics card. Without a card, the renderer of
+Chromium for the processor draws. All other pages stay in the first browser, which has `--disable-gpu`.
+
+**Why:** WebGL in the first browser is slow, and Chromium can remove that renderer at any time. The flags of
+Chromium hold for the whole browser, so one browser for both would give the driver of the card to each page.
+
+**Rejected:** WebGL on the card for each page, because a page is code that is not trusted. JPEG for these pictures:
+at 1200x800 it was not faster than PNG.
+
+**Cost:** one more browser process while such a page is open. A live page (`render: "live"`) uses the web view of
+the system, which has WebGL with or without the line.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

@@ -181,7 +181,8 @@ declare module "kubiq" {
        * `"live"` runs the page in a browser inside the window: smooth, with every gesture and input
        * method. It needs `live = true` under `[web]`. A page is a picture where the system has no
        * such browser, where the user said no, and when the page stands inside another surface.
-       * `"picture"` draws the page elsewhere and shows pictures of it. It is the default.
+       * `"picture"` draws the page elsewhere and shows pictures of it. It is the default. For WebGL in a
+       * picture, write `webgl = true` under `[web]`, from API 0.9.
        * @since 0.3
        */
       render?: "live" | "picture";
@@ -738,7 +739,7 @@ declare module "kubiq" {
    * `projects`, `projects-all`, `tasks-read`, `tasks-write`, `agents-read`, `clipboard`. Since 0.5
    * also `fs-pick`, `connections`, `connections-write`, `secrets`, `agents-message`, `agents-start`,
    * `agents-headless`, `shell`, `tools-read`, `tools-write`. Since 0.6 also `oidc`
-   * and `channel`.
+   * and `channel`. Since 0.9 also `web-gl`.
    * @since 0.4
    */
   type ScopeId = string;

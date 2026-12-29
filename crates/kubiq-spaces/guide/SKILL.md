@@ -87,6 +87,7 @@ Take the first row that fits. A space can mix them.
 | Lists, tables, trees, forms, logs, details, standard charts | `ui.a2ui` | [k8s-explorer](recipes/k8s-explorer.md), [observability](recipes/observability.md), [docker-live](recipes/docker-live.md) |
 | Things with a place that people move or connect: boards, graphs, maps, editors | `ui.canvas` | [kanban](recipes/kanban.md), [agent-teams](recipes/agent-teams.md), [diagram-editor](recipes/diagram-editor.md) |
 | A picture that neither can draw: a force graph, a sunburst, a page from a library | `ui.html` | [chart-lab](recipes/chart-lab.md) |
+| A 3D scene, a shader, thousands of moving marks | `ui.html` with `[web] webgl = true` | [html.md](reference/html.md#webgl) |
 | A custom layout or control in native elements, on GPUI Fast only | `ui.nsh` | [nsh-queue](recipes/nsh-queue.md) |
 | A form, a chart or a page inside a box of a board | canvas node with `surface` | [azure-map](recipes/azure-map.md) |
 

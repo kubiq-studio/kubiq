@@ -91,11 +91,14 @@ A live page needs a guarded web view. See gap 19 in [safe-mode.md](safe-mode.md)
 
 ## Picture pages
 
-One Chromium for each host starts when the first page gets a size. It comes from `KUBIQ_CHROMIUM`, then
+One Chromium for each host starts when the first page gets a size. A second one starts for the first page with
+`[web] webgl` that the user allowed. It has the graphics card, or the renderer of Chromium for the processor. The
+first has `--disable-gpu`, so a page without the permission never reaches the driver of the card. It comes from `KUBIQ_CHROMIUM`, then
 `PATH`, then known places. Without it, the page is a picture that says so. On Windows each picture page is
 that picture, because the pipe to the browser is not written for it.
 
 - The host speaks to Chromium over a pipe, so no port of the browser is open.
+- The numbers of the browser in Stats are the sum of both browsers.
 - Each surface has its own browser context in a temporary profile. The browser ends with the host.
 - The browser can open a connection before the policy refuses it. So each context has a proxy that does not
   exist, and only the page and the granted origins skip it.

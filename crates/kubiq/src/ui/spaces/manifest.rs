@@ -1296,6 +1296,9 @@ impl ManifestForm {
         let live = self.tick(owned(&["web", "live"]), m.web.live, cx);
         let note = "A page can run in the browser of the system, inside the window.";
         out.push(line("Live pages", note, live, Vec::new()));
+        let webgl = self.tick(owned(&["web", "webgl"]), m.web.webgl, cx);
+        let note = "A page can use the graphics card, for WebGL.";
+        out.push(line("WebGL", note, webgl, self.faults("web.webgl", &[])));
         let nsh = self.tick(owned(&["ui", "nsh"]), m.ui.nsh, cx);
         let note = "A view in TSX can run inside Kubiq, on GPUI Fast.";
         out.push(line("NSH views", note, nsh, self.faults("ui", &[])));

@@ -41,7 +41,7 @@ runs the tests without it. A case that fails has:
 
 An unknown field is an error. A row name in `allow` has one of these forms: `proc:<name>`,
 `http:<host>`, `fs:<root>:read`, `fs:<root>:write`, `web:connect:<origin>`, `web:resource:<origin>`,
-`web:live`, `ui:nsh`, `kubiq:projects:current`, `kubiq:tasks:read`, `kubiq:agents:read`, `kubiq:agents:message`,
+`web:live`, `web:webgl`, `ui:nsh`, `kubiq:projects:current`, `kubiq:tasks:read`, `kubiq:agents:read`, `kubiq:agents:message`,
 `connections:<provider>:read`, `connections:<provider>:write`, `secrets:<name>`, `oidc:<name>`,
 `channel:functions`, `channel:events`, `agents:chat`, `agents:headless`, `pick:files`, `shell:<name>`, `tools:<server>:read`, `tools:<server>:write`.
 
