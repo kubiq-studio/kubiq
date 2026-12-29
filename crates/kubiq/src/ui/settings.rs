@@ -803,7 +803,9 @@ fn appearance(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
             )
             .into_any_element(),
         ),
-        setting_row(
+    ];
+    if !crate::IN_PAGE {
+        rows.push(setting_row(
             "Capture the window",
             if crate::app::CAPTURE_AVAILABLE {
                 "Shows the capture button in the titlebar. On Windows and X11, turn it off to block \
@@ -817,7 +819,9 @@ fn appearance(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                 cx.listener(|this, _, _, cx| this.toggle_capture(cx)),
             )
             .into_any_element(),
-        ),
+        ));
+    }
+    rows.extend([
         setting_row(
             "Cache token ring",
             "Show a second ring beside the total-token readout comparing cached tokens to the \
@@ -855,7 +859,7 @@ fn appearance(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                 }))
                 .into_any_element(),
         ),
-    ];
+    ]);
     // Beside the rail's other switch, "Open projects in the rail".
     rows.extend(modes);
     section_page(

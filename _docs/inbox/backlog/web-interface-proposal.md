@@ -293,7 +293,9 @@ Both options need the same host work: `/ws`, a session that survives a reload, a
 - One page held a project, its files, a terminal and a chat that streamed. The chat used a scripted
   stand-in for the harness. The terminal took accents, an IME composition and a paste of two lines.
 - The connection stayed open for 83 seconds, which is more than the three heartbeats of the host.
-- The module is 114 MB, 24 MB with gzip and 17 MB with Brotli. **This is the main cost of the option.**
+- The module is 125 MB, 28 MB with gzip, on GPUI 0.3.0. **This is the main cost of the option.**
+- The page also runs on GPUI Fast (`D340`). A test of the two engines on 2026-12-29 found no gain in size, in
+  typing or in scroll. The software renderer sets the frame rate, so the test must be done again with a GPU.
 - The page works for 10 to 15 ms on a key press. The time to the screen has no useful value, because the
   test machine has no GPU and its software renderer needed about 0.3 s for each full window.
 - A reload stops the terminal and the chat. Step 2 corrects this.
