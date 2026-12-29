@@ -21,24 +21,34 @@ is a list of signed packages on this computer.
 
 | Part | What it does |
 |---|---|
-| **Current projects**, **Registry**, **Examples** | The list: the spaces of the projects that are open now, your packages, and the built-in examples. A group with nothing in it is not there. The examples show only while **Enable dev settings** is on in **Settings › Experimental** |
+| **Current project**, **Registry**, **Examples** | The list: the spaces of the project in front, your packages, and the built-in examples. **Current project** also has the spaces with the tag **App** of the other open projects. A group with nothing in it is not there. The examples show only while **Enable dev settings** is on in **Settings › Experimental** |
 | **New space…**, **Open folder…**, **Open package…** | Makes a space, or runs a folder or package of this computer |
 | **Read the list again** | Reads the list from disk |
 | A card | **Open** (the triangle) runs it; **Edit code** shows its files in the IDE; **Clone…** copies it; **Publish…** makes a version; **Take it off the list** deletes no file |
 | **dev** | The space runs from its folder, and not from a published package |
-| **Running spaces**, **All spaces** | Shows the costs of the spaces that run, or goes back to the list |
+| **Running**, or another state | The space is open in this project. **Open** shows it |
+| **App** | The space runs once for the whole window, and you see it in each project |
+| **Running spaces**, **All spaces** | Shows the spaces that run in all projects with their costs, or goes back to the list |
 
 ### A space that runs
 
 Each space that runs is a tab of the window, with its icon and a mark for its state. You see the same tab in
 **Spaces**, **IDE** and **Explorer**. **×** closes the space. You can drag the tab to a side of the window.
 
+You see the spaces of the project in front and the ones with the tag **App**. The spaces of your other projects
+keep running, and their tabs come back with their project. The same space can run in several projects at the
+same time, once in each.
+
+Everything else is in the menu behind the three dots, under the tab:
+
 | Part | What it does |
 |---|---|
-| The three dots | The commands of the space, and **Edit code**, **Publish…** and **Ask an agent…** for a space that you write |
+| The first line | The version, and **folder** or **package** |
 | **Permissions** | Its consent card, with your answers |
-| **Reload the space** | Loads the space again |
-| **Developer tools** | Shows or hides **Console**, **Inspector** and **Checks** in the bottom dock. **Inspector** has the tabs **Inspector**, **Messages** and **Stats** |
+| **Reload** | Loads the space again |
+| **Developer tools** | Shows or hides one panel in the bottom dock, with the tabs **Console**, **Inspector**, **Messages**, **Stats** and **Checks**. It shows the tools of the space in front |
+| The commands | What the space itself offers, with its keys |
+| **Edit code**, **Publish…**, **Ask an agent…** | For a space that you write |
 
 A space can have panels in the side docks. They work as the other panels there.
 
@@ -68,7 +78,7 @@ its card shows **This space requires Kubiq on GPUI Fast**, and it does not open.
 A space is a normal project. Press **Edit code**: its files are in the explorer and the editor of the
 [IDE](workbench-modes), and the running space is a tab beside them. Each save shows at once in the space.
 
-The **Checks** tool looks for problems, runs the tests and pins the libraries. A click on a problem opens the
+The **Checks** tab of the developer tools looks for problems, runs the tests and pins the libraries. A click on a problem opens the
 file at its line.
 
 Open `space.toml` to edit the manifest as a form or as text. Both edit the same text, and the form keeps your
@@ -97,6 +107,8 @@ in `allow` and you allowed the same request for this space before.
 ## What you can do here
 
 - Run a space: press **Open** on its card. It opens in the project in front and stays in that project.
+- Find a space of another project: press **Running spaces**. Each row has the tag **App** or the name of its
+  project. Click a row to go to that project and see the space.
 - Make a space: press **New space…**. **Its own folder** makes a project that you can keep in Git.
   **This project** puts it in the `spaces/` folder.
 - Change a space: press **Edit code**. Its project opens in the IDE, and the space runs beside the files.
@@ -107,7 +119,7 @@ in `allow` and you allowed the same request for this space before.
   A bar shows the progress, and **Cancel** stops the publish and changes nothing.
   When the dialog says that another folder published the same id, go on only when it is the same space.
 - Go back to an older version: press **Open** on its card in **Registry**. Kubiq asks before it runs.
-- Change your answers: press **Permissions**. The space starts again.
+- Change your answers: press **Permissions** in the menu of the space. The space starts again.
 - Turn spaces, or parts of what they may use, off: [Spaces settings](settings-spaces).
 - See the costs: **Running spaces** shows **Processor**, **Real memory**, **Busy**, **Pages** and
   **Drawing** for each. **Stop** ends a space and closes its tab. All pages share one **Browser** line.

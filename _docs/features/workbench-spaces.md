@@ -25,12 +25,13 @@ test it while it runs. No mode is only for writing spaces (`D314`).
 
 ### Where spaces come from
 
-The page of the mode has three groups. **Current projects** has the spaces of the projects that are open in
-the window. It is not there when no open project has a space. **Registry** has the packages, and **Examples**
+The page of the mode has three groups. **Current project** has the spaces of the project in front, and the
+spaces of the application that the other open projects hold. **Registry** has the packages, and **Examples**
 the examples of the build. A group with nothing in it is not drawn. *Open folder* and *Open package* run a
 space that is in no group. The page and the settings show the examples only while
 *Enable dev settings* is on (`Tier::Dev`). An open example keeps running when it goes off. A project keeps its spaces in `spaces/<name>`, so they are in
-version control with it. A project whose own folder has a `space.toml` is a space too.
+version control with it. A project whose own folder has a `space.toml` is a space too. A card shows the state of the
+space when it runs in the project in front.
 
 A space has two places. The **folder** is where it is written, and it runs from there. A space from a folder
 has the badge `dev`. The **registry** is the local list of packages, with each published version of a space.
@@ -41,6 +42,11 @@ Both can be open at the same time. They have separate data and separate answers.
 - **The manifest says what a space runs in** (`D338`). `scope` is `project`, which is the default, or `app`.
 - A space of a project opens in the project that holds it, or else in the project in front, and stays in that
   project. `$project` in its manifest is that folder. It closes when the project leaves the window.
+- **A space of a project runs once in each open project** (`D344`), so one path can have several instances. To
+  open it again in the same project shows the one that runs. A linked workspace counts for the project that owns it.
+  The space of an agent is the exception: an agent reaches only an instance of its workspace or of the owner project.
+- **Each instance has a process of its own.** The instances of one path share the saved state (`data/<id>/`) and the
+  browser of the pages (`G695`).
 - A space of the application runs once in a window, whichever project is in front. It has no `$project`, and
   a permission for a folder there is an error of the manifest. It does not close with a project. The answers
   of the user count for all projects. `projects = "current"` is the project that the window shows, as for each
@@ -55,13 +61,17 @@ Both can be open at the same time. They have separate data and separate answers.
 
 ### Where a space stands
 
-A space that runs is a tab of the window, with its icon and a mark for its state. Under the tab there is one
-row, with the name of the space, its commands and its buttons.
+A space that runs is a tab of the window, with its name, its icon and a mark for its state. Under the tab there is
+one thin row with one button, the menu. The row also shows a reload that is not finished. The menu has the version
+and the source, then *Permissions*, *Reload* and *Developer tools*, then the commands of the script with the pinned
+ones first. A space that the user can write also has *Edit code*, *Publish* and *Ask an agent*. The keys of the
+commands work with the menu closed.
 
 - **The manifest names the side.** `pane` is `centre`, `left`, `right` or `bottom`. A space in a side dock stands beside the main view. A space whose manifest is not read yet has no tab.
-- **The tab is in the Spaces, IDE and Explorer modes.** The Spaces mode shows each space that runs. The other
-  two show the spaces of the project in front and those of the application, which stand there with no project
-  too. A project with one space of its own that runs has it in the main view there, beside the files. A space
+- **The tab is in the Spaces, IDE and Explorer modes.** They show the spaces of the project in front and those of
+  the application, which stand there with no project too. A switch of the project switches the tabs, the side
+  panels and the developer tools, and the other spaces go on. The window remembers the space in front for each
+  project. A space that runs under no project shows in the Spaces mode of each one. A project with one space of its own that runs has it in the main view there, beside the files. A space
   of the application does not count for that.
 - **An agent that opens a space of another project** does not change what is in front. A space of the
   application comes to the front when its manifest is read.
@@ -73,12 +83,14 @@ row, with the name of the space, its commands and its buttons.
   space has its tab. A space holds 8 of them. `layout.set` does not close one, unless it names the same id.
   `closable` is `true` when the panel does not say it, and `close`, `focus`, `update` and `on("close")` work
   for it.
-- **The developer tools are tabs of the bottom dock**: Console, Inspector and Checks. The
-  Inspector has three tabs of its own: Inspector, Messages and Stats. One
-  button of the space shows and hides them. The × of a tool hides that tool.
+- **The developer tools are one panel of the bottom dock**, with the tabs Console, Inspector, Messages, Stats and
+  Checks. A package has no Checks. The panel shows the tools of the space in front, and has its name. The tab that
+  the user looked at last comes back, for each space. An error puts a dot on the panel and on Console. The menu of
+  the space shows and hides the panel, and its × hides it.
 - **The × of a space closes it.** The files that are written stay.
-- **The list of running spaces** shows what each one uses. When the last one closes, the page of spaces comes
-  back.
+- **The list of running spaces** has each instance of the window, from every project, and shows what each one uses.
+  Each has its scope: `App`, or the name of its project. A click goes to that project and shows the space. When the
+  last one closes, the page of spaces comes back.
 - `tags` in the manifest are words that the card of the space shows, 12 at most.
 
 ### Switches and scopes
@@ -433,7 +445,9 @@ four tools of `kubiq-spaces` (`D339`):
   reference for authors and agents is `crates/kubiq-spaces/guide/reference/nsh.md`. The index of the full
   documentation is <https://nsh.dev/llms.txt>.
 - **Docks.** `ui/spaces/docks.rs` says which tabs and panels the spaces have in the mode that is in front, and
-  `sync()` makes the docks of the window agree. `SpaceView::project` is `None` for a space of the application,
+  `sync()` makes the docks of the window agree. `Hub::here()` is the one rule for what the project in front shows,
+  and `Hub::active` is always such a space. `AppState::go_to_space()` brings another project to the front.
+  `ui/spaces/dev.rs` draws the developer tools under one key for all spaces. `SpaceView::project` is `None` for a space of the application,
   and `opened_in` is the project of its start. `Instance::project()` in `host.rs` is the same rule in the engine.
   The editor of a manifest is a viewer of `space.toml`.
 - **Interface.** `AppState::spaces_hub()` makes the `Hub` of the window. It takes events in batches, so a fast
@@ -469,7 +483,7 @@ four tools of `kubiq-spaces` (`D339`):
 ## Related docs
 
 - [Transport contract](../tech/transport-contract.md) — the message rows
-- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314`, `D317` to `D323`, `D337` to `D339`, `D341`
+- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314`, `D317` to `D323`, `D337` to `D339`, `D341`, `D344`
 - [Workbench](./workbench.md) — the modes and the panels
 
 ## Next steps

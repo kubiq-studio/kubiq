@@ -1428,6 +1428,13 @@ impl SpaceView {
         );
     }
 
+    /// The commands of the script as the menu lists them: the pinned ones first.
+    pub fn menu_commands(&self) -> Vec<&Command> {
+        let mut all: Vec<&Command> = self.commands.iter().collect();
+        all.sort_by_key(|c| !c.pinned);
+        all
+    }
+
     pub fn run_command(&mut self, id: String, cx: &mut Context<Self>) {
         self.menu = false;
         self.request(

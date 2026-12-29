@@ -1,4 +1,4 @@
-//! The frame of a space: its title row, its regions with their panels, and its status line.
+//! The frame of a space: the row with its menu, its regions with their panels, and its status line.
 
 use std::rc::Rc;
 
@@ -11,7 +11,7 @@ use gpui::{
     canvas, div, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _};
-use kubiq_spaces::proto::{Direction, Layout, LayoutChange, Panel, Region, Source};
+use kubiq_spaces::proto::{Direction, Layout, LayoutChange, Panel, Region};
 
 use crate::ui::spaces::element::framed;
 use crate::ui::spaces::stats::Meter;
@@ -101,144 +101,43 @@ pub fn commit(layout: &mut Layout, change: &LayoutChange) {
     }
 }
 
-/// Name, version, state, the pinned commands, and the tools of whoever writes the space.
+/// The height of the row of a space.
+const ROW: f32 = 26.0;
+
+pub fn row_height() -> gpui::Pixels {
+    px(theme::scaled(ROW))
+}
+
+/// The row over the panels. The tab of the space has its name and its icon, and all that the user can
+/// do is in the menu ([`crate::ui::spaces::overlay`]).
 pub fn title_row(s: &SpaceView, cx: &mut Context<SpaceView>) -> impl IntoElement + use<> {
-    let icon = s.icon();
-    let version = s
-        .manifest
-        .as_ref()
-        .map(|m| m.space.version.clone())
-        .unwrap_or_default();
-    let source = match s.source {
-        Source::Folder => "folder",
-        Source::Package => "package",
-    };
-    let pinned: Vec<AnyElement> = s
-        .commands
-        .iter()
-        .filter(|c| c.pinned)
-        .map(|c| {
-            let id = c.id.clone();
-            let icon = c.icon.as_deref().and_then(tone::icon);
-            div()
-                .id(SharedString::from(format!("pinned-{}", c.id)))
-                .h(px(26.))
-                .px_2()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_1p5()
-                .border_1()
-                .border_color(theme::border())
-                .cursor_pointer()
-                .hover(|this| this.bg(theme::hover()).border_color(theme::border_focus()))
-                .children(icon.map(|i| {
-                    i.with_size(theme::icon_md())
-                        .text_color(theme::text_muted())
-                }))
-                .child(
-                    div()
-                        .text_size(theme::font(Family::Chrome, Role::Body))
-                        .text_color(theme::text())
-                        .child(c.title.clone()),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| this.run_command(id.clone(), cx)))
-                .into_any_element()
-        })
-        .collect();
-    let has_pinned = !pinned.is_empty();
     div()
-        .h(px(38.))
+        .h(row_height())
         .flex_none()
         .pl_3()
-        .pr_2()
         .flex()
         .items_center()
+        .justify_end()
         .gap_2()
         .bg(theme::pane_bg())
         .border_b_1()
         .border_color(theme::border())
-        .child(
-            icon.with_size(theme::icon_lg())
-                .flex_none()
-                .text_color(theme::accent()),
-        )
-        .child(
-            div()
-                .min_w(px(0.))
-                .truncate()
-                .text_size(theme::font(Family::Chrome, Role::Title))
-                .text_color(theme::text())
-                .child(s.name()),
-        )
-        .child(
-            mono(
-                match version.is_empty() {
-                    true => source.to_string(),
-                    false => format!("{version} \u{b7} {source}"),
-                },
-                theme::text_faint(),
-            )
-            .flex_none()
-            .text_size(theme::font(Family::Chrome, Role::Micro)),
-        )
         .when(s.reloading, |this| {
             this.child(kit::loading("reloading", Some("Reloading")))
         })
         .child(
-            // What has no room wraps out of the row, as a whole. The Commands menu has them all.
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .h(px(26.))
-                .overflow_hidden()
-                .flex()
-                .flex_wrap()
-                .justify_end()
-                .gap_1p5()
-                .children(pinned),
-        )
-        .when(has_pinned, |this| {
-            this.child(div().w(px(1.)).h(px(18.)).mx_1().bg(theme::border()))
-        })
-        .when(!s.commands.is_empty() || s.editable, |this| {
-            this.child(icon_button(
-                "commands",
+            icon_button(
+                "space-menu",
                 IconName::EllipsisVertical,
-                "Commands",
+                "Space menu",
                 s.menu,
                 cx.listener(|this, _, _, cx| {
                     this.menu = !this.menu;
                     cx.notify();
                 }),
-            ))
-        })
-        .when(s.asks, |this| {
-            this.child(icon_button(
-                "permissions",
-                kit::KubiqIcon::SettingsPolicies,
-                "Permissions",
-                false,
-                cx.listener(|this, _, _, cx| this.review_permissions(cx)),
-            ))
-        })
-        .child(icon_button(
-            "reload",
-            IconName::RotateCw,
-            "Reload the space",
-            false,
-            cx.listener(|this, _, _, cx| this.reload(cx)),
-        ))
-        .child(icon_button(
-            "dev",
-            IconName::PanelBottom,
-            "Developer tools",
-            s.dev.open,
-            cx.listener(|this, _, _, cx| {
-                this.dev.toggle();
-                cx.notify();
-            }),
-        ))
+            )
+            .h_full(),
+        )
 }
 
 /// The regions, once the width is known.
@@ -313,7 +212,7 @@ pub fn body(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
                 .filter(|t| centre.panels.iter().any(|p| p.id == *t))
                 .or(front);
         }
-        // The row of the space has its name already, so one panel alone needs no title of its own.
+        // The tab of the space has its name already, so one panel alone needs no title of its own.
         let alone = left.is_none() && right.is_none() && bottom.is_none();
         if let ([only], [], true) = (&mut centre.panels[..], &centre.groups[..], alone)
             && !only.closable

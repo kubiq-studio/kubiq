@@ -595,6 +595,7 @@ change what Kubiq does (here), or where a document lives (there)?
 | G687 | NSH views (`D341`) were tested on Linux only, in a window of the test platform | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
 | G688 | A view of NSH (`D341`) that listens for the end of the application can hold the interface for about 0.2 seconds when it closes, because its engine ends on the thread of the interface | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
 | G689 | The check and the pack of a space parse its sources in the host with the stack of a normal thread. A source that nests deeply can overflow it, and that ends the application. The view and the program of a space compile in the worker, which has a process of its own | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G695 | Two instances of one space (`D344`) do not share a worker process, so each one uses the memory of its own. The lock, the memory limit, the pause, the end and the answers of the consent card belong to one process and one project. A shared process needs each of them for a part of a process | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
 
 ## Related docs
 

@@ -659,7 +659,7 @@ pub struct Command {
     pub icon: Option<String>,
     #[serde(default)]
     pub key: Option<String>,
-    /// Draws the command as a button in the space's title row.
+    /// Puts the command before the others in the menu of the space.
     #[serde(default)]
     pub pinned: bool,
 }

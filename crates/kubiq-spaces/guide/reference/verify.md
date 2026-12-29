@@ -93,8 +93,8 @@ narrow window. Then ask these questions:
 * `console.log`, `.warn` and `.error` go to the console with the file and the line of your source. An error
   that nobody catches is written there and the space goes on. The user sees only that nothing happened.
   So catch it where you can say something useful.
-* The developer tools of a running space are tabs of the bottom dock. **Console** also runs code. **Checks** has
-  the problems and the tests. **Inspector** shows the tree of a surface with its data, and has two more tabs:
+* The developer tools of a running space are one panel of the bottom dock, with a tab for each. **Console** also
+  runs code. **Checks** has the problems and the tests. **Inspector** shows the tree of a surface with its data.
   **Messages** lists what goes between the script and the interface. **Stats** shows
   processor, memory, the slowest handlers, calls and pages: [metrics.md](metrics.md).
 * A reload keeps `state`, not plain variables. If something is lost after a save, it was not in `state`.
