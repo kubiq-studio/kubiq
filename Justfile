@@ -8,6 +8,11 @@ set windows-shell := ["powershell", "-NoLogo", "-NoProfile", "-Command"]
 # See _devops/scripts/bundle-version.sh and its PowerShell port bundle-version.ps1.
 export KUBIQ_VERSION := if os_family() == "windows" { `powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File _devops/scripts/bundle-version.ps1` } else { `_devops/scripts/bundle-version.sh` }
 
+# The NSH views of a space in the Fast recipes (D341): `on`, or `off` for GPUI Fast alone.
+# `just nsh=off build-fast`. Stock GPUI has no NSH, so the other recipes do not read it.
+nsh := "on"
+fast := if nsh == "on" { "nsh" } else if nsh == "off" { "gpui-fast" } else { error("nsh must be 'on' or 'off'") }
+
 # List the recipes
 default:
     @just --list
@@ -18,10 +23,10 @@ default:
 dev: help-bundle
     cargo run -p kubiq-app --features assist-apple
 
-# Run Kubiq on GPUI Fast with NSH views (D340, D341). Never beside a stock Kubiq on the same config root.
-# The engines are exclusive: the defaults go off, and come back with `nsh` for `gpui-pre`. `nsh` names GPUI Fast
+# Run Kubiq on GPUI Fast, with NSH views unless `nsh=off` (D340, D341). Never beside a stock Kubiq on the same config root.
+# The engines are exclusive: the defaults go off, and come back with `nsh` or `gpui-fast` for `gpui-pre`. `nsh` names GPUI Fast
 dev-fast: help-bundle
-    cargo run -p kubiq-app --no-default-features --features nsh,assist-apple,quickjs,html-figures,elk
+    cargo run -p kubiq-app --no-default-features --features {{fast}},assist-apple,quickjs,html-figures,elk
 
 # Run Kubiq with debug logging
 verbose: help-bundle
@@ -31,10 +36,10 @@ verbose: help-bundle
 build: help-bundle licenses
     cargo build --workspace --release --features kubiq-app/assist-apple
 
-# Build the application for release on GPUI Fast with NSH views (D340, D341). Only `kubiq-app`: the workspace's defaults
+# Build the application for release on GPUI Fast, with NSH views unless `nsh=off` (D340, D341). Only `kubiq-app`: the workspace's defaults
 # name stock GPUI, and the engines are exclusive
 build-fast: help-bundle licenses
-    cargo build -p kubiq-app --release --no-default-features --features nsh,assist-apple,quickjs,html-figures,elk
+    cargo build -p kubiq-app --release --no-default-features --features {{fast}},assist-apple,quickjs,html-figures,elk
 
 # Build the macOS application icon from the logo in assets/
 icns:
