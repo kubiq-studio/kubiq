@@ -90,7 +90,7 @@ Take the first row that fits. A space can mix them.
 
 A2UI is native, fast and follows the theme by itself, so it is the default. An HTML page costs a
 browser and a bridge. Use one for the single view that needs it, and keep its controls in A2UI.
-An NSH view needs `api = "0.7"`, `requires = ["gpui-fast"]` and `[ui] nsh = true`: [nsh.md](reference/nsh.md).
+An NSH view needs `api = "0.7"` (`"0.8"` for `kubiq/nsh/kit`, the controls with the look of Kubiq), `requires = ["gpui-fast"]` and `[ui] nsh = true`: [nsh.md](reference/nsh.md).
 Kubiq on the stock GPUI does not load such a space. A space that must run on each build of Kubiq has no NSH view.
 
 ## Work in this order

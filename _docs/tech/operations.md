@@ -187,6 +187,8 @@ because GPUI links `-lX11-xcb`. The first run compiles GPUI. A later run takes a
 photograph another state, add its host messages to `seed` and a `shot` or `crop` call to `capture`.
 The connectors, the project providers and the Tasks mode over them have their own scenes, in
 `agent_family_capture` (agents that work with other agents), `tests/capture/providers.rs` (`providers_capture`) and `tests/capture/work.rs` (`work_capture`).
+The two looks of an NSH view are in `tests/capture/nsh.rs` (`nsh_capture`). It needs GPUI Fast, so its header has
+the command, and `just shots` does not run it.
 It is tested on Linux only.
 
 ### Screenshots on macOS

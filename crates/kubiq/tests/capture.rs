@@ -81,6 +81,11 @@ mod outline_shots;
 #[path = "capture/teams.rs"]
 mod teams_shots;
 
+/// The two looks of an NSH view.
+#[cfg(feature = "nsh-test")]
+#[path = "capture/nsh.rs"]
+mod nsh_shots;
+
 const W: f32 = 1440.;
 const H: f32 = 900.;
 

@@ -1005,7 +1005,7 @@ fn natives<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> rquickjs::Result<Object<
         "nshOpen",
         Function::new(
             ctx.clone(),
-            move |surface: String, file: String, data: String| -> String {
+            move |surface: String, file: String, data: String, look: String| -> String {
                 if data.len() > MESSAGE_CAP {
                     let error = format!(
                         "The `data` of a view is {} KiB. It holds {} KiB.",
@@ -1036,6 +1036,7 @@ fn natives<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> rquickjs::Result<Object<
                             surface,
                             modules: json!(modules).to_string(),
                             data,
+                            look,
                         })
                     });
                 s.host_time.set(s.host_time.get() + began.elapsed());

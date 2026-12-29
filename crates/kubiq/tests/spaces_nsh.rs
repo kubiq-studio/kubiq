@@ -14,7 +14,7 @@ use kubiq::ui::spaces::view::SpaceView;
 use kubiq_spaces::api;
 use kubiq_spaces::bundle::Bundle;
 use kubiq_spaces::manifest::Manifest;
-use kubiq_spaces::nsh::{Said, Told, build};
+use kubiq_spaces::nsh::{Look, Said, Told, build};
 use kubiq_spaces::proto::{Event, Layout, Request};
 use kubiq_spaces::runtime::loader;
 use serde_json::{Value, json};
@@ -62,8 +62,12 @@ impl Fixture {
 
     /// Give the surface `main` this view, compiled as the host does it.
     fn view(&self, app: &str, cx: &mut TestAppContext) {
+        self.view_with(app, Look::Kubiq, cx);
+    }
+
+    fn view_with(&self, app: &str, look: Look, cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let toml = "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1.0.0\"\napi = \"0.7\"\n[ui]\nnsh = true\n";
+        let toml = "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1.0.0\"\napi = \"0.8\"\n[ui]\nnsh = true\n";
         std::fs::create_dir_all(dir.path().join("ui")).unwrap();
         std::fs::write(dir.path().join("space.toml"), toml).unwrap();
         std::fs::write(dir.path().join("ui/App.tsx"), app).unwrap();
@@ -84,6 +88,7 @@ impl Fixture {
                 surface: "main".into(),
                 modules,
                 data: json!({"start": 2}),
+                look,
             },
             cx,
         );
@@ -248,6 +253,127 @@ fn views_in_a_window(cx: &mut TestAppContext) {
     a_view_stays_in_its_surface(cx);
     the_views_of_the_guide_and_the_template_run(cx);
     the_components_that_the_guide_names_draw(cx);
+    a_view_has_the_look_of_kubiq(cx);
+    a_view_can_keep_the_standard_look(cx);
+}
+
+/// `look: "standard"` keeps the steps of Tailwind. The colours and the sizes of the kit stay.
+fn a_view_can_keep_the_standard_look(cx: &mut TestAppContext) {
+    let app = r#"
+import { effect, mount, signal, Text, token, View } from "nsh";
+import { space } from "kubiq/nsh";
+import { Panel } from "kubiq/nsh/kit";
+function App() {
+  const size = (name) => ({ bounds }) => space.emit(name, bounds.size.height);
+  // The tokens come with the first frame, so an effect says each value.
+  effect(() => space.emit("kit " + token("kit-base"), 1));
+  effect(() => space.emit("primary " + token("primary"), 1));
+  return (
+    <Panel>
+      <View onLayout={size("base")}><Text class="text-base">A</Text></View>
+      <View onLayout={size("kit")}><Text>A</Text></View>
+    </Panel>
+  );
+}
+mount(App);
+"#;
+    let mut seen = Vec::new();
+    for look in [Look::Kubiq, Look::Standard] {
+        let f = Fixture::open(cx);
+        f.view_with(app, look, cx);
+        f.event("kit", cx);
+        for _ in 0..20 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The last value of each name is the one with the theme.
+        let mut last = std::collections::BTreeMap::new();
+        for r in f.heard.borrow().iter() {
+            if let Request::Nsh {
+                said: Said::Emit { name, data },
+                ..
+            } = r
+            {
+                let (name, data) = match name.split_once(' ') {
+                    Some((name, value)) => (format!("token {name}"), json!(value)),
+                    None => (name.clone(), data.clone()),
+                };
+                last.insert(name, data);
+            }
+        }
+        assert_eq!(f.lines(cx), [""; 0]);
+        seen.push(last);
+    }
+    let (kubiq, standard) = (&seen[0], &seen[1]);
+    assert!(kubiq["base"].as_f64() < standard["base"].as_f64(), "{seen:?}");
+    for same in ["kit", "token kit", "token primary"] {
+        assert_eq!(kubiq[same], standard[same], "{same}");
+    }
+}
+
+/// The theme gives the steps of Tailwind the look of Kubiq, a change of the accent or of the size arrives, and
+/// each control of the kit draws and answers.
+fn a_view_has_the_look_of_kubiq(cx: &mut TestAppContext) {
+    use kubiq::theme;
+    let f = Fixture::open(cx);
+    f.view(
+        r#"
+import { effect, mount, signal, Text, token, View } from "nsh";
+import { space } from "kubiq/nsh";
+import { Button, Card, Chip, Choice, Field, Label, Panel } from "kubiq/nsh/kit";
+const TONES = ["neutral", "accent", "success", "warning", "danger", "info"];
+function App() {
+  const pick = signal("a");
+  effect(() => space.emit("look " + token("primary") + " " + token("radius-md") + " " + token("text-base"), 1));
+  effect(() => space.emit("pick " + pick(), 1));
+  const size = (name) => ({ bounds }) => space.emit(name, bounds.size.height);
+  return (
+    <Panel>
+      <Button variant="primary" onPress={() => space.emit("pressed", 1)} style={{ width: 400, height: 100 }}>Go</Button>
+      <Button disabled>Off</Button><Button variant="ghost">Ghost</Button><Button variant="danger">Drop</Button>
+      <View class="self-start" onLayout={size("text")}><Text class="text-base leading-none">A</Text></View>
+      <Label text="Group" />
+      {TONES.map((tone) => <Chip tone={tone} label={tone} />)}
+      <Card tone="warning" class="p-2"><Text>Plain</Text></Card>
+      <Card selected onPress={() => pick.set("b")}><Text>Press</Text></Card>
+      <Choice options={[{ value: "a", label: "A" }, { value: "b" }]} value={pick()} onChange={(v) => pick.set(v)} />
+      <Field value={pick()} onChange={(v) => pick.set(v)} placeholder="Name" />
+    </Panel>
+  );
+}
+mount(App);
+"#,
+        cx,
+    );
+    let look = |f: &Fixture, cx: &mut TestAppContext, old: &str| {
+        let said = f.said(cx, |s| {
+            matches!(s, Said::Emit { name, .. } if name.starts_with("look ") && name != old && name.contains(" 0 "))
+        });
+        match said {
+            Said::Emit { name, .. } => name,
+            _ => unreachable!(),
+        }
+    };
+    let first = look(&f, cx, "");
+    f.event("pick a", cx);
+    assert!(f.event("text", cx).as_f64().is_some());
+    let mut window = gpui::VisualTestContext::from_window(f.window.into(), cx);
+    window.simulate_click(
+        gpui::point(gpui::px(100.), gpui::px(50.)),
+        Default::default(),
+    );
+    f.event("pressed", cx);
+
+    let accent = theme::Theme::current().accent;
+    let other = theme::AccentId::all().find(|id| Some(*id) != accent && id.slug() != "blue");
+    f.heard.borrow_mut().clear();
+    cx.update(|cx| theme::set_theme(theme::Theme::current().id, other, cx));
+    f.window
+        .update(cx, |_, window, _| window.refresh())
+        .unwrap();
+    look(&f, cx, &first);
+    cx.update(|cx| theme::set_theme(theme::Theme::current().id, accent, cx));
+    assert_eq!(f.lines(cx), [""; 0]);
 }
 
 /// A view has no grant, and what draws on top or draws marks still works in it.

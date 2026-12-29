@@ -714,10 +714,11 @@ impl SpaceView {
                 surface,
                 modules,
                 data,
+                look,
                 ..
             } => {
                 self.known(&surface);
-                let view = nsh::View::open(surface.clone(), modules, data, window, cx);
+                let view = nsh::View::open(surface.clone(), modules, data, look, window, cx);
                 if let Some(old) = self.views.insert(surface, view) {
                     old.close(cx);
                 }

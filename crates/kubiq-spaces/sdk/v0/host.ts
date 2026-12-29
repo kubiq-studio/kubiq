@@ -16,7 +16,7 @@ export interface Host {
   stateDelete(key: string): void;
   stateKeys(): string;
   stateClear(): void;
-  nshOpen(surface: string, file: string, data: string): string;
+  nshOpen(surface: string, file: string, data: string, look: string): string;
   htmlOpen(surface: string, page: string, data: string): string;
   htmlEmit(surface: string, name: string, data: string): void;
   htmlAnswer(surface: string, call: number, ok: boolean, json: string): void;

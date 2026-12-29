@@ -100,7 +100,7 @@ fn a_build_without_nsh_does_not_load_the_space() {
 #[cfg(feature = "nsh")]
 mod built {
     use super::*;
-    use kubiq_spaces::nsh::{BRIDGE, Said, Told};
+    use kubiq_spaces::nsh::{BRIDGE, KIT, Look, Said, Told};
     use kubiq_spaces::proto::Request;
     use serde_json::json;
 
@@ -117,6 +117,47 @@ mod built {
             Event::NshTold { told, .. } => told,
             _ => unreachable!(),
         }
+    }
+
+    #[test]
+    fn the_kit_comes_with_a_view_of_api_0_8() {
+        let app = VIEW.replace(
+            "import { Button } from \"nsh/base\";",
+            "import { Button } from \"kubiq/nsh/kit\";",
+        );
+        let mut h = Harness::new(Policy::AllowAll);
+        let dir = view(&toml(NSH).replace("0.7", "0.8"), &app);
+        h.open(1, dir.path());
+        let Event::Nsh { modules, look, .. } = h.wait(|e| matches!(e, Event::Nsh { .. })) else {
+            unreachable!()
+        };
+        assert!(modules.iter().any(|m| m.name == KIT));
+        assert_eq!(look, Look::Kubiq);
+
+        let dir = view(&toml(NSH), VIEW);
+        let main =
+            |look: &str| OPEN.replace("{ data: { a: 1 } }", &format!("{{ look: \"{look}\" }}"));
+        std::fs::write(dir.path().join("src/main.ts"), main("standard")).unwrap();
+        h.open(3, dir.path());
+        h.wait(|e| {
+            matches!(
+                e,
+                Event::Nsh {
+                    instance: 3,
+                    look: Look::Standard,
+                    ..
+                }
+            )
+        });
+        std::fs::write(dir.path().join("src/main.ts"), main("round")).unwrap();
+        h.open(4, dir.path());
+        let line = h.line("failed").text;
+        assert!(line.contains("look is \"kubiq\" or \"standard\""), "{line}");
+
+        let dir = view(&toml(NSH), &app);
+        h.open(2, dir.path());
+        let line = h.line("needs API 0.8").text;
+        assert!(line.contains("failed"), "{line}");
     }
 
     #[test]

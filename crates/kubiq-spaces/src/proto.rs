@@ -236,6 +236,8 @@ pub enum Event {
         surface: String,
         modules: Vec<crate::nsh::Module>,
         data: Value,
+        #[serde(default)]
+        look: crate::nsh::Look,
     },
     /// What the program says to the view of an NSH surface.
     NshTold {

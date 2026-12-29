@@ -12,6 +12,8 @@ use serde_json::Value;
 pub const BRIDGE: &str = "kubiq/nsh";
 /// The JavaScript of [`BRIDGE`]. The interface gives it to NSH beside the modules of the view.
 pub const BRIDGE_CODE: &str = include_str!("../sdk/v0/view.js");
+/// The module with the controls of Kubiq, since API 0.8. [`build`] compiles it with a view that imports it.
+pub const KIT: &str = "kubiq/nsh/kit";
 
 /// Why a build without NSH draws no view.
 pub const NEEDS: &str =
@@ -30,6 +32,27 @@ pub fn within(modules: &[Module]) -> bool {
         && modules
             .iter()
             .all(|m| m.name.len() <= crate::runtime::EVENT_NAME_CAP)
+}
+
+/// The shape that the classes of a view have. The colours are the ones of the theme in both.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Look {
+    /// Square corners, the type sizes and the mono font of Kubiq.
+    #[default]
+    Kubiq,
+    /// The steps of Tailwind.
+    Standard,
+}
+
+impl Look {
+    pub fn parse(text: &str) -> Result<Look, String> {
+        match text {
+            "kubiq" => Ok(Look::Kubiq),
+            "standard" => Ok(Look::Standard),
+            _ => Err("The `look` of a view is `kubiq` or `standard`.".into()),
+        }
+    }
 }
 
 /// One compiled module of a view. Its imports name other modules by `name`.
@@ -83,8 +106,10 @@ mod compile {
 
     use nsh_core::element::description::SetDescription;
 
-    use super::{BRIDGE, CODE_CAP, MODULES_CAP, Module};
+    use super::{BRIDGE, CODE_CAP, KIT, MODULES_CAP, Module};
     use crate::runtime::{loader, transpile};
+
+    const KIT_SOURCE: &str = include_str!("../sdk/v0/view-kit.tsx");
 
     /// The components of `nsh/base`, which the compiler checks the names against.
     fn sets() -> &'static [SetDescription] {
@@ -101,9 +126,10 @@ mod compile {
         if spec == BRIDGE || spec == "nsh" || spec.starts_with("nsh/") || spec.starts_with("nsh:") {
             return Ok(None);
         }
-        if spec == "kubiq" || spec.starts_with("kubiq/") {
+        // The host says whether the API of the space has the kit.
+        if spec != KIT && (spec == "kubiq" || spec.starts_with("kubiq/")) {
             return Err(format!(
-                "Cannot import `{spec}` in a view. A view speaks to the program of the space with `{BRIDGE}`."
+                "Cannot import `{spec}` in a view. A view speaks to the program of the space with `{BRIDGE}`, and `{KIT}` has the controls."
             ));
         }
         lead(from, spec).map(Some)
@@ -123,8 +149,13 @@ mod compile {
         let mut todo = vec![entry];
         let (mut out, mut size) = (Vec::new(), 0);
         while let Some(name) = todo.pop() {
-            let source = read(&name)?;
+            let source = match name == KIT {
+                true => KIT_SOURCE.to_string(),
+                false => read(&name)?,
+            };
             let code = match name.rsplit('.').next() {
+                _ if name == KIT => nsh_bundler::compile_module("kit.tsx", &source, sets())
+                    .map_err(|e| format!("{name}: {e}"))?,
                 Some("tsx" | "jsx" | "ts") => nsh_bundler::compile_module(&name, &source, sets())
                     .map_err(|e| format!("{name}: {e}"))?,
                 // A library as it is, and JSON as a module.

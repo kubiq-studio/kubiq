@@ -960,8 +960,10 @@ impl Remote {
                 surface,
                 modules,
                 data,
+                look,
             } => {
                 self.nsh_may(&surface)?;
+                let look = crate::nsh::Look::parse(&look)?;
                 if data.len() > MESSAGE_CAP {
                     return Err("The `data` of a view is too large.".into());
                 }
@@ -979,6 +981,7 @@ impl Remote {
                     surface,
                     modules,
                     data: serde_json::from_str(&data).unwrap_or(Value::Null),
+                    look,
                 };
                 self.stage(event, size + data.len());
                 Ok(String::new())
