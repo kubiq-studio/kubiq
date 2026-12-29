@@ -291,6 +291,19 @@ coloured edge on its left says what it is, and a field with the keyboard has a b
 * For your own surface, write `border-l-2 border-primary bg-card`. For a field, add
   `focus-within:border-b-2 focus-within:border-ring`.
 
+### Choose the look
+
+`ui.nsh(id, file, { look })` in the program sets the shape that the classes of this view have.
+
+| `look` | Classes of the view |
+|---|---|
+| `"kubiq"` (the default) | `rounded` and `rounded-md` are square, `text-xs` to `text-lg` are the type sizes of Kubiq, and `font-mono` is its font. `rounded-full` stays round, for a dot |
+| `"standard"` | The corners, the type sizes and the font of Tailwind |
+
+* The colours and the interface size come from Kubiq in both.
+* The kit looks the same in both. So a `standard` view can take single controls of the kit.
+* A view keeps its look. To change it, close the surface and open it again.
+
 ## Style and theme
 
 Classes of Tailwind 4 work, with no CSS output. `style` is an object with camelCase names, and it wins over
@@ -317,8 +330,7 @@ follows the light and the dark theme.
 | `primary-soft`, `primary-muted`, `destructive-soft` | A selected ground, the hover of the main action, the hover of a dangerous one |
 | `faint-foreground`, `disabled`, `disabled-foreground` | Headings of groups, and a control that is off |
 
-* Each view gets the shape of Kubiq with no work: `rounded` and `rounded-md` are square, `text-xs` to `text-lg`
-  are the type sizes of Kubiq, and `font-mono` is its font. `rounded-full` stays round, for a dot.
+* The corners and the type sizes come from the [look](#choose-the-look) of the view.
 * A view follows the interface size that the user set.
 * The default text of NSH is black. A `Panel` gives its colour to all text in it. Without one, put
   `text-foreground` on the root.

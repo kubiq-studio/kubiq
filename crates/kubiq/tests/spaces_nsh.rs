@@ -14,7 +14,7 @@ use kubiq::ui::spaces::view::SpaceView;
 use kubiq_spaces::api;
 use kubiq_spaces::bundle::Bundle;
 use kubiq_spaces::manifest::Manifest;
-use kubiq_spaces::nsh::{Said, Told, build};
+use kubiq_spaces::nsh::{Look, Said, Told, build};
 use kubiq_spaces::proto::{Event, Layout, Request};
 use kubiq_spaces::runtime::loader;
 use serde_json::{Value, json};
@@ -62,6 +62,10 @@ impl Fixture {
 
     /// Give the surface `main` this view, compiled as the host does it.
     fn view(&self, app: &str, cx: &mut TestAppContext) {
+        self.view_with(app, Look::Kubiq, cx);
+    }
+
+    fn view_with(&self, app: &str, look: Look, cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let toml = "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1.0.0\"\napi = \"0.8\"\n[ui]\nnsh = true\n";
         std::fs::create_dir_all(dir.path().join("ui")).unwrap();
@@ -84,6 +88,7 @@ impl Fixture {
                 surface: "main".into(),
                 modules,
                 data: json!({"start": 2}),
+                look,
             },
             cx,
         );
@@ -249,6 +254,61 @@ fn views_in_a_window(cx: &mut TestAppContext) {
     the_views_of_the_guide_and_the_template_run(cx);
     the_components_that_the_guide_names_draw(cx);
     a_view_has_the_look_of_kubiq(cx);
+    a_view_can_keep_the_standard_look(cx);
+}
+
+/// `look: "standard"` keeps the steps of Tailwind. The colours and the sizes of the kit stay.
+fn a_view_can_keep_the_standard_look(cx: &mut TestAppContext) {
+    let app = r#"
+import { effect, mount, signal, Text, token, View } from "nsh";
+import { space } from "kubiq/nsh";
+import { Panel } from "kubiq/nsh/kit";
+function App() {
+  const size = (name) => ({ height }) => space.emit(name, height);
+  // The tokens come with the first frame, so an effect says each value.
+  effect(() => space.emit("kit " + token("kit-base"), 1));
+  effect(() => space.emit("primary " + token("primary"), 1));
+  return (
+    <Panel>
+      <View onLayout={size("base")}><Text class="text-base">A</Text></View>
+      <View onLayout={size("kit")}><Text>A</Text></View>
+    </Panel>
+  );
+}
+mount(App);
+"#;
+    let mut seen = Vec::new();
+    for look in [Look::Kubiq, Look::Standard] {
+        let f = Fixture::open(cx);
+        f.view_with(app, look, cx);
+        f.event("kit", cx);
+        for _ in 0..20 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The last value of each name is the one with the theme.
+        let mut last = std::collections::BTreeMap::new();
+        for r in f.heard.borrow().iter() {
+            if let Request::Nsh {
+                said: Said::Emit { name, data },
+                ..
+            } = r
+            {
+                let (name, data) = match name.split_once(' ') {
+                    Some((name, value)) => (format!("token {name}"), json!(value)),
+                    None => (name.clone(), data.clone()),
+                };
+                last.insert(name, data);
+            }
+        }
+        assert_eq!(f.lines(cx), [""; 0]);
+        seen.push(last);
+    }
+    let (kubiq, standard) = (&seen[0], &seen[1]);
+    assert_ne!(kubiq["base"], standard["base"]);
+    for same in ["kit", "token kit", "token primary"] {
+        assert_eq!(kubiq[same], standard[same], "{same}");
+    }
 }
 
 /// The theme gives the steps of Tailwind the look of Kubiq, a change of the accent or of the size arrives, and

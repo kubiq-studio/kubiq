@@ -1,6 +1,7 @@
 // The module `kubiq/nsh/kit` of an NSH view: the controls of Kubiq. `view.d.ts` has its contract.
 // Surfaces are square, and a coloured left edge says what a thing is (`crates/kubiq/src/ui/kit/controls.rs`).
-// The colours and the type steps are tokens that the interface sets (`crates/kubiq/src/ui/spaces/nsh.rs`).
+// The colours and the sizes `kit-*` are tokens that the interface sets, also in a view with
+// `look: "standard"` (`crates/kubiq/src/ui/spaces/nsh.rs`).
 
 import { Text, View } from "nsh";
 import { Button as Press, Input } from "nsh/base";
@@ -39,7 +40,7 @@ const OFF = {
 
 export function Panel(props) {
   return (
-    <View class={`flex-1 bg-background text-base text-foreground ${props.class ?? ""}`} style={props.style}>
+    <View class={`flex-1 bg-background text-(length:--kit-base) leading-normal text-foreground ${props.class ?? ""}`} style={props.style}>
       {props.children}
     </View>
   );
@@ -71,7 +72,7 @@ export function Button(props) {
     <Press
       onPress={() => props.onPress?.()}
       disabled={!!props.disabled}
-      class={`h-[26px] shrink-0 flex-row items-center justify-center gap-1 text-base ${look()} focus-visible:border-b-2 focus-visible:border-ring ${props.class ?? ""}`}
+      class={`h-[26px] shrink-0 flex-row items-center justify-center gap-1 text-(length:--kit-base) ${look()} focus-visible:border-b-2 focus-visible:border-ring ${props.class ?? ""}`}
       style={props.style}
     >
       {props.children}
@@ -87,7 +88,7 @@ export function Choice(props) {
           <Press
             onPress={() => props.onChange?.(option().value)}
             selected={option().value === props.value}
-            class={`h-6 flex-row items-center border-l-2 px-2.5 font-mono text-sm hover:bg-accent focus-visible:border-ring ${
+            class={`h-6 flex-row items-center border-l-2 px-2.5 font-mono text-(length:--kit-sm) hover:bg-accent focus-visible:border-ring ${
               option().value === props.value
                 ? "border-primary bg-primary-soft text-foreground"
                 : "border-border bg-card text-muted-foreground"
@@ -113,7 +114,7 @@ export function Field(props) {
         onSubmit={() => props.onSubmit?.()}
         placeholder={props.placeholder ?? ""}
         masked={!!props.masked}
-        class="flex-1 text-base text-foreground"
+        class="flex-1 text-(length:--kit-base) text-foreground"
       />
     </View>
   );
@@ -126,14 +127,14 @@ export function Chip(props) {
       style={props.style}
     >
       <View class={`size-[7px] rounded-full ${DOT[props.tone] ?? DOT.neutral}`} />
-      <Text class="font-mono text-xs text-foreground">{props.label}</Text>
+      <Text class="font-mono text-(length:--kit-xs) text-foreground">{props.label}</Text>
     </View>
   );
 }
 
 export function Label(props) {
   return (
-    <Text class={`text-xs font-semibold text-faint-foreground ${props.class ?? ""}`}>
+    <Text class={`text-(length:--kit-xs) font-semibold text-faint-foreground ${props.class ?? ""}`}>
       {String(props.text).toUpperCase()}
     </Text>
   );

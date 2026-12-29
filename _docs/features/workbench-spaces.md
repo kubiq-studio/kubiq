@@ -206,7 +206,8 @@ yes of the user (`D323`).
 - The manifest needs `[ui] nsh = true`. The consent card has a row for it, and the scope is `ui-nsh`.
 - The view has the look of the theme and follows a change of it: the colours, square corners, the type sizes and
   the interface size. `kubiq/nsh/kit` (API 0.8) has the controls of Kubiq, with the coloured left edge. The
-  template and the guide use it. A view can still draw its own look.
+  template and the guide use it. `look: "standard"` of `ui.nsh` keeps the
+  corners and the type sizes of Tailwind for one view.
 - Its console lines and its errors are in the Console of the space.
 - A call into the view that is too long ends. A view that cannot continue shows a note, and the program goes on.
 - `requires = ["gpui-fast"]` under `[space]` names a need of the space. `[ui] nsh = true` includes it. A build

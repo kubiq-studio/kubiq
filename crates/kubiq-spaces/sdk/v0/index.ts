@@ -126,10 +126,10 @@ class Nsh extends Linked {
   readonly kind = "nsh";
   file: string;
 
-  constructor(id: string, file: string, data: unknown) {
+  constructor(id: string, file: string, data: unknown, look: string) {
     super(id);
     this.file = file;
-    const out = parse(host.nshOpen(id, file, stringify(data === undefined ? null : data)));
+    const out = parse(host.nshOpen(id, file, stringify(data === undefined ? null : data), look));
     if (out.error) {
       this._failed();
       if (out.error.startsWith("ui.nsh: the permission")) throw new PermissionError(out.error, "ui:nsh");
@@ -165,13 +165,15 @@ export const ui = {
     }
     return new Html(id, str(page, "page"), data, render === "live");
   },
-  nsh(id: string, file: string, options: { data?: unknown } = {}) {
+  nsh(id: string, file: string, options: { data?: unknown; look?: string } = {}) {
+    const { data, look = "kubiq" } = options;
+    if (look !== "kubiq" && look !== "standard") throw new TypeError(`look is "kubiq" or "standard", not "${look}".`);
     const old = registry.get(id);
     if (old) {
       if (old.kind !== "nsh") throw new Error(`The surface "${id}" exists and is a ${old.kind} surface.`);
       return old;
     }
-    return new Nsh(id, str(file, "file"), options.data);
+    return new Nsh(id, str(file, "file"), data, look);
   },
   toast(text: string, options: any = {}): void {
     const { tone, id } = typeof options === "string" ? { tone: options, id: undefined } : options;

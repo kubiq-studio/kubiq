@@ -192,7 +192,16 @@ declare module "kubiq" {
      * `PermissionError` comes. Kubiq on the stock GPUI has no NSH and does not load such a space.
      * @since 0.7
      */
-    nsh(id: string, file: string, options?: { data?: unknown }): NshSurface;
+    nsh(id: string, file: string, options?: {
+      data?: unknown;
+      /**
+       * `"kubiq"` gives the classes of the view the shape of Kubiq: square corners, its type sizes and its
+       * mono font. It is the default. `"standard"` keeps the shape of Tailwind. Both have the colours of the
+       * theme, and the controls of `kubiq/nsh/kit` look the same in both.
+       * @since 0.8
+       */
+      look?: "kubiq" | "standard";
+    }): NshSurface;
     /** A toast with the `id` of one on the screen replaces it. A few are on the screen at one time. */
     toast(text: string, options?: Tone | { tone?: Tone; id?: string }): void;
     /**

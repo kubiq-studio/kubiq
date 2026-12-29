@@ -9,10 +9,12 @@ The look of Kubiq in NSH views.
 
 - **Kit.** A view imports `Panel`, `Card`, `Button`, `Choice`, `Field`, `Chip` and `Label` from
   `kubiq/nsh/kit`. They are square, with a coloured left edge, as the controls of Kubiq.
-- **Theme.** In each view, also of 0.7, `rounded-*` is square, but not `rounded-full`. `text-xs` to `text-lg` are
+- **Look.** `ui.nsh(id, file, { look: "standard" })` keeps the corners and the type sizes of Tailwind. The default is
+  `"kubiq"`. A space of 0.7 can write it too.
+- **Theme.** In each view with the look `kubiq`, also of 0.7, `rounded-*` is square, but not `rounded-full`. `text-xs` to `text-lg` are
   the type sizes of Kubiq, and `font-mono` is its font. A view follows the interface size and the accent.
   New colour tokens: `primary-soft`, `primary-muted`, `destructive-soft`, `faint-foreground`, `disabled` and
-  `disabled-foreground`. For a round corner, write a length: `rounded-[8px]`.
+  `disabled-foreground`. For one round corner, write a length: `rounded-[8px]`.
 
 No name changed and nothing went away, so a space moves from 0.7 with one edit: `api = "0.8"`.
 

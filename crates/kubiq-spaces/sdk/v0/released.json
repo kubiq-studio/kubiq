@@ -1543,7 +1543,7 @@
       "type": "(id: string, page: string, options?: { data?: unknown; render?: \"live\" | \"picture\" }) => HtmlSurface"
      },
      "nsh": {
-      "type": "(id: string, file: string, options?: { data?: unknown }) => NshSurface",
+      "type": "(id: string, file: string, options?: { data?: unknown; look?: \"kubiq\" | \"standard\" }) => NshSurface",
       "since": "0.7"
      },
      "onTheme": {

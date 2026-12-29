@@ -34,6 +34,27 @@ pub fn within(modules: &[Module]) -> bool {
             .all(|m| m.name.len() <= crate::runtime::EVENT_NAME_CAP)
 }
 
+/// The shape that the classes of a view have. The colours are the ones of the theme in both.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Look {
+    /// Square corners, the type sizes and the mono font of Kubiq.
+    #[default]
+    Kubiq,
+    /// The steps of Tailwind.
+    Standard,
+}
+
+impl Look {
+    pub fn parse(text: &str) -> Result<Look, String> {
+        match text {
+            "kubiq" => Ok(Look::Kubiq),
+            "standard" => Ok(Look::Standard),
+            _ => Err("The `look` of a view is `kubiq` or `standard`.".into()),
+        }
+    }
+}
+
 /// One compiled module of a view. Its imports name other modules by `name`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Module {

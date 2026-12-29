@@ -14,7 +14,7 @@ pub const FRAME_CAP: usize = BYTES_ARGS_CAP + (64 << 10);
 pub const INIT_CAP: usize = 64 << 20;
 /// The version of the frames. The host and the worker are one executable, so a difference means
 /// that the file changed between the two starts. Both ends say so and stop.
-pub const VERSION: u64 = 4;
+pub const VERSION: u64 = 5;
 /// What a person reads when the two ends do not speak the same frames.
 pub const OTHER_BUILD: &str = "The process of the space is of another build than the application. Start the application again.";
 /// The kind of `ToWorker::Reply` on the pipe.
@@ -174,6 +174,7 @@ pub enum Ask {
         surface: String,
         modules: String,
         data: String,
+        look: String,
     },
 }
 
@@ -488,7 +489,12 @@ impl ToHost {
                 surface,
                 modules,
                 data,
-            }) => Out::new(19).text(surface).text(modules).text(data),
+                look,
+            }) => Out::new(19)
+                .text(surface)
+                .text(modules)
+                .text(data)
+                .text(look),
             ToHost::Ask(Ask::NshMay { surface }) => Out::new(20).text(surface),
             ToHost::Entry { ok, reason } => Out::new(14).u8(*ok as u8).text(reason),
             ToHost::Fatal { reason } => Out::new(15).text(reason),
@@ -550,6 +556,7 @@ impl ToHost {
                 surface: r.text()?,
                 modules: r.text()?,
                 data: r.text()?,
+                look: r.text()?,
             }),
             20 => ToHost::Ask(Ask::NshMay { surface: r.text()? }),
             13 => ToHost::Ask(Ask::HtmlOpen {

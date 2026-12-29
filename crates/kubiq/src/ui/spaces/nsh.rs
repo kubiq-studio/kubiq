@@ -13,7 +13,7 @@ pub use without::View;
 mod without {
     use gpui::{AnyElement, App, Context, Window};
     use gpui_component::IconName;
-    use kubiq_spaces::nsh::{Module, NEEDS, Told};
+    use kubiq_spaces::nsh::{Look, Module, NEEDS, Told};
     use serde_json::Value;
 
     use crate::ui::spaces::surface::{Chain, note};
@@ -27,6 +27,7 @@ mod without {
             _: String,
             _: Vec<Module>,
             _: Value,
+            _: Look,
             _: &mut Window,
             _: &mut Context<SpaceView>,
         ) -> Self {
@@ -53,7 +54,7 @@ mod with {
         Styled, Task, Window, div,
     };
     use gpui_component::IconName;
-    use kubiq_spaces::nsh::{BRIDGE, BRIDGE_CODE, Module, Said, Told};
+    use kubiq_spaces::nsh::{BRIDGE, BRIDGE_CODE, Look, Module, Said, Told};
     use kubiq_spaces::proto::{Level, Request};
     use nsh_core::access::Capabilities;
     use nsh_engine::{Chunk, HostCall};
@@ -166,6 +167,7 @@ mod with {
         calls: HashMap<u64, HostCall>,
         /// Why the view does not run.
         over: Option<String>,
+        look: Look,
         /// The tokens that the view has, and whether they are dark.
         theme: Option<(String, bool)>,
         scale: f32,
@@ -178,6 +180,7 @@ mod with {
             surface: String,
             modules: Vec<Module>,
             data: Value,
+            look: Look,
             window: &mut Window,
             cx: &mut Context<SpaceView>,
         ) -> Self {
@@ -246,6 +249,7 @@ mod with {
                 view,
                 calls: HashMap::new(),
                 over: None,
+                look,
                 theme: None,
                 scale: 1.,
                 _hear: hear,
@@ -290,7 +294,7 @@ mod with {
                 return note(why, IconName::TriangleAlert);
             }
             // The user can change the accent, a colour or a size with no other theme.
-            let theme = (tokens(), theme::Theme::current().is_dark());
+            let theme = (tokens(self.look), theme::Theme::current().is_dark());
             if self.theme.as_ref() != Some(&theme) {
                 self.view.update(cx, |view, cx| {
                     let set = view.set_theme_overrides(Some(&theme.0), cx);
@@ -404,10 +408,10 @@ mod with {
     }
 
     /// The palette as the tokens of shadcn/ui, which the classes of a view name: `bg-primary`,
-    /// `text-muted-foreground`. The view has the palette of the window in light and in dark. The steps of
-    /// Tailwind get the look of Kubiq too: `rounded-*` is square, but not `rounded-full`, and `text-xs` to
-    /// `text-lg` are the type sizes of the chrome.
-    fn tokens() -> String {
+    /// `text-muted-foreground`. The view has the palette of the window in light and in dark. With
+    /// [`Look::Kubiq`] the steps of Tailwind get the look of Kubiq too: `rounded-*` is square, but not
+    /// `rounded-full`, and `text-xs` to `text-lg` are the type sizes of the chrome.
+    fn tokens(look: Look) -> String {
         let css = |c: Rgba| {
             let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
             format!(
@@ -455,9 +459,14 @@ mod with {
         .map(|(name, colour)| (name.to_string(), css(colour).into()))
         .collect();
         let mut steps = serde_json::Map::new();
-        steps.insert("radius".into(), "0px".into());
-        for step in ["xs", "sm", "md", "lg", "xl", "2xl", "3xl", "4xl"] {
-            steps.insert(format!("radius-{step}"), "0px".into());
+        let kubiq = look == Look::Kubiq;
+        if kubiq {
+            steps.insert("radius".into(), "0px".into());
+            for step in ["xs", "sm", "md", "lg", "xl", "2xl", "3xl", "4xl"] {
+                steps.insert(format!("radius-{step}"), "0px".into());
+            }
+            let mono = format!("\"{}\", monospace", theme::MONO_FONT);
+            steps.insert("font-mono".into(), mono.into());
         }
         // The scale of the interface goes to the whole view, so it is not in a size here.
         for (step, role) in [
@@ -467,10 +476,12 @@ mod with {
             ("lg", Role::Title),
         ] {
             let size = f32::from(theme::font(Family::Chrome, role)) / theme::ui_scale();
-            steps.insert(format!("text-{step}"), format!("{size}px").into());
+            // The kit reads `kit-*`, so that it looks the same with each `Look`.
+            steps.insert(format!("kit-{step}"), format!("{size}px").into());
+            if kubiq {
+                steps.insert(format!("text-{step}"), format!("{size}px").into());
+            }
         }
-        let mono = format!("\"{}\", monospace", theme::MONO_FONT);
-        steps.insert("font-mono".into(), mono.into());
         json!({"cssVars": {"theme": steps, "light": all, "dark": all}}).to_string()
     }
 }
