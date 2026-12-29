@@ -322,7 +322,6 @@ impl Fixture {
     ) -> Result<serde_json::Value, String> {
         let req_id = kubiq_proto::ids::BrowserReqId::generate();
         let space = kubiq_proto::browser::SpaceReach {
-            name: "Board".to_string(),
             tabs: tabs.iter().map(|tab| tab.to_string()).collect(),
             sites: vec!["https://a.test".to_string()],
         };

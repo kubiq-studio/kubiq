@@ -761,6 +761,17 @@ pub fn send(book: &mut Book, instance: InstanceId, kind: &str, text: &str) -> Re
                 line: line.filter(|n| *n > 0),
             }
         }
+        "openLink" => {
+            if !book.by_user {
+                return Err("links.open works only in the handler of an action of the user: a click, a key or a command. Call it before the first `await` that waits for something else.".into());
+            }
+            let url = value["url"].as_str().and_then(crate::links::clean);
+            let url = url.ok_or("links.open takes a full http or https address, with no user name and with each special character encoded (`encodeURI`).")?;
+            Event::OpenLink {
+                instance,
+                url: url.into(),
+            }
+        }
         "status" => Event::Status {
             instance,
             items: serde_json::from_value(value).map_err(bad)?,

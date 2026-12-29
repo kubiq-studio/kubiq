@@ -8,6 +8,7 @@ pub mod api;
 pub mod canvas;
 pub mod canvas_layout;
 pub mod editor;
+pub mod links;
 pub mod grants;
 pub mod html_stats;
 pub mod limits;

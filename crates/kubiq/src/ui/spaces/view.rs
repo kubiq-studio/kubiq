@@ -70,6 +70,9 @@ const BODY: usize = 4000;
 /// Opens a file of a project in the editor: the project, the path in it, and the line. `None` is the
 /// project in front. `false` when there is no such project.
 pub type OpenFile = Rc<dyn Fn(Option<ProjectId>, String, Option<u32>, &mut App) -> bool>;
+/// Opens a web address in the browser that the user selects. `false` while another dialog of the window
+/// is open.
+pub type OpenLink = Rc<dyn Fn(String, &mut App) -> bool>;
 pub type Send = Rc<dyn Fn(Request)>;
 
 /// The start of a message as JSON, and its whole size. The rest is counted and not kept.
@@ -193,6 +196,8 @@ pub struct SpaceView {
     pub probe: Option<setup::Probe>,
     /// Whoever holds the space gives this too.
     pub files: Option<OpenFile>,
+    /// And this.
+    pub links: Option<OpenLink>,
     /// When the dialog of Kubiq or the card came on screen. It is dead when none is drawn.
     pub(super) shown: Option<WeakEntity<Shown>>,
     /// Waits for the dialog of another space to go.
@@ -379,6 +384,7 @@ impl SpaceView {
             setup_search: cx.new(|cx| InputState::new(window, cx)),
             probe: None,
             files: None,
+            links: None,
             shown: None,
             behind: None,
             more_below: false,
@@ -738,6 +744,7 @@ impl SpaceView {
             }
             Event::Clipboard { text, .. } => self.copy(text, cx),
             Event::OpenFile { path, line, .. } => self.open_file(path, line, cx),
+            Event::OpenLink { url, .. } => self.open_link(url, cx),
             Event::Dialog { dialog, spec, .. } => {
                 self.dialogs.push_back((dialog, spec));
                 if self.dialogs.len() == 1 {
@@ -1475,10 +1482,30 @@ impl SpaceView {
         });
     }
 
-    /// A click on a link in a text of the space. Only a link to a file does something.
+    /// Open a web address. Kubiq shows it, and the user selects the browser.
+    fn open_link(&mut self, url: String, cx: &mut Context<Self>) {
+        let Some(links) = self.links.clone() else {
+            return;
+        };
+        let this = cx.weak_entity();
+        // The window is in the middle of its own change.
+        cx.defer(move |cx| {
+            if !links(url, cx) {
+                let text = "A link was not opened, because a dialog of Kubiq is open.".to_string();
+                let _ = this.update(cx, |this, cx| this.log(Level::Warn, text, cx));
+            }
+        });
+    }
+
+    /// A click on a link in a text of the space: a file of the project, or a web page.
     pub fn follow(&mut self, link: &str, cx: &mut Context<Self>) {
         if let Some((path, line)) = kubiq_spaces::editor::parse(link) {
             self.open_file(path, line, cx);
+        } else if let Some(url) = kubiq_spaces::links::clean(link) {
+            self.open_link(url.to_string(), cx);
+        } else {
+            let text = "A link names no web address and no file of the project.".to_string();
+            self.log(Level::Warn, text, cx);
         }
     }
 

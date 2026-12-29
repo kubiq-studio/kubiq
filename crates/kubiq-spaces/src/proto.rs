@@ -298,6 +298,12 @@ pub enum Event {
         #[serde(default)]
         line: Option<u32>,
     },
+    /// Open a web page in the browser that the user selects. `url` is plain ([`crate::links::clean`]).
+    /// The host sent it in a step that a person started, or for a click in a page.
+    OpenLink {
+        instance: InstanceId,
+        url: String,
+    },
     Dialog {
         instance: InstanceId,
         dialog: u64,
@@ -465,6 +471,7 @@ impl Event {
             | Event::Toast { instance, .. }
             | Event::Clipboard { instance, .. }
             | Event::OpenFile { instance, .. }
+            | Event::OpenLink { instance, .. }
             | Event::Dialog { instance, .. }
             | Event::Pick { instance, .. }
             | Event::PickOver { instance, .. }
@@ -500,6 +507,7 @@ impl Event {
             Event::Toast { .. } => "Toast",
             Event::Clipboard { .. } => "Clipboard",
             Event::OpenFile { .. } => "OpenFile",
+            Event::OpenLink { .. } => "OpenLink",
             Event::Dialog { .. } => "Dialog",
             Event::Pick { .. } => "Pick",
             Event::PickOver { .. } => "PickOver",

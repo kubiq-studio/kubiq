@@ -24,6 +24,7 @@ again on each call.
 | A sign-in at a service | `[[permissions.oidc]]`, from `api = "0.6"` | `oidc.authorize`: [below](#sign-in-at-a-service) |
 | Functions and events for agents | `[permissions.channel]`, from `api = "0.6"` | `channel`: [kubiq.md](kubiq.md#functions-and-events-for-agents) |
 | Files of the project in the editor | none | `editor.link`, `editor.open`: [kubiq.md](kubiq.md#files-in-the-editor) |
+| Web pages in the browser of the user | none, in a step of the user | `links.open`, from `api = "0.9"`: [kubiq.md](kubiq.md#web-pages) |
 | The clipboard, write only | none, in a step of the user | `ui.clipboard.write(text)` |
 
 ## Ask for the least

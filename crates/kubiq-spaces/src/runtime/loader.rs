@@ -501,7 +501,7 @@ mod tests {
         assert_eq!(r("src/main.ts", "lib").unwrap(), "vendor/lib.mjs");
         assert_eq!(
             r("src/main.ts", "kubiq").unwrap(),
-            "kubiq:internal/space.ts"
+            "kubiq:internal/latest.ts"
         );
         assert!(
             r("src/main.ts", "../../etc/passwd")

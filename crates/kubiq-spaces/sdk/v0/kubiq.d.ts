@@ -499,6 +499,23 @@ declare module "kubiq" {
   };
 
   /**
+   * Web pages in a browser. It needs no permission: Kubiq shows the address, and the user selects the
+   * browser of the system or the one of Kubiq. In both the page is a page of the user, and the space gets
+   * nothing back.
+   *
+   * A link in the Markdown of a `Text` and an `<a href="https://…">` in an HTML page do the same on a
+   * click, with no call.
+   * @since 0.9
+   */
+  export const links: {
+    /**
+     * Open an `http` or `https` address. Only while the space handles an action of the user, as
+     * `ui.clipboard.write`. Encode what comes from data with `encodeURIComponent`.
+     */
+    open(url: string): void;
+  };
+
+  /**
    * What the running space has for the agents of Kubiq: functions that they call, and events that they
    * subscribe to. An agent reaches them with the tools `space_functions`, `space_call`,
    * `space_subscribe` and `space_events` of the MCP server `kubiq-spaces`. Needs

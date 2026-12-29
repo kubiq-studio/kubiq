@@ -7,7 +7,7 @@ summary: Spaces, the small TypeScript applications that run inside Kubiq — the
 read_when: you are changing how a space runs, what it may do, the Spaces mode, how a space is edited or published, the settings of spaces, the manifest editor, the space API, a space test or the `kubiq-spaces` tools
 updated: 2026-12-29
 verified: 2026-12-29
-code_anchors: [crates/kubiq-spaces/src/lib.rs, crates/kubiq-spaces/src/host.rs, crates/kubiq-spaces/src/nsh.rs, crates/kubiq/src/ui/spaces/nsh.rs, crates/kubiq-spaces/src/scopes.rs, crates/kubiq-spaces/src/testing.rs, crates/kubiq-spaces/src/work.rs, crates/kubiq-spaces/src/workshop.rs, crates/kubiq-spaces/src/manifest_edit.rs, crates/kubiq-spaces/src/assets.rs, crates/kubiq-proto/src/spaces.rs, crates/kubiq-host/src/spaces/mod.rs, crates/kubiq-host/src/spaces/bench.rs, crates/kubiq-host/src/mcp/spaces.rs, crates/kubiq-host/src/mcp/space_channel.rs, crates/kubiq-host/src/mcp/format.rs, crates/kubiq-host/src/spaces/talk.rs, crates/kubiq-host/src/spaces/listen.rs, crates/kubiq-spaces/src/channel.rs, crates/kubiq/src/app/spaces.rs, crates/kubiq/src/app/space_picture.rs, crates/kubiq/src/ui/spaces/places.rs, crates/kubiq/src/ui/spaces/hub.rs, crates/kubiq/src/ui/spaces/code.rs, crates/kubiq/src/ui/spaces/docks.rs, crates/kubiq/src/ui/spaces/settings.rs, crates/kubiq/src/ui/spaces/manifest.rs, crates/kubiq-spaces/src/picks.rs, crates/kubiq-spaces/src/connections.rs, crates/kubiq-spaces/src/secrets.rs, crates/kubiq-spaces/src/shell.rs, crates/kubiq-spaces/src/tools.rs, crates/kubiq-spaces/src/agent_runs.rs, crates/kubiq-spaces/src/grants.rs, crates/kubiq-host/src/spaces/connections.rs, crates/kubiq-host/src/spaces/secrets.rs, crates/kubiq-host/src/spaces/tools.rs, crates/kubiq-host/src/spaces/agent_runs.rs, crates/kubiq/src/ui/spaces/pick.rs, crates/kubiq/src/ui/spaces/setup.rs, crates/kubiq/src/ui/spaces/step.rs, crates/kubiq-spaces/src/dialogs.rs, crates/kubiq-spaces/src/instances.rs, crates/kubiq-host/src/spaces/instances.rs, crates/kubiq-host/src/mcp/space_user.rs, crates/kubiq-host/src/mcp/sql/space.rs, crates/kubiq-host/src/mcp/store/space.rs, crates/kubiq-host/src/mcp/browser/space.rs, crates/kubiq/src/app/browser/space.rs, crates/kubiq-spaces/src/oidc.rs, crates/kubiq-spaces/src/editor.rs, crates/kubiq/src/ui/spaces/view.rs, crates/kubiq/src/ui/spaces/surface.rs]
+code_anchors: [crates/kubiq-spaces/src/lib.rs, crates/kubiq-spaces/src/host.rs, crates/kubiq-spaces/src/nsh.rs, crates/kubiq/src/ui/spaces/nsh.rs, crates/kubiq-spaces/src/scopes.rs, crates/kubiq-spaces/src/testing.rs, crates/kubiq-spaces/src/work.rs, crates/kubiq-spaces/src/workshop.rs, crates/kubiq-spaces/src/manifest_edit.rs, crates/kubiq-spaces/src/assets.rs, crates/kubiq-proto/src/spaces.rs, crates/kubiq-host/src/spaces/mod.rs, crates/kubiq-host/src/spaces/bench.rs, crates/kubiq-host/src/mcp/spaces.rs, crates/kubiq-host/src/mcp/space_channel.rs, crates/kubiq-host/src/mcp/format.rs, crates/kubiq-host/src/spaces/talk.rs, crates/kubiq-host/src/spaces/listen.rs, crates/kubiq-spaces/src/channel.rs, crates/kubiq/src/app/spaces.rs, crates/kubiq/src/app/space_picture.rs, crates/kubiq/src/ui/spaces/places.rs, crates/kubiq/src/ui/spaces/hub.rs, crates/kubiq/src/ui/spaces/code.rs, crates/kubiq/src/ui/spaces/docks.rs, crates/kubiq/src/ui/spaces/settings.rs, crates/kubiq/src/ui/spaces/manifest.rs, crates/kubiq-spaces/src/picks.rs, crates/kubiq-spaces/src/connections.rs, crates/kubiq-spaces/src/secrets.rs, crates/kubiq-spaces/src/shell.rs, crates/kubiq-spaces/src/tools.rs, crates/kubiq-spaces/src/agent_runs.rs, crates/kubiq-spaces/src/grants.rs, crates/kubiq-host/src/spaces/connections.rs, crates/kubiq-host/src/spaces/secrets.rs, crates/kubiq-host/src/spaces/tools.rs, crates/kubiq-host/src/spaces/agent_runs.rs, crates/kubiq/src/ui/spaces/pick.rs, crates/kubiq/src/ui/spaces/setup.rs, crates/kubiq/src/ui/spaces/step.rs, crates/kubiq-spaces/src/dialogs.rs, crates/kubiq-spaces/src/instances.rs, crates/kubiq-host/src/spaces/instances.rs, crates/kubiq-host/src/mcp/space_user.rs, crates/kubiq-host/src/mcp/sql/space.rs, crates/kubiq-host/src/mcp/store/space.rs, crates/kubiq-host/src/mcp/browser/space.rs, crates/kubiq/src/app/browser/space.rs, crates/kubiq-spaces/src/oidc.rs, crates/kubiq-spaces/src/editor.rs, crates/kubiq-spaces/src/links.rs, crates/kubiq/src/ui/spaces/view.rs, crates/kubiq/src/ui/spaces/surface.rs]
 depends_on: [tech-transport, tech-architecture, feat-workbench]
 review_cycle: monthly
 ---
@@ -193,8 +193,7 @@ yes of the user (`D323`).
   that is not allowed.
 - `browser_open` always opens a new tab, 8 at most. `browser_list_tabs` gives the id and the loading state only.
 - `browser_screenshot` is refused, because a picture also shows frames and images of other sites.
-- The tab bar shows `In use: Space <name>` for 10 seconds after a command. The tabs stay open when the space
-  closes.
+- The bar of a tab does not name the space (`D346`). The tabs stay open when the space closes.
 
 ### Views in TSX
 
@@ -235,6 +234,11 @@ and API 0.6 adds `oidc`.
   `kubiq://./files/` link for the Markdown of a `Text` or for `<a>` in an HTML page. A page opens one file a
   second at most. `editor.open` works only in an action of the user. A space of the application opens
   the file in the project in front. With no project no file opens, and the console says so.
+- **A space opens a web page in a browser** with no permission (`D346`). A press on an `http` or `https` link in the
+  Markdown of a `Text` or on an `<a>` of an HTML page does it, and `links.open` (API 0.9) in an action of the user.
+  The dialog **Open link** shows the address, and the user selects **Default browser** or **Kubiq browser**, for this
+  time or for one hour. The page is a page of the user: the space cannot read it. A page of a space opens one link a
+  second at most. While another dialog of the window is open, no link opens, and the console says so.
 
 - **An agent of a space** runs on the same conversation code as a chat of the user. Its title is the name of
   the space. A chat is a tab that stays. A headless agent has no tab, answers no to each permission request,
@@ -394,6 +398,8 @@ four tools of `kubiq-spaces` (`D339`):
   `secrets.rs`, `shell.rs`, `tools.rs`, `instances.rs` and `agent_runs.rs`. The host does the work in
   `spaces/connections.rs`, `spaces/secrets.rs`, `spaces/tools.rs`, `spaces/instances.rs` and
   `spaces/agent_runs.rs`.
+- **Links to web pages.** `links.rs` checks the address. `SpaceView::open_link()` gives it to
+  `AppState::open_web_link()`, which each other link of Kubiq uses too.
 - **The sign-in and the files of API 0.6.** `oidc.rs` makes the address, holds the endpoint and reads the
   answer. `editor.rs` reads the links. `ui/spaces/pick.rs` opens the browser. `SpaceView::open_file()` and
   `follow()` in `ui/spaces/view.rs` open the file.
@@ -469,7 +475,7 @@ four tools of `kubiq-spaces` (`D339`):
 ## Related docs
 
 - [Transport contract](../tech/transport-contract.md) — the message rows
-- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314`, `D317` to `D323`, `D337` to `D339`, `D341`
+- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314`, `D317` to `D323`, `D337` to `D339`, `D341`, `D346`
 - [Workbench](./workbench.md) — the modes and the panels
 
 ## Next steps

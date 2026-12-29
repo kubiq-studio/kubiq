@@ -105,7 +105,6 @@ impl Call<'_> {
         for _ in 0..TRIES {
             let held = self.reachable(&cmd)?;
             let space = SpaceReach {
-                name: self.facts.name.clone(),
                 tabs: held.tabs,
                 sites: held.sites,
             };
