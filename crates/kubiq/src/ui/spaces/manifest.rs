@@ -22,7 +22,7 @@ use gpui_component::input::{EditorState, InputEvent, InputState, Position};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::spaces::SpaceSettings;
 use kubiq_spaces::manifest::{
-    Access, AgentAccess, Bound, Limits, Manifest, Oidc, Pane, Proc, Scope,
+    Access, AgentAccess, Bound, Limits, Manifest, Need, Oidc, Pane, Proc, Scope,
 };
 use kubiq_spaces::manifest_edit::{self, Diagnosis, diagnose, entry};
 use kubiq_spaces::permissions::PermissionRow;
@@ -715,7 +715,21 @@ impl ManifestForm {
         rows.push(line("Tags", note, tags, self.faults("space.tags", &[])));
         rows.push(self.pane(s.pane, cx));
         rows.push(self.bound(s.scope, cx));
+        rows.push(self.requires(&s.requires, cx));
         rows
+    }
+
+    /// What the build of Kubiq must have.
+    fn requires(&self, needs: &[Need], cx: &mut Context<Self>) -> AnyElement {
+        let path = owned(&["space", "requires"]);
+        let options = vec![
+            ("Each build", path.clone(), Value::Null),
+            ("GPUI Fast", path, json!(["gpui-fast"])),
+        ];
+        let fast = needs.contains(&Need::GpuiFast);
+        let choice = self.choice("manifest-requires", options, usize::from(fast), cx);
+        let note = "The builds of Kubiq that load the space. A space with NSH views always requires GPUI Fast.";
+        line("Requires", note, choice, self.faults("space.requires", &[]))
     }
 
     /// What the space belongs to while it runs.
@@ -1282,6 +1296,9 @@ impl ManifestForm {
         let live = self.tick(owned(&["web", "live"]), m.web.live, cx);
         let note = "A page can run in the browser of the system, inside the window.";
         out.push(line("Live pages", note, live, Vec::new()));
+        let nsh = self.tick(owned(&["ui", "nsh"]), m.ui.nsh, cx);
+        let note = "A view in TSX can run inside Kubiq, on GPUI Fast.";
+        out.push(line("NSH views", note, nsh, self.faults("ui", &[])));
         out
     }
 

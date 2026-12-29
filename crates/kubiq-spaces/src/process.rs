@@ -6,8 +6,8 @@
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// The first argument of a worker. `worker::main_if_worker` looks for it.
@@ -90,8 +90,59 @@ impl WorkerMode {
 }
 
 /// The child, and true when the system has forgotten it: its id may name another process then,
-/// so nothing signals or measures it any more.
-struct Process(Option<std::process::Child>, bool);
+/// so nothing signals or measures it any more. The last part is its error output.
+struct Process(Option<std::process::Child>, bool, Errors);
+
+/// The first bytes of the error output of a worker that the host keeps. A fault that ends the process,
+/// such as a stack that is full, has its reason there and nowhere else.
+const ERRORS_CAP: usize = 1024;
+
+#[derive(Default)]
+struct Errors {
+    text: Arc<Mutex<Vec<u8>>>,
+    reads: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Errors {
+    /// Read the output to its end, so a worker that writes much does not wait.
+    fn read(mut from: impl Read + Send + 'static) -> Errors {
+        let text = Arc::new(Mutex::new(Vec::new()));
+        let kept = text.clone();
+        let copy = std::env::var_os("KUBIQ_SPACES_WORKER_STDERR").is_some();
+        let reads = std::thread::Builder::new()
+            .name("space-errors".into())
+            .spawn(move || {
+                let mut part = [0u8; 1024];
+                while let Ok(n @ 1..) = from.read(&mut part) {
+                    let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
+                    let room = ERRORS_CAP - kept.len();
+                    kept.extend_from_slice(&part[..n.min(room)]);
+                    if copy {
+                        let _ = std::io::stderr().write_all(&part[..n]);
+                    }
+                }
+            });
+        Errors {
+            text,
+            reads: reads.ok(),
+        }
+    }
+
+    /// What the worker wrote, on one line and with no character that a person cannot see.
+    fn line(&self) -> Option<String> {
+        // The process has ended, so the end of its output is near.
+        for _ in 0..50 {
+            if self.reads.as_ref().is_none_or(|t| t.is_finished()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let kept = self.text.lock().unwrap_or_else(|e| e.into_inner());
+        let text = String::from_utf8_lossy(&kept).replace(crate::manifest::hidden, " ");
+        let words: Vec<&str> = text.split_whitespace().collect();
+        (!words.is_empty()).then(|| words.join(" "))
+    }
+}
 
 impl Life for Process {
     fn kill(&mut self) {
@@ -132,15 +183,17 @@ impl Life for Process {
             if let Ok(Some(status)) = child.try_wait() {
                 self.1 = true;
                 #[cfg(unix)]
-                {
-                    use std::os::unix::process::ExitStatusExt;
-                    if let Some(signal) = status.signal() {
-                        return Some(format!("signal {signal}"));
-                    }
-                }
-                return Some(match status.code() {
-                    Some(code) => format!("exit code {code}"),
-                    None => "no exit code".into(),
+                let signal = std::os::unix::process::ExitStatusExt::signal(&status);
+                #[cfg(not(unix))]
+                let signal: Option<i32> = None;
+                let how = match (signal, status.code()) {
+                    (Some(signal), _) => format!("signal {signal}"),
+                    (None, Some(code)) => format!("exit code {code}"),
+                    (None, None) => "no exit code".into(),
+                };
+                return Some(match self.2.line() {
+                    Some(line) => format!("{how}. Error output: {line}"),
+                    None => how,
                 });
             }
             std::thread::sleep(Duration::from_millis(2));
@@ -200,7 +253,7 @@ fn process(program: Option<PathBuf>) -> std::io::Result<Link> {
         None if cfg!(target_os = "linux") => PathBuf::from("/proc/self/exe"),
         None => std::env::current_exe()?,
     };
-    let mut command = Command::new(program);
+    let mut command = Command::new(&program);
     command
         .arg(FLAG)
         .env_clear()
@@ -208,10 +261,7 @@ fn process(program: Option<PathBuf>) -> std::io::Result<Link> {
         .stdout(Stdio::piped())
         // Never the error output of the host itself: that can be a terminal, and a terminal
         // takes commands. With the variable, a thread of the host copies the text.
-        .stderr(match std::env::var_os("KUBIQ_SPACES_WORKER_STDERR") {
-            Some(_) => Stdio::piped(),
-            None => Stdio::null(),
-        });
+        .stderr(Stdio::piped());
     // The loader of the system needs this to find the libraries of the executable. It is no secret.
     if let Some(path) = std::env::var_os("LD_LIBRARY_PATH") {
         command.env("LD_LIBRARY_PATH", path);
@@ -229,12 +279,19 @@ fn process(program: Option<PathBuf>) -> std::io::Result<Link> {
                 #[cfg(target_os = "linux")]
                 libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
                 // The worker inherits the two pipes and the error output, and nothing else that
-                // any part of the application has open.
+                // any part of the application has open. The rest closes at `exec` and not here:
+                // one of them is the pipe on which the standard library reports that `exec`
+                // failed. Without it the child aborts, and all that remains is "signal 6".
                 #[cfg(target_os = "linux")]
-                let closed = libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32) == 0;
+                let marked = libc::syscall(
+                    libc::SYS_close_range,
+                    3u32,
+                    u32::MAX,
+                    libc::CLOSE_RANGE_CLOEXEC,
+                ) == 0;
                 #[cfg(not(target_os = "linux"))]
-                let closed = false;
-                if !closed {
+                let marked = false;
+                if !marked {
                     let mut limit = libc::rlimit {
                         rlim_cur: 0,
                         rlim_max: 0,
@@ -244,21 +301,22 @@ fn process(program: Option<PathBuf>) -> std::io::Result<Link> {
                         _ => 1024,
                     };
                     for fd in 3..top {
-                        libc::close(fd);
+                        libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
                     }
                 }
                 Ok(())
             });
         }
     }
-    let mut child = command.spawn()?;
-    if let Some(mut errors) = child.stderr.take() {
-        let _ = std::thread::Builder::new()
-            .name("space-errors".into())
-            .spawn(move || {
-                let _ = std::io::copy(&mut errors, &mut std::io::stderr());
-            });
-    }
+    let mut child = command.spawn().map_err(|e| match e.kind() {
+        // An update or a new build can move the program while it runs.
+        std::io::ErrorKind::NotFound => std::io::Error::other(format!(
+            "The program file `{}` does not exist. Restart Kubiq.",
+            program.display()
+        )),
+        _ => e,
+    })?;
+    let errors = child.stderr.take().map(Errors::read).unwrap_or_default();
     let (writer, reader) = (child.stdin.take(), child.stdout.take());
     let (Some(writer), Some(reader)) = (writer, reader) else {
         let _ = child.kill();
@@ -268,7 +326,7 @@ fn process(program: Option<PathBuf>) -> std::io::Result<Link> {
     Ok(Link {
         reader: Box::new(reader),
         writer: Box::new(writer),
-        life: Box::new(Process(Some(child), false)),
+        life: Box::new(Process(Some(child), false, errors)),
     })
 }
 
@@ -304,4 +362,42 @@ fn thread() -> std::io::Result<Link> {
         writer: Box::new(host_writes),
         life: Box::new(Thread(gone)),
     })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_that_is_not_there_is_named() {
+        let mode = WorkerMode::Program("/no/such/kubiq".into());
+        let why = mode.connect().err().expect("no worker").to_string();
+        assert!(why.contains("`/no/such/kubiq` does not exist"), "{why}");
+    }
+
+    /// `exec` fails for another reason than a missing file. The child must not abort without a word.
+    #[test]
+    fn a_program_that_does_not_start_gives_the_error_of_the_system() {
+        let mode = WorkerMode::Program("/".into());
+        let error = mode.connect().err().expect("no worker");
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn a_worker_that_aborts_leaves_its_reason() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("worker");
+        let long = "x".repeat(5000);
+        let text =
+            format!("#!/bin/sh\necho 'stack \033 is' >&2\necho 'full {long}' >&2\nkill -ABRT $$\n");
+        std::fs::write(&file, text).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut link = WorkerMode::Program(file).connect().unwrap();
+        let _ = link.reader.read_to_end(&mut Vec::new());
+        let how = link.life.ended().unwrap();
+        assert!(how.starts_with("signal 6. Error output: stack"), "{how}");
+        assert!(how.contains("is full x") && how.len() < 1200, "{how}");
+        assert!(!how.contains(crate::manifest::hidden), "{how}");
+    }
 }

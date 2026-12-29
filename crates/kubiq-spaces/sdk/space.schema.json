@@ -23,7 +23,8 @@
         "api": { "type": ["string", "null"], "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$", "description": "MAJOR.MINOR: the oldest version of the space API that the space was tested with. A package needs it." },
         "tags": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 80 }, "maxItems": 12, "default": [], "description": "Words shown in the list of spaces." },
         "pane": { "enum": ["centre", "left", "right", "bottom"], "default": "centre", "description": "The side of the window where the space opens first." },
-        "scope": { "enum": ["project", "app"], "default": "project", "description": "`project`: the space runs in the project that it opens in, and `$project` is its folder. `app`: the space runs once in the window for all projects, and `$project` names nothing. `app` needs api 0.6." }
+        "scope": { "enum": ["project", "app"], "default": "project", "description": "`project`: the space runs in the project that it opens in, and `$project` is its folder. `app`: the space runs once in the window for all projects, and `$project` names nothing. `app` needs api 0.6." },
+        "requires": { "type": "array", "items": { "enum": ["gpui-fast"] }, "default": [], "description": "What the build of Kubiq must have. Another build does not load the space. Needs api 0.7." }
       }
     },
     "libs": {
@@ -48,6 +49,14 @@
         "connect": { "type": "array", "items": { "type": "string" }, "description": "Exact origins for connect-src: https, http, wss or ws." },
         "resource": { "type": "array", "items": { "type": "string" }, "description": "Exact origins for pictures, fonts and media." },
         "live": { "type": "boolean", "default": false, "description": "A page may run in the browser of the system. Needs api 0.3." }
+      }
+    },
+    "ui": {
+      "type": "object",
+      "description": "What the interface may run for the space. Needs api 0.7.",
+      "additionalProperties": false,
+      "properties": {
+        "nsh": { "type": "boolean", "default": false, "description": "A view in TSX may run inside Kubiq (ui.nsh). This is a permission. Only Kubiq on GPUI Fast loads such a space." }
       }
     },
     "permissions": {

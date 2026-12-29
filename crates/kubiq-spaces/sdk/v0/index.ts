@@ -35,29 +35,16 @@ export const proc = {
 
 // ── HTML surfaces ───────────────────────────────────────────────────────────
 
-class Html extends Base {
-  static KIND = "html";
-  readonly kind = "html";
-  url = "";
-  page: string;
+/** A surface whose inside is code of its own: a page or a view. The two sides exchange messages. */
+abstract class Linked extends Base {
   #listeners = new Map<string, Set<Function>>();
   #exposed = new Map<string, Function>();
 
-  constructor(id: string, page: string, data: unknown, live: boolean) {
-    super(id, live ? { live } : {});
-    this.page = page;
-    const out = parse(host.htmlOpen(id, page, stringify(data === undefined ? null : data)));
-    if (out.error) {
-      this.closed = true;
-      registry.delete(id);
-      send("close", { surface: id });
-      throw new Error(out.error);
-    }
-    this.url = out.url;
-  }
+  protected abstract _emit(name: string, json: string): void;
+  protected abstract _answer(call: number, ok: boolean, json: string): void;
 
   emit(name: string, data?: unknown): void {
-    if (!this.closed) host.htmlEmit(this.id, String(name), stringify(data === undefined ? null : data));
+    if (!this.closed) this._emit(String(name), stringify(data === undefined ? null : data));
   }
 
   on(name: string, fn: (data: any) => void) {
@@ -71,7 +58,7 @@ class Html extends Base {
     this.#exposed.set(name, fn);
   }
 
-  /** An event or a call from the page. */
+  /** An event or a call from the inside. */
   _message(msg: { kind: string; name: string; data?: any; args?: any[]; call?: number }): void {
     if (msg.kind === "emit") {
       const set = this.#listeners.get(msg.name);
@@ -82,7 +69,7 @@ class Html extends Base {
     const done = (ok: boolean, value: any) => {
       let json: string;
       try { json = stringify(value === undefined ? null : value); } catch (e) { ok = false; json = stringify(describeError(e)); }
-      host.htmlAnswer(this.id, id, ok, json);
+      if (!this.closed) this._answer(id, ok, json);
     };
     const fn = this.#exposed.get(msg.name);
     if (!fn) return done(false, `There is no exposed function "${msg.name}".`);
@@ -97,10 +84,66 @@ class Html extends Base {
     }
   }
 
+  /** Close again after an open that failed. */
+  protected _failed(): void {
+    this.closed = true;
+    registry.delete(this.id);
+    send("close", { surface: this.id });
+  }
+
   _flush(): void {}
   _inspect(): any {
-    return { page: this.page, url: this.url, listeners: [...this.#listeners.keys()], exposed: [...this.#exposed.keys()] };
+    return { listeners: [...this.#listeners.keys()], exposed: [...this.#exposed.keys()] };
   }
+}
+
+class Html extends Linked {
+  static KIND = "html";
+  readonly kind = "html";
+  url = "";
+  page: string;
+
+  constructor(id: string, page: string, data: unknown, live: boolean) {
+    super(id, live ? { live } : {});
+    this.page = page;
+    const out = parse(host.htmlOpen(id, page, stringify(data === undefined ? null : data)));
+    if (out.error) {
+      this._failed();
+      throw new Error(out.error);
+    }
+    this.url = out.url;
+  }
+
+  protected _emit(name: string, json: string): void { host.htmlEmit(this.id, name, json); }
+  protected _answer(call: number, ok: boolean, json: string): void { host.htmlAnswer(this.id, call, ok, json); }
+  _inspect(): any { return { page: this.page, url: this.url, ...super._inspect() }; }
+}
+
+// ── NSH surfaces ────────────────────────────────────────────────────────────
+
+class Nsh extends Linked {
+  static KIND = "nsh";
+  readonly kind = "nsh";
+  file: string;
+
+  constructor(id: string, file: string, data: unknown) {
+    super(id);
+    this.file = file;
+    const out = parse(host.nshOpen(id, file, stringify(data === undefined ? null : data)));
+    if (out.error) {
+      this._failed();
+      if (out.error.startsWith("ui.nsh: the permission")) throw new PermissionError(out.error, "ui:nsh");
+      throw new Error(out.error);
+    }
+  }
+
+  protected _emit(name: string, json: string): void {
+    send("nsh", { surface: this.id, told: { kind: "emit", name, data: parse(json) } });
+  }
+  protected _answer(call: number, ok: boolean, json: string): void {
+    send("nsh", { surface: this.id, told: { kind: "answer", call, ok, data: parse(json) } });
+  }
+  _inspect(): any { return { file: this.file, ...super._inspect() }; }
 }
 
 // ── ui ──────────────────────────────────────────────────────────────────────
@@ -121,6 +164,14 @@ export const ui = {
       return old;
     }
     return new Html(id, str(page, "page"), data, render === "live");
+  },
+  nsh(id: string, file: string, options: { data?: unknown } = {}) {
+    const old = registry.get(id);
+    if (old) {
+      if (old.kind !== "nsh") throw new Error(`The surface "${id}" exists and is a ${old.kind} surface.`);
+      return old;
+    }
+    return new Nsh(id, str(file, "file"), options.data);
   },
   toast(text: string, options: any = {}): void {
     const { tone, id } = typeof options === "string" ? { tone: options, id: undefined } : options;
@@ -324,7 +375,9 @@ export const layout = {
 };
 
 // The older versions of 0.x have this same file, and not the names that came later.
-if (Number(String(info.api).split(".")[1]) < 6) delete (layout as any).dock;
+const minor = Number(String(info.api).split(".")[1]);
+if (minor < 6) delete (layout as any).dock;
+if (minor < 7) delete (ui as any).nsh;
 
 function layoutChange(change: any): void {
   if (change.type === "activate") {
@@ -440,6 +493,11 @@ function dispatch(kind: string, json: string): string | undefined {
       const s = registry.get(msg.surface);
       if (s instanceof Html) s._message(msg);
       else if (msg.kind === "call") host.htmlAnswer(msg.surface, msg.call || 0, false, stringify("The surface is closed."));
+      break;
+    }
+    case "nsh": {
+      const s = registry.get(msg.surface);
+      if (s instanceof Nsh) s._message(msg);
       break;
     }
     case "layout": layoutChange(msg.change); break;

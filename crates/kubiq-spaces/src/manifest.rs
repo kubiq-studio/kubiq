@@ -20,6 +20,9 @@ pub struct Manifest {
     pub libs: BTreeMap<String, Lib>,
     #[serde(default)]
     pub web: Web,
+    /// Since API 0.7. An interface before 0.7 refuses a key that it does not know.
+    #[serde(default, skip_serializing_if = "Ui::is_none")]
+    pub ui: Ui,
     #[serde(default)]
     pub permissions: Permissions,
     #[serde(default)]
@@ -60,6 +63,17 @@ pub struct Space {
     /// What the space belongs to. Since API 0.6.
     #[serde(default, skip_serializing_if = "Bound::is_project")]
     pub scope: Bound,
+    /// What the build of Kubiq must have. Another build does not load the space. Since API 0.7.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<Need>,
+}
+
+/// A part that only some builds of Kubiq have.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Need {
+    /// The interface draws on GPUI Fast (`D340`).
+    GpuiFast,
 }
 
 /// What a running space belongs to.
@@ -132,6 +146,20 @@ pub struct Web {
     pub resource: Vec<String>,
     /// A page may run in the browser of the system, in the window (`render: "live"`). Since API 0.3.
     pub live: bool,
+}
+
+/// What the interface may run for the space.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct Ui {
+    /// A view in TSX may run inside Kubiq (`ui.nsh`).
+    pub nsh: bool,
+}
+
+impl Ui {
+    fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -679,6 +707,19 @@ pub fn arg_pattern(expr: &str) -> Result<regex::Regex, regex::Error> {
 }
 
 impl Manifest {
+    /// Why this build cannot run the space, or `None`. `[ui] nsh = true` counts as a need too, so a
+    /// manifest that does not name it is not loaded either.
+    pub fn unmet(&self) -> Option<&'static str> {
+        let fast = self.space.requires.contains(&Need::GpuiFast) || self.ui.nsh;
+        if fast && !cfg!(feature = "gpui-fast") {
+            Some("This space requires Kubiq on GPUI Fast. This build uses the stock GPUI.")
+        } else if self.ui.nsh && !cfg!(feature = "nsh") {
+            Some("This space requires NSH views. This build of Kubiq does not have them.")
+        } else {
+            None
+        }
+    }
+
     /// Parse and validate. The error is one line for each problem.
     pub fn parse(text: &str) -> Result<Manifest, String> {
         let manifest: Manifest =
@@ -878,6 +919,7 @@ impl Manifest {
         self.check_0_5(&mut out);
         self.check_oidc(&mut out);
         self.check_channel(&mut out);
+        self.check_ui(&mut out);
         self.check_bound(&mut out);
         if let Some(kubiq) = &self.permissions.kubiq {
             if kubiq.projects.is_none() {
@@ -1001,6 +1043,24 @@ impl Manifest {
                 out.push(format!(
                     "permissions.fs: root `{}` names nothing, because a space with `scope = \"app\"` has no project. Write `$home/…` or an absolute path.",
                     fs.root
+                ));
+            }
+        }
+    }
+
+    /// `[ui]` and `requires` came with API 0.7.
+    fn check_ui(&self, out: &mut Vec<String>) {
+        let api = self.space.api.as_deref().and_then(crate::api::wanted);
+        let Some((major, minor)) = api.filter(|api| *api < (0, 7)) else {
+            return;
+        };
+        for (key, set) in [
+            ("ui.nsh", self.ui.nsh),
+            ("space.requires", !self.space.requires.is_empty()),
+        ] {
+            if set {
+                out.push(format!(
+                    "{key} needs API 0.7, and space.api is `{major}.{minor}`."
                 ));
             }
         }

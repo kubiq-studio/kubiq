@@ -751,6 +751,7 @@ fn dialog(code: &Entity<Code>, window: &mut Window, cx: &mut App) -> Option<AnyE
                             ("Form", Some("Kubiq draws A2UI components")),
                             ("Canvas", Some("Nodes and edges that the user moves")),
                             ("Page", Some("HTML, CSS and a script of the page")),
+                            ("NSH view", Some("TSX that Kubiq draws, on GPUI Fast only")),
                         ],
                         template,
                         true,

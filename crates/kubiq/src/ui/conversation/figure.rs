@@ -365,7 +365,9 @@ fn laid_out(
                     false => cuts.remove(&key),
                 };
                 if changed {
-                    cx.notify();
+                    // After this frame: a `notify` during it draws nothing.
+                    let view = cx.entity();
+                    cx.defer(move |cx| view.update(cx, |_, cx| cx.notify()));
                 }
             });
         },

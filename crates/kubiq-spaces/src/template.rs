@@ -2,7 +2,7 @@
 
 use crate::api;
 
-pub const TEMPLATES: [&str; 3] = ["a2ui", "canvas", "html"];
+pub const TEMPLATES: [&str; 4] = ["a2ui", "canvas", "html", "nsh"];
 
 const TEMPLATE_A2UI: &str = r#"import { ui, layout, state, commands, bind } from "kubiq";
 import { Column, Row, Text, Button, TextField, Panel } from "kubiq/a2ui";
@@ -81,6 +81,45 @@ document.getElementById("go").onclick = () => space.emit("clicked");
 space.on("count", (n) => { document.getElementById("count").textContent = n; });
 "#;
 
+const TEMPLATE_NSH: &str = r#"import { ui, layout } from "kubiq";
+import { Text } from "kubiq/a2ui";
+
+let count = 0;
+try {
+  const view = ui.nsh("main", "ui/App.tsx", { data: { title: "Hello from the script" } });
+  view.expose("add", (by: number) => (count += by));
+  layout.set({ centre: view });
+} catch (error) {
+  // The user can refuse the permission, and a view can have an error.
+  const form = ui.a2ui("main");
+  form.render(() => <Text text={String(error)} tone="muted" />);
+  layout.set({ centre: form });
+}
+"#;
+
+const TEMPLATE_VIEW: &str = r#"/// <reference path="view.d.ts" />
+// A view has no `kubiq` API. It speaks to the script with `space`.
+import { mount, signal, Text, View } from "nsh";
+import { Button } from "nsh/base";
+import { space } from "kubiq/nsh";
+
+function App() {
+  const count = signal(0);
+  const add = async () => count.set(await space.call<number>("add", 1));
+  return (
+    <View class="flex-1 gap-3 p-4">
+      <Text class="text-xl text-foreground">{space.data.title}</Text>
+      <Text class="text-muted-foreground">{count()} clicks</Text>
+      <Button onPress={add} class="self-start rounded bg-primary px-3 py-2 active:opacity-60">
+        <Text class="text-primary-foreground">Click</Text>
+      </Button>
+    </View>
+  );
+}
+
+mount(App);
+"#;
+
 const TSCONFIG: &str = r#"{
   "compilerOptions": {
     "target": "ES2022",
@@ -128,16 +167,21 @@ pub fn files(template: &str, id: &str, name: &str) -> Result<Vec<(&'static str, 
         "a2ui" => ("src/main.tsx", TEMPLATE_A2UI),
         "canvas" => ("src/main.ts", TEMPLATE_CANVAS),
         "html" => ("src/main.ts", TEMPLATE_HTML),
+        "nsh" => ("src/main.tsx", TEMPLATE_NSH),
         other => {
             return Err(format!(
-                "no template `{other}`. The templates are a2ui, canvas and html."
+                "no template `{other}`. The templates are a2ui, canvas, html and nsh."
             ));
         }
     };
     let line = api::newest(api::lines());
     let types = |name: &str| line.types.iter().find(|(n, _)| *n == name).unwrap().1;
+    let (requires, ui) = match template {
+        "nsh" => ("requires = [\"gpui-fast\"]\n", "[ui]\nnsh = true\n\n"),
+        _ => ("", ""),
+    };
     let manifest = format!(
-        "manifest = 1\n\n[space]\nid = {}\nname = {}\nversion = \"0.1.0\"\napi = \"{}\"\nentry = \"{entry}\"\ndescription = \"\"\n\n# A space has no power without an entry here. The manifest editor and `space.schema.json` have the keys.\n# [permissions.http]\n# hosts = [\"api.example.com\"]\n\n[limits]\nmemory_mb = 64\nstep_ms = 2000\n",
+        "manifest = 1\n\n[space]\nid = {}\nname = {}\nversion = \"0.1.0\"\napi = \"{}\"\nentry = \"{entry}\"\ndescription = \"\"\n{requires}\n# A space has no power without an entry here. The manifest editor and `space.schema.json` have the keys.\n# [permissions.http]\n# hosts = [\"api.example.com\"]\n\n{ui}[limits]\nmemory_mb = 64\nstep_ms = 2000\n",
         quoted(id),
         quoted(name),
         line.short()
@@ -154,6 +198,7 @@ pub fn files(template: &str, id: &str, name: &str) -> Result<Vec<(&'static str, 
             r#"[ {"expect": {"text": "Hello, world."}}, {"click": "Click"}, {"expect": {"text": "1 clicks"}} ]"#
         }
         "canvas" => r#"[ {"expect": {"surface": "board", "text": "Write the space"}} ]"#,
+        "nsh" => r#"[ {"expect": {"surface": "main"}} ]"#,
         _ => r#"[ {"expect": {"surface": "page"}} ]"#,
     };
     files.push((
@@ -164,6 +209,10 @@ pub fn files(template: &str, id: &str, name: &str) -> Result<Vec<(&'static str, 
         files.push(("web/index.html", TEMPLATE_PAGE.to_string()));
         files.push(("web/page.js", TEMPLATE_PAGE_JS.to_string()));
         files.push(("web/page.d.ts", types("page.d.ts").to_string()));
+    }
+    if template == "nsh" {
+        files.push(("ui/App.tsx", TEMPLATE_VIEW.to_string()));
+        files.push(("ui/view.d.ts", types("view.d.ts").to_string()));
     }
     Ok(files)
 }

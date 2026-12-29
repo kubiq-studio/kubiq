@@ -301,6 +301,7 @@ fn one(path: &Path, file: &str, test: Test, setup: &Setup, cancel: &Arc<AtomicBo
     options.html = HtmlMode::Stub;
     options.project = setup.project.clone();
     options.worker = setup.worker.clone();
+    options.needs = false;
     let manifest = Bundle::open(path).and_then(|b| Ok((b.manifest()?, b.identity())));
     let mut saved = None;
     // Without the manifest nobody knows what the user allowed, so nothing starts.
@@ -727,7 +728,7 @@ pub fn texts(mirror: &Mirror, surface: Option<&str>) -> Vec<String> {
                 let document = serde_json::to_value(document).unwrap_or_default();
                 walk(&document, &Value::Null, &mut out);
             }
-            Surface::Html { .. } => {}
+            Surface::Html { .. } | Surface::Nsh { .. } => {}
         }
     }
     out

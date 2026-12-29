@@ -10,6 +10,7 @@ again on each call.
 | Other files | `[[permissions.fs]]` with `root` and `write` | `fs.read("$project/docs/a.md")` |
 | Network of the script | `[permissions.http]` with `hosts` | `http.fetch(url)` |
 | Network of a page | `[web]` with `connect` and `resource` | `fetch(url)` in the page |
+| A view in TSX inside Kubiq, `ui:nsh` | `[ui]` with `nsh = true`, from `api = "0.7"` | `ui.nsh(id, file)`: [nsh.md](nsh.md). Medium risk. The view itself has no power |
 | A page in the browser of the system | `[web]` with `live = true`, from `api = "0.3"` | `ui.html(id, page, { render: "live" })`: [html.md](html.md) |
 | A program that answers once | `[[permissions.proc]]`, one row for each use | `proc.exec("name", args)` |
 | A program that runs on | The same row with `stream = true` | `proc.spawn("name", args)` |

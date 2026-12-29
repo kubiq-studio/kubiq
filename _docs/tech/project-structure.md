@@ -410,7 +410,7 @@ no gated crate that it names reached its tree — [`operations.md`](./operations
 recipe.
 
 `crates/kubiq` carries two features of its own. `html-figures`, in its `default`, pulls in the
-`takumi` HTML renderer for agent figures. `quickjs` pulls in `rquickjs` — the embedded
+`takumi` HTML renderer for agent figures. `quickjs` pulls in `rquickjs` (the package `quickjs-jit`, `D341`) — the embedded
 interpreter behind the kitchen sink's script page — and a `[[test]]` target that requires it, so a
 build without the feature compiles no test that needs an interpreter. It is **not** in that
 crate's `default`: `crates/kubiq-app` turns it on, so the one manifest that names both halves is
@@ -541,6 +541,11 @@ The feature `gpui-fast` on `kubiq`, `kubiq-app` and `gpui-terminal` swaps in GPU
 (`D340`), which is neither vendored nor patched. It moves together with `gpui-component`, because one
 release of GPUI Kit names both engine versions. The default feature `gpui-pre` names stock GPUI. A
 build names exactly one of the two, and the crate root refuses both or neither (`D340`).
+
+The feature `nsh` on `kubiq`, `kubiq-app`, `kubiq-host` and `kubiq-spaces` adds the views of `ui.nsh` (`D341`).
+It implies `gpui-fast`. `kubiq` names `nsh-platform-gpui` in `ui/spaces/nsh.rs` only, and `kubiq-spaces` names
+the compiler, which has no GPUI. All NSH crates are `=0.11.1`. `vendor/` has four of them, changed
+(`vendor/README.md`).
 
 ## Where a new file goes
 

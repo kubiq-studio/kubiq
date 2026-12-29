@@ -195,6 +195,9 @@ are the design decisions of `_docs/inbox/completed/settings-ux.md` §8.
 - **The source compiles on two engines** (`gpui-fast`, `D340`). Put a call that they spell
   differently in `ui/engine.rs`. A match on `ScrollDelta` needs a `Pages` arm under the feature. A
   test file that names `gpui` starts with the `extern crate gpui_fast as gpui` line.
+- **A measurement that changes the layout needs `kit::settle`.** Both engines drop a `refresh` or a
+  `notify` that comes during a frame. Call `settle` only when the result changes, never in both
+  directions of a test that can alternate.
 - **A filling pane needs `flex_1` *and* `min_h(px(0.))`** (or `min_w`). One without the other is
   the standard refuses-to-shrink bug.
 - **Scrolling needs `.id(...)`** — `.overflow_y_scroll()` does nothing without one. A scrollbar

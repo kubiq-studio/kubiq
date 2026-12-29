@@ -35,6 +35,26 @@ Read this before you promise a screen. Each row has a way that works now. The sh
 | A page is a picture that the browser sends, with some delay | No games and no fine drawing by hand. Use the canvas for drags |
 | Pages were tested on Linux only | Say so to the user, and test on theirs |
 
+## NSH views
+
+| Not possible | Do this |
+|---|---|
+| Kubiq on the stock GPUI does not load a space with a view | Use a form for a space that must run on each build: [nsh.md](nsh.md#choose-the-surface) |
+| A view has no file, program, network, window or clipboard | Call a function of the program |
+| A view does not import `kubiq`, a picture or a CSS file, and has no `import()` | [nsh.md](nsh.md#imports-of-a-view) |
+| A test does not run a view | [testing.md](testing.md#a-space-with-an-nsh-view) |
+
+| Limit of one view | |
+|---|---|
+| Modules, compiled code | 256, 4 MiB |
+| One message | 4 MiB |
+| Messages from the view | 400 a second, with bursts of 800 |
+| Data from the view | 8 MiB a second, with bursts of 16 MiB |
+| Lines of the console | 100 a second, with bursts of 200, 8 KiB each |
+| Calls that wait | 256 |
+| Heap, nodes | 128 MiB, 20 000 |
+| Load, one call into the view | 5 s, 1 s |
+
 ## Powers and data
 
 | Not possible | Do this |

@@ -91,6 +91,9 @@ pub struct HostOptions {
     pub lines: &'static [Line],
     /// Where a runtime lives. The default is a process for each one.
     pub worker: WorkerMode,
+    /// Refuse a space with a need that this build does not meet (`Manifest::unmet`). The tests of a
+    /// space draw nothing, so they turn it off.
+    pub needs: bool,
     /// The share of one processor for each instance, and what it may use at once before that.
     pub cpu_share: f64,
     pub cpu_burst: Duration,
@@ -114,6 +117,7 @@ impl HostOptions {
             watch: true,
             lines: api::lines(),
             worker: WorkerMode::default(),
+            needs: true,
             cpu_share: CPU_SHARE,
             cpu_burst: CPU_BURST,
             workbench: None,
@@ -290,6 +294,7 @@ fn instance_of(request: &Request) -> Option<InstanceId> {
         | Request::Call { instance, .. }
         | Request::HtmlSize { instance, .. }
         | Request::HtmlInput { instance, .. }
+        | Request::Nsh { instance, .. }
         | Request::Inspect { instance }
         | Request::Watch { instance, .. } => *instance,
         Request::Theme { .. }
@@ -480,10 +485,32 @@ fn route(common: &Arc<Common>, table: &Table, request: Request) {
                 .calls
                 .fail(*ask, "The space is busy: too many requests wait.");
         }
+        if let Request::Nsh {
+            surface,
+            said: crate::nsh::Said::Call { call, .. },
+            ..
+        } = request
+        {
+            let why = "The space is busy: too many requests wait.";
+            let _ = common.events.send(no_answer(instance, surface, call, why));
+        }
         return;
     }
     handle.queued.fetch_add(1, Ordering::Relaxed);
     let _ = handle.inbox.send(Msg::Ui(request));
+}
+
+/// The answer to a call of an NSH view that no program takes. Without it the call waits for ever.
+fn no_answer(instance: InstanceId, surface: String, call: u64, why: &str) -> Event {
+    Event::NshTold {
+        instance,
+        surface,
+        told: crate::nsh::Told::Answer {
+            call,
+            ok: false,
+            data: why.into(),
+        },
+    }
 }
 
 /// The state in a data folder. All that run from one source at the same time hold the same one, also
@@ -695,6 +722,13 @@ impl Instance {
         let waited = self.awaiting.take().is_some();
         // One that a person has to start again stays as it is until then.
         if let Some(slot) = &self.current {
+            // An NSH view runs in the interface, so it ends here too.
+            for surface in slot.remote.views() {
+                self.emit(Event::SurfaceClosed {
+                    instance: self.id,
+                    surface,
+                });
+            }
             self.retire(slot);
         }
         let ran = self.current.take().is_some() || waited || !self.crashed || !old.enabled;
@@ -836,6 +870,9 @@ impl Instance {
             // A folder is work in progress. A package would change under its user with each Kubiq.
             if api.is_none() && bundle.source() == Source::Package {
                 anyhow::bail!(api::missing(line));
+            }
+            if let Some(why) = manifest.unmet().filter(|_| self.common.options.needs) {
+                anyhow::bail!(why);
             }
             Ok((bundle, manifest, line))
         })();
@@ -1225,6 +1262,22 @@ impl Instance {
         match request {
             Request::Close { .. } => return false,
             Request::Rules => self.rules_changed(),
+            Request::Nsh { surface, said, .. } => {
+                let open = match &said {
+                    crate::nsh::Said::Call { call, .. } => Some(*call),
+                    _ => None,
+                };
+                let mut payload = serde_json::to_value(said).unwrap_or_default();
+                payload["surface"] = surface.clone().into();
+                match &mut self.current {
+                    Some(slot) => slot.remote.deliver("nsh", &payload),
+                    None => {
+                        if let Some(call) = open {
+                            self.emit(no_answer(self.id, surface, call, "The space does not run."));
+                        }
+                    }
+                }
+            }
             Request::Open { .. } | Request::HtmlSize { .. } | Request::HtmlInput { .. } => {}
             Request::Consent {
                 grants, remember, ..

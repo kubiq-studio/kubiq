@@ -3,6 +3,21 @@
 One section for each version, the newest first. `docs/api-versioning.md` says which number goes up.
 A section names each thing that changed or went away, with the before and the after.
 
+## 0.7.0
+
+Views in TSX that Kubiq draws with NSH.
+
+- **NSH views.** `ui.nsh(id, file, options)` opens a surface from a `.tsx` file of the space. The view imports
+  `nsh` and `nsh/base`, and it speaks to the program with `kubiq/nsh`: `space.data`, `on`, `emit` and `call`.
+  The surface has `emit`, `on` and `expose`, as a page does. It needs `nsh = true` under `[ui]`, the
+  permission `ui:nsh` and the scope `ui-nsh`. Only Kubiq on GPUI Fast has NSH. Another build does not load a
+  space with `nsh = true`.
+- **Requirements.** `requires = ["gpui-fast"]` under `[space]` names what the build of Kubiq must have. Another
+  build does not load the space, and says why.
+
+`Surface.kind` has the new value `nsh`, and `PermissionError.permission` the new value `ui:nsh`.
+No name changed and nothing went away, so a space moves from 0.6 with one edit: `api = "0.7"`.
+
 ## 0.6.0
 
 Sign-in at a service, files in the editor, panels in the docks at any time, and functions for agents.

@@ -2346,7 +2346,7 @@ pub const SERVERS: &[ServerSpec] = &[
             ToolSpec {
                 name: "space_new",
                 description: "Make a new space in spaces/ of this project, from a template, with a manifest, a script and a test. When the project is a space itself (it has a space.toml), work on that one and make no other. Returns its path. Then write its files with your own tools.",
-                schema: r#"{"type": "object", "properties": {"name": {"type": "string"}, "template": {"type": "string", "enum": ["a2ui", "canvas", "html"], "default": "a2ui"}}, "required": ["name"], "additionalProperties": false}"#,
+                schema: r#"{"type": "object", "properties": {"name": {"type": "string"}, "template": {"type": "string", "enum": ["a2ui", "canvas", "html", "nsh"], "default": "a2ui"}}, "required": ["name"], "additionalProperties": false}"#,
             },
             ToolSpec {
                 name: "space_validate",

@@ -574,6 +574,7 @@ fn inspector(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
             let kind = match () {
                 _ if s.canvases.contains_key(id) => "canvas",
                 _ if s.pages.contains_key(id) => "html",
+                _ if s.views.contains_key(id) => "nsh",
                 _ => "a2ui",
             };
             let (on, pick) = (Some(id) == picked.as_ref(), id.clone());

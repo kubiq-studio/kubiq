@@ -514,6 +514,7 @@ manifest = 1
 tags = ["a"]
 pane = "left"
 scope = "app"
+requires = ["gpui-fast"]
 id = "a.b"
 name = "B"
 version = "1.0.0"
@@ -522,6 +523,8 @@ license = "MIT"
 api = "0.3"
 [libs]
 x = { path = "vendor/x.mjs", version = "1", license = "MIT", sha256 = "" }
+[ui]
+nsh = true
 [permissions.http]
 hosts = ["a.com"]
 [permissions.kubiq]

@@ -177,6 +177,6 @@ test("a new line is a copy, and the old one gets patches only", () => {
 
 test("the real line can be read", () => {
   const real = surface(join(dirname(TOOL), "../sdk/v0"));
-  assert.deepEqual(Object.keys(real), ["globals", "kubiq", "kubiq/a2ui", "kubiq/jsx-runtime", "page", "page.css"]);
+  assert.deepEqual(Object.keys(real), ["globals", "kubiq", "kubiq/a2ui", "kubiq/jsx-runtime", "kubiq/nsh", "page", "page.css"]);
   assert.equal(real.kubiq.space.members.api.type, "string");
 });

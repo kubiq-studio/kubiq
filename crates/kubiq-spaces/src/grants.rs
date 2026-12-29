@@ -167,6 +167,10 @@ pub const OLDER: &str = "version:older";
 
 /// The key of the ask to run pages in the browser of the system.
 pub const LIVE: &str = "web:live";
+/// The row of `[ui] nsh = true`.
+pub const NSH: &str = "ui:nsh";
+/// What `ui.nsh` throws without that permission.
+pub const NSH_REFUSED: &str = "ui.nsh: the permission `ui:nsh` is not granted.";
 
 impl Asker {
     pub fn new(source: String, project: Option<&Path>) -> Asker {
@@ -366,6 +370,15 @@ pub fn asks(manifest: &Manifest, asker: &Asker) -> Vec<PermissionRow> {
             "Run HTML pages in a browser inside the window. This has less protection than the pictures that Kubiq uses otherwise.".into(),
             Risk::Medium,
             &serde_json::json!([LIVE]),
+        ));
+    }
+    if manifest.ui.nsh {
+        out.push(ask(
+            NSH.into(),
+            "ui",
+            "Run views of the space inside Kubiq. This has less protection than forms and HTML pages. A view has no access to files, programs or the network.".into(),
+            Risk::Medium,
+            &serde_json::json!([NSH]),
         ));
     }
     for fs in &manifest.permissions.fs {
@@ -763,6 +776,7 @@ fn scopes_of(manifest: &Manifest, key: &str) -> Vec<SpaceScope> {
     match namespace {
         "http" => vec![Http],
         "web" if key == LIVE => vec![WebLive],
+        "ui" => vec![UiNsh],
         "web" => vec![Web],
         "fs" if rest.ends_with(":write") => vec![FsRead, FsWrite],
         "fs" => vec![FsRead],
@@ -1026,6 +1040,11 @@ impl Grants {
     /// call the user refused says "it was denied".
     pub fn asked(&self, key: &str) -> bool {
         self.asks.iter().any(|a| a.key == key)
+    }
+
+    /// The user lets views of the space run in the interface.
+    pub fn nsh(&self) -> bool {
+        self.allowed(NSH)
     }
 
     /// The part of `[web]` that the user granted, for the policy of a page.

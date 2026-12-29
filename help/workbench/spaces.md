@@ -53,6 +53,16 @@ The card also says **Signed with key …** or **Not signed**. A key shows that t
 author. It does not show who that is. Kubiq asks again when the request, the source of the code or the
 project changes. Only you answer this card. An agent cannot.
 
+### NSH views
+
+Some spaces draw a part of their screen as an *NSH view*, a custom screen that Kubiq draws itself. The consent
+card has the row **Run views of the space inside Kubiq** at medium risk. A view cannot use your files,
+programs or the network. It gives less protection than a form or an HTML page, so allow it only for a space
+that you trust. To turn views off, turn off **NSH views** in [Spaces settings](settings-spaces).
+
+A space can require a Kubiq that is built on GPUI Fast. Each space with an NSH view does. On another build,
+its card shows **This space requires Kubiq on GPUI Fast**, and it does not open.
+
 ### The files of a space
 
 A space is a normal project. Press **Edit code**: its files are in the explorer and the editor of the

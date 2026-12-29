@@ -28,15 +28,16 @@ Do not raise `api` because a newer version exists. Raise it when you use somethi
 number runs for more users.
 
 One Kubiq can hold more than one version, and it then runs spaces of each side by side. Today it has 0.1,
-0.2, 0.3, 0.4, 0.5 and 0.6. The newest is 0.6. Version 0.2 added `projects`, `tasks` and `agents` ([kubiq.md](kubiq.md)). Version 0.3 added split
+0.2, 0.3, 0.4, 0.5, 0.6 and 0.7. The newest is 0.7. Version 0.2 added `projects`, `tasks` and `agents` ([kubiq.md](kubiq.md)). Version 0.3 added split
 regions and docks ([compose.md](compose.md)), live pages ([html.md](html.md)) and seven components of Kubiq
 ([a2ui.md](a2ui.md)). Version 0.4 added
 `scopes` ([scopes.md](scopes.md)). Version 0.5 added what the user selects, `connections`, `secrets`, `shell`,
 `tools` and agents that a space writes to and starts ([permissions.md](permissions.md), [kubiq.md](kubiq.md)).
 Version 0.6 added `oidc` ([permissions.md](permissions.md)), `editor` and `channel` ([kubiq.md](kubiq.md)), and
-`layout.dock` ([compose.md](compose.md)). None changed anything else. A manifest with a table of 0.5 needs
+`layout.dock` ([compose.md](compose.md)). Version 0.7 added NSH views, `ui.nsh` ([nsh.md](nsh.md)). None changed anything else. A manifest with a table of 0.5 needs
 `api = "0.5"`, and one with `[[permissions.oidc]]`, `[permissions.channel]` or `scope = "app"`
-([package.md](package.md#project-or-application)) needs `api = "0.6"`.
+([package.md](package.md#project-or-application)) needs `api = "0.6"`. `[ui] nsh = true` needs
+`api = "0.7"`.
 
 ## Read it in the script
 

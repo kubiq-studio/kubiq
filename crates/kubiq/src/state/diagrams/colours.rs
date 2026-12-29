@@ -135,7 +135,7 @@ fn mix(colour: u32, ground: u32, strength: f32) -> u32 {
 /// The Mermaid site config for one set of colours.
 ///
 /// Theme `base` is the one whose variables are all open, and the look `classic` draws a flat
-/// outline. The defaults of merman 0.8.0 stroke a box with a gradient, which has no visible end in
+/// outline. The defaults of merman stroke a box with a gradient, which has no visible end in
 /// dark. Its two widths of 120 make a short state box too wide and wrap a label too early, so both
 /// go back to what mermaid.js uses.
 ///

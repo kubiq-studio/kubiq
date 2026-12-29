@@ -13,12 +13,44 @@ use gpui::{
     AbsoluteLength, AnyElement, App, Bounds, DefiniteLength, Div, ElementId, InteractiveElement,
     IntoElement, Length, ListOffset, ListState, ParentElement, Pixels, Point, RenderOnce,
     ScrollHandle, Size, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, UniformList,
-    UniformListScrollHandle, Window, div, point, prelude::FluentBuilder, px, size,
+    UniformListScrollHandle, Window, canvas, div, point, prelude::FluentBuilder, px, size,
 };
 use gpui_component::scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode};
 
 /// The room an always-drawn bar takes beside the content, so it covers no control at a row's end.
 const GUTTER: f32 = 14.;
+
+/// Redraw the window once this frame is over, because a measurement of the frame changes its layout.
+///
+/// A `refresh` or a `notify` during a frame marks nothing to draw, so the frame has to end first. Ask
+/// only when the result changes: each call costs a frame.
+pub fn settle(window: &Window, cx: &mut App) {
+    window.defer(cx, |window, _| window.refresh());
+}
+
+/// An empty layer that asks for a second frame when `wants` says so. Place it after the body that it
+/// asks about, because it runs once that body is laid out.
+///
+/// `wants` answers only for a gutter to add. A gutter that is not needed any more goes at the next
+/// frame: a picture that grows with its width overflows without the gutter and fits with it, and a
+/// request in both directions would then draw for ever.
+fn gutter_check(wants: impl FnOnce() -> bool + 'static) -> impl IntoElement {
+    canvas(
+        move |_, window, cx| {
+            if wants() {
+                settle(window, cx);
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0()
+}
+
+/// Whether `handle`'s content is taller than its view.
+fn overflows(handle: &impl ScrollbarHandle) -> bool {
+    handle.content_size().height > handle.viewport_bounds().size.height + px(1.)
+}
 
 /// A body that scrolls under a handle.
 pub trait Scrolls: IntoElement + InteractiveElement + Styled + 'static {
@@ -121,11 +153,18 @@ pub fn scrollbar<H: ScrollbarHandle + Clone>(id: impl Into<ElementId>, handle: &
 /// The padding goes on the box and not on the list: a list measures its rows again only when its own
 /// width changes.
 pub fn list_gutter(list: &ListState, cx: &App) -> Pixels {
-    let always = gpui_component::Theme::global(cx).scrollbar_mode == ScrollbarMode::Always;
-    match always && list.max_offset_for_scrollbar().y > px(1.) {
+    match always(cx) && list_overflows(list) {
         true => px(GUTTER),
         false => px(0.),
     }
+}
+
+fn always(cx: &App) -> bool {
+    gpui_component::Theme::global(cx).scrollbar_mode == ScrollbarMode::Always
+}
+
+fn list_overflows(list: &ListState) -> bool {
+    list.max_offset_for_scrollbar().y > px(1.)
 }
 
 /// The bar of a `list()` that nothing else measures, over the nearest `relative` ancestor. That
@@ -190,10 +229,10 @@ impl RenderOnce for ListBar {
             }
         }
         let (tops, height) = stacked(&heights);
-        scrollbar(
-            self.id,
-            &EstimatedList::new(self.list.clone(), tops, height),
-        )
+        let missing = always(cx) && !list_overflows(&self.list);
+        let list = self.list.clone();
+        scrollbar(self.id, &EstimatedList::new(self.list, tops, height))
+            .child(gutter_check(move || missing && list_overflows(&list)))
     }
 }
 
@@ -276,26 +315,23 @@ impl<B: Scrolls> RenderOnce for ScrollArea<B> {
         }
         let body = body.flex_auto().min_h(px(0.));
 
-        // Last frame's measure. It cannot flicker: the gutter only narrows the content, so a body
-        // that overflows without it overflows with it.
-        let overflows =
-            handle.content_size().height > handle.viewport_bounds().size.height + px(1.);
-        let always = gpui_component::Theme::global(cx).scrollbar_mode == ScrollbarMode::Always;
+        // Last frame's measure. When this frame's differs, `gutter_check` asks for the next one.
+        let gutter = always(cx) && overflows(&handle);
+        let missing = always(cx) && !gutter;
+        let laid_out = handle.clone();
         let bar = if both {
             Scrollbar::new(&handle)
         } else {
             Scrollbar::vertical(&handle)
         };
         outer
-            .child(
-                body.tracked(&handle)
-                    .when(always && overflows, Scrolls::gutter),
-            )
+            .child(body.tracked(&handle).when(gutter, Scrolls::gutter))
             .child(
                 div()
                     .absolute()
                     .inset_0()
-                    .child(bar.id(id).viewport_from_layout()),
+                    .child(bar.id(id).viewport_from_layout())
+                    .child(gutter_check(move || missing && overflows(&laid_out))),
             )
     }
 }

@@ -14,7 +14,7 @@ pub const FRAME_CAP: usize = BYTES_ARGS_CAP + (64 << 10);
 pub const INIT_CAP: usize = 64 << 20;
 /// The version of the frames. The host and the worker are one executable, so a difference means
 /// that the file changed between the two starts. Both ends say so and stop.
-pub const VERSION: u64 = 3;
+pub const VERSION: u64 = 4;
 /// What a person reads when the two ends do not speak the same frames.
 pub const OTHER_BUILD: &str = "The process of the space is of another build than the application. Start the application again.";
 /// The kind of `ToWorker::Reply` on the pipe.
@@ -165,6 +165,14 @@ pub enum Ask {
     HtmlOpen {
         surface: String,
         page: String,
+        data: String,
+    },
+    /// May this NSH surface open? The worker asks before it compiles the view.
+    NshMay { surface: String },
+    /// Give the view of an NSH surface to the interface. `modules` is JSON, and the first is the view.
+    NshOpen {
+        surface: String,
+        modules: String,
         data: String,
     },
 }
@@ -476,6 +484,12 @@ impl ToHost {
                 page,
                 data,
             }) => Out::new(13).text(surface).text(page).text(data),
+            ToHost::Ask(Ask::NshOpen {
+                surface,
+                modules,
+                data,
+            }) => Out::new(19).text(surface).text(modules).text(data),
+            ToHost::Ask(Ask::NshMay { surface }) => Out::new(20).text(surface),
             ToHost::Entry { ok, reason } => Out::new(14).u8(*ok as u8).text(reason),
             ToHost::Fatal { reason } => Out::new(15).text(reason),
             ToHost::Inspected { seq, text } => Out::new(16).u64(*seq).text(text),
@@ -532,6 +546,12 @@ impl ToHost {
                 spec: r.text()?,
             }),
             12 => ToHost::Ask(Ask::Load { name: r.text()? }),
+            19 => ToHost::Ask(Ask::NshOpen {
+                surface: r.text()?,
+                modules: r.text()?,
+                data: r.text()?,
+            }),
+            20 => ToHost::Ask(Ask::NshMay { surface: r.text()? }),
             13 => ToHost::Ask(Ask::HtmlOpen {
                 surface: r.text()?,
                 page: r.text()?,

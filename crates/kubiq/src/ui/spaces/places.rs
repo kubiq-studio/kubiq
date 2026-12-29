@@ -93,7 +93,10 @@ impl SpaceView {
     }
 
     fn has_surface(&self, id: &str) -> bool {
-        self.forms.contains_key(id) || self.canvases.contains_key(id) || self.pages.contains_key(id)
+        self.forms.contains_key(id)
+            || self.canvases.contains_key(id)
+            || self.pages.contains_key(id)
+            || self.views.contains_key(id)
     }
 
     /// The panel or the surface with this id. The error names the ones that there are.
@@ -120,7 +123,10 @@ impl SpaceView {
         };
         let panels = self.every_panel().into_iter().map(|p| &p.id).collect();
         let forms = self.forms.keys();
-        let surfaces = forms.chain(self.canvases.keys()).chain(self.pages.keys());
+        let surfaces = forms
+            .chain(self.canvases.keys())
+            .chain(self.pages.keys())
+            .chain(self.views.keys());
         Err(format!(
             "The space has no view `{id}`. Its panels: {}. Its surfaces: {}.",
             list(panels),

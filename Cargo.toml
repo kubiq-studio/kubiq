@@ -31,9 +31,9 @@ strip = "symbols"
 
 # The interpreter of a space. Without optimisation a script runs three to four times slower, so a
 # debug build says nothing about the speed of a space. It costs one minute, once.
-[profile.dev.package.rquickjs-sys]
+[profile.dev.package.quickjs-jit-sys]
 opt-level = 3
-[profile.dev.package.rquickjs-core]
+[profile.dev.package.quickjs-jit-core]
 opt-level = 3
 
 # GPUI, patched to make `Window::render_to_image` available outside `test-support` on every
@@ -48,3 +48,8 @@ gpui_platform_macos   = { path = "vendor/gpui_platform_macos" }
 gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
 gpui_renderer_d3d11   = { path = "vendor/gpui_renderer_d3d11" }
 gpui_renderer_wgpu    = { path = "vendor/gpui_renderer_wgpu" }
+# NSH (D341): two crates that accept the version of `ed25519-dalek` that the Studio edition needs, and
+# its GPUI layer, which keeps an embedded view inside its surface (`vendor/README.md`).
+nsh-package           = { path = "vendor/nsh-package" }
+nsh-updater           = { path = "vendor/nsh-updater" }
+nsh-platform-gpui     = { path = "vendor/nsh-platform-gpui" }

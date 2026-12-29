@@ -14,6 +14,7 @@ pub mod limits;
 pub mod manifest;
 pub mod manifest_edit;
 pub mod mirror;
+pub mod nsh;
 pub mod paths;
 pub mod permissions;
 pub mod proto;

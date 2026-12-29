@@ -195,7 +195,10 @@ fn a_new_space_passes_the_check() {
         place: Place::Library,
     });
     assert!(bad.is_err());
-    assert_eq!(shop.list().len(), 4);
+    assert_eq!(
+        shop.list().len(),
+        kubiq_spaces::template::TEMPLATES.len() + 1
+    );
 }
 
 #[cfg(unix)]

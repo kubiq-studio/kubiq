@@ -52,7 +52,7 @@ pub struct Line {
     pub modules: Vec<File>,
     pub page_js: &'static str,
     pub page_css: &'static str,
-    /// The contract: `kubiq.d.ts`, `a2ui.d.ts` and `page.d.ts`.
+    /// The contract: `kubiq.d.ts`, `a2ui.d.ts`, `page.d.ts` and `view.d.ts`.
     pub types: Vec<File>,
     #[cfg(feature = "engine")]
     compiled: OnceLock<HashMap<&'static str, Compiled>>,
@@ -131,7 +131,8 @@ impl Line {
             ))
             .unwrap();
             let mut out: BTreeMap<String, Exports> = BTreeMap::new();
-            for (_, text) in &self.types {
+            // `kubiq/nsh` is a module of a view, and a program cannot import it.
+            for (_, text) in self.types.iter().filter(|(n, _)| *n != "view.d.ts") {
                 let mut module = String::new();
                 for m in item.captures_iter(text) {
                     if let Some(name) = m.get(1) {
@@ -219,6 +220,29 @@ pub fn lines() -> &'static [Line] {
                 ],
             ),
             v0(
+                "{\"version\":\"0.6.0\"}",
+                ["space.ts", "kit.ts"],
+                &[
+                    file!("v0", "work.ts"),
+                    file!("v0", "kubiq.ts"),
+                    file!("v0", "kit.ts"),
+                    file!("v0", "scopes.ts"),
+                    file!("v0", "main.ts"),
+                    file!("v0", "files.ts"),
+                    file!("v0", "projects.ts"),
+                    file!("v0", "runs.ts"),
+                    file!("v0", "connections.ts"),
+                    file!("v0", "secrets.ts"),
+                    file!("v0", "shell.ts"),
+                    file!("v0", "tools.ts"),
+                    file!("v0", "all.ts"),
+                    file!("v0", "oidc.ts"),
+                    file!("v0", "editor.ts"),
+                    file!("v0", "channel.ts"),
+                    file!("v0", "space.ts"),
+                ],
+            ),
+            v0(
                 file!("v0", "api.json").1,
                 ["space.ts", "kit.ts"],
                 &[
@@ -273,6 +297,7 @@ fn v0(api_json: &str, [main, a2ui]: [&'static str; 2], more: &[File]) -> Line {
             file!("v0", "kubiq.d.ts"),
             file!("v0", "a2ui.d.ts"),
             file!("v0", "page.d.ts"),
+            file!("v0", "view.d.ts"),
         ],
     )
 }

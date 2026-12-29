@@ -83,7 +83,7 @@ pub use panel::{Tab, panel, panel_header, tab_strip};
 pub use popover::{popover, popover_at};
 pub use quota::quota_ring;
 pub use ribbon::{RIBBON_SIZE, Ribbon, RibbonCorner, ribbon};
-pub use scroll::{EstimatedList, ScrollArea, list_gutter, list_scrollbar, scroll_area, scroll_area_with, scrollbar};
+pub use scroll::{EstimatedList, ScrollArea, list_gutter, list_scrollbar, scroll_area, scroll_area_with, scrollbar, settle};
 pub use settings::{
     DialogSpec, ListHeader, NavGroup, NavItem, Notice, OnClick, RECORD_LIST_FILTER_ABOVE,
     SecretClear, SecretState, SecretVerbs, Status, banner, clear_detail_back, column,

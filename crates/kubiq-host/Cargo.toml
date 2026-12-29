@@ -273,6 +273,10 @@ share = [
 # The spaces: `spaces/`. Its tools for the agents are a server of `mcp`, which is why it names the
 # `harness` + `listener` pair.
 spaces = ["dep:kubiq-spaces", "dep:parking_lot", "dep:serde_yaml", "harness", "listener"]
+# Compile the TSX views of the spaces (D341). `kubiq-app` turns it on with the GPUI Fast interface.
+nsh = ["spaces", "kubiq-spaces/nsh"]
+# The interface of this program draws on GPUI Fast (D340). A space can require that.
+gpui-fast = ["kubiq-spaces?/gpui-fast"]
 # The layout engine ELK for figures, which gives the shapes `tree` and `radial`. Not in `full`:
 # `kubiq-app` turns it on by default. The code that it ports is under EPL-2.0.
 elk = ["kubiq-figure?/elk"]

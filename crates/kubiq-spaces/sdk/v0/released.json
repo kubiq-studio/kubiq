@@ -1,5 +1,5 @@
 {
- "version": "0.6.0",
+ "version": "0.7.0",
  "surface": {
   "globals": {
    "TextDecoder": {
@@ -893,6 +893,28 @@
      }
     }
    },
+   "NshSurface": {
+    "kind": "interface",
+    "extends": [
+     "Surface"
+    ],
+    "members": {
+     "emit": {
+      "type": "(name: string, data?: unknown) => void"
+     },
+     "expose": {
+      "type": "(name: string, fn: (...args: any[]) => unknown) => void"
+     },
+     "kind": {
+      "type": "\"nsh\"",
+      "readonly": true
+     },
+     "on": {
+      "type": "(name: string, fn: (data: any) => void) => Off"
+     }
+    },
+    "since": "0.7"
+   },
    "Off": {
     "kind": "type",
     "type": "() => void"
@@ -1099,7 +1121,7 @@
       "readonly": true
      },
      "kind": {
-      "type": "\"a2ui\" | \"canvas\" | \"html\"",
+      "type": "\"a2ui\" | \"canvas\" | \"html\" | \"nsh\"",
       "readonly": true
      }
     }
@@ -1519,6 +1541,10 @@
      },
      "html": {
       "type": "(id: string, page: string, options?: { data?: unknown; render?: \"live\" | \"picture\" }) => HtmlSurface"
+     },
+     "nsh": {
+      "type": "(id: string, file: string, options?: { data?: unknown }) => NshSurface",
+      "since": "0.7"
      },
      "onTheme": {
       "type": "(fn: () => void) => Off"
@@ -3218,6 +3244,27 @@
    "jsxs": {
     "kind": "function",
     "type": "(type: unknown, props: unknown, key?: string | number) => KubiqElement"
+   }
+  },
+  "kubiq/nsh": {
+   "space": {
+    "kind": "const",
+    "members": {
+     "call": {
+      "type": "<T = any>(name: string, ...args: unknown[]) => Promise<T>"
+     },
+     "data": {
+      "type": "any",
+      "readonly": true
+     },
+     "emit": {
+      "type": "(name: string, data?: unknown) => void"
+     },
+     "on": {
+      "type": "(name: string, fn: (data: any) => void) => () => void"
+     }
+    },
+    "since": "0.7"
    }
   },
   "page": {

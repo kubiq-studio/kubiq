@@ -345,6 +345,7 @@ window of a space with `Show`, `Stop` and `Picture`. The window answers `Picture
 the `session` of the window and its `open` roots. A dialog of Kubiq for a space (`D318`, `D321`, `D322`) is
 `Event::Pick` and `PickOver` out, and `Request::Picked` (`chosen`, `remember`, `setup`) and `Unpick` in.
 `PickWhat` names the kind, also `Database`, `Store`, `Tab`, `Site`, `Setup` and `Confirm`.
+An NSH view (`D341`) is `Event::Nsh` (its compiled modules) and `NshTold` out, and `Request::Nsh` in.
 
 ### Project providers — remote items, pull requests and reviews
 

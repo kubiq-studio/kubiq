@@ -8,6 +8,7 @@ permission. The manifest asks, the user answers the card, and the scopes stand a
 | `http` | HTTP requests | `http.fetch` |
 | `web` | Network for pages | `[web]` `connect` and `resource` |
 | `web-live` | Live pages | `ui.html` with `render: "live"` |
+| `ui-nsh` | NSH views | `ui.nsh` |
 | `fs-read` | Read files | `fs.read`, `fs.list`, `fs.exists` under the roots of the manifest |
 | `fs-write` | Write files | `fs.write` under those roots |
 | `proc` | Run programs | `proc.exec` |

@@ -146,7 +146,7 @@ fn a_space_without_the_key_runs_from_a_folder_and_not_from_a_package() {
         })
         .unwrap();
     assert!(
-        line.contains("has no `space.api`. Add `api = \"0.6\"`"),
+        line.contains("has no `space.api`. Add `api = \"0.7\"`"),
         "{line}"
     );
     let out = dir.path().join("x.kubiqspace");
@@ -209,6 +209,13 @@ fn a_space_for_an_older_line_runs_beside_a_new_one() {
     h.line("0.5.0 undefined undefined undefined undefined object");
     h.open(11, newest.path());
     h.line("0.6.0 object object function object object");
+
+    let more = "import * as k from 'kubiq';\nconst all = k as any;\nconsole.log(k.space.api, typeof all.ui.html, typeof all.ui.nsh);\n";
+    let (older, newest) = (at("api = \"0.6\"\n", more), at("api = \"0.7\"\n", more));
+    h.open(12, older.path());
+    h.line("0.6.0 function undefined");
+    h.open(13, newest.path());
+    h.line("0.7.0 function function");
 
     // The check of an import knows it too, and names the version that the space asked for.
     let wrong = at(

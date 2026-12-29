@@ -6590,7 +6590,7 @@ Each reader (`pg::plan::read`: JSON, XML, YAML, text) gives the JSON objects `EX
 JSON)` writes, and `PgPlan` reads only those. A paste is cleaned and cut into one chunk for each
 plan before a reader sees it. A plan the user keeps is a Markdown file with the plan verbatim in a
 `pgplan` block, drawn by a contributed viewer (`D204`) that reuses the analyzer's body. The YAML
-reader is `serde-saphyr` 1.0.0, the version that `merman` puts in the lock, not the 3.0
+reader is `serde-saphyr` 1.3.0, the version that `merman` puts in the lock, not the 3.0
 line the evaluation named.
 
 **Why:** one model keeps the enrichment, the rules, the views and the agent tools blind to the
@@ -7867,6 +7867,40 @@ GPUI Fast still compile the stock GPUI core, because it is a dev-dependency. The
 platform crate. Layout or drawing can differ between the engines. A Fast
 build captures no window (`G684`). A stock binary and a Fast binary must not run at the same time on
 one config root, because two hosts on one root corrupt `projects.toml`.
+
+### D341 — A space can draw a view in TSX with NSH, in a build on GPUI Fast
+
+`ui.nsh(id, file)` is a fourth kind of surface beside a form, a canvas and a page. The host compiles the
+`.tsx` files with the compiler of NSH, and the interface mounts the result with `nsh-platform-gpui`. The view
+exchanges messages with the program of its space, as a page does. The feature `nsh` turns it on and brings
+`gpui-fast`, because NSH draws on GPUI Fast only (`D340`). A stock build does not load a space with
+`[ui] nsh = true`: `Manifest::unmet` refuses it before any code of it runs. A space without a view can ask
+for the same with `requires = ["gpui-fast"]`. The NSH crates are `=0.11.1`, and all of them move together.
+
+**Why:** an author gets signals, virtual lists, Tailwind classes and about 60 components, drawn by Kubiq itself
+with no browser. The logic and the powers of a space stay in its worker process, and so does the compiler of the
+view: a source that nests deeply overflows its stack, and that ends a process.
+
+**The view has no power.** It gets an NSH policy with no grant except three host messages. Its limits are
+below those of an application: heap, time of one call, nodes and messages in a second. It runs on a thread
+of the interface process, without the lock of a worker or of a browser. So it needs `[ui] nsh = true` in the
+manifest, a row of its own on the consent card (`ui:nsh`) and the scope `ui-nsh`.
+
+**One QuickJS is in each build.** NSH runs on `quickjs-jit`, a fork with the API of `rquickjs`. The spaces and
+the script page run on it too, in a stock build as well, because the C symbols of two copies collide. Its JIT is
+another crate, `quickjs-jit-runtime`, and no build has it.
+
+**The view stays in its surface.** NSH puts an overlay of an embedded view over the whole window, lets its code
+take the keyboard, and lets one of its elements be a button of the window. `vendor/nsh-platform-gpui` turns the
+three off. Two more NSH crates are in `vendor/` for one version requirement (`vendor/README.md`).
+
+**Rejected:** NSH in place of the forms, because the agents and the tests of a space read a form and not a
+view. NSH as the program of a space, because its engine has no process of its own. The compile in the
+interface, because the interface reads no file of a space.
+
+**Cost:** a defect of QuickJS or NSH is a defect of the interface process. NSH is young and each version can
+change, and a bump of NSH also changes the interpreter of the spaces. A bump needs a new vendored copy. A space with a view does not run on a stock build. The
+binary of a Fast build is larger.
 
 ## Related docs
 

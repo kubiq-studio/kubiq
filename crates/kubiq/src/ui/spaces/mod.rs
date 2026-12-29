@@ -19,6 +19,7 @@ pub mod library;
 pub mod limits;
 pub mod manifest;
 pub mod metrics;
+pub mod nsh;
 pub mod overlay;
 pub mod panels;
 pub mod pick;

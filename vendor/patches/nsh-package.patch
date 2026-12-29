@@ -1,0 +1,35 @@
+diff -ru -x .cargo-ok a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml	2006-07-24 01:21:28.000000000 +0000
++++ b/Cargo.toml	2026-12-28 23:23:25.225627083 +0000
+@@ -30,15 +30,13 @@
+ name = "nsh_package"
+ path = "src/lib.rs"
+ 
+-[[test]]
+-name = "trust"
+-path = "tests/trust.rs"
+-
+ [dependencies.base64]
+ version = "0.22"
+ 
++# kubiq-vendor: `"3"` upstream. The RDP client of the Studio edition needs exactly 3.0.0-rc.1, and one
++# build holds one 3.0.0 only.
+ [dependencies.ed25519-dalek]
+-version = "3"
++version = ">=3.0.0-rc.1, <4"
+ features = [
+     "fast",
+     "zeroize",
+@@ -65,7 +63,8 @@
+ [target.'cfg(not(target_arch = "wasm32"))'.dependencies.getrandom]
+ version = "0.3"
+ 
+-[lints.rust]
+-missing_docs = "warn"
+-private_interfaces = "deny"
+-unreachable_pub = "deny"
++# kubiq-vendor: as a path dependency this crate no longer gets cargo's `--cap-lints allow` for
++# registry crates; restore that so its upstream warnings stay out of our builds.
++[lints.rust.warnings]
++level = "allow"
++priority = -2

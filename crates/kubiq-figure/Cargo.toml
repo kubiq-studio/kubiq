@@ -24,7 +24,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 kubiq-draw = { path = "../kubiq-draw", optional = true }
 # The Dagre port that `merman` already brings. **This pin and `merman`'s in `crates/kubiq/Cargo.toml`
 # move together.** Its API is not a supported surface, so `layout/dagre.rs` holds every call to it.
-dugong = { version = "=0.8.0", optional = true }
+dugong = { version = "=0.14.0", optional = true }
 # `layout/elk.rs` holds every call to it.
 elkrs = { version = "=0.1.1", optional = true }
 

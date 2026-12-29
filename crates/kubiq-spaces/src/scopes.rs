@@ -16,6 +16,7 @@ pub enum SpaceScope {
     Http,
     Web,
     WebLive,
+    UiNsh,
     FsRead,
     FsWrite,
     Proc,
@@ -50,7 +51,7 @@ pub struct ScopeInfo {
     pub api: &'static str,
 }
 
-pub const ALL: [ScopeInfo; 25] = [
+pub const ALL: [ScopeInfo; 26] = [
     ScopeInfo {
         scope: SpaceScope::Http,
         id: "http",
@@ -71,6 +72,13 @@ pub const ALL: [ScopeInfo; 25] = [
         label: "Live pages",
         note: "Run pages in the browser of the system, inside the window.",
         api: "ui.html with render: \"live\"",
+    },
+    ScopeInfo {
+        scope: SpaceScope::UiNsh,
+        id: "ui-nsh",
+        label: "NSH views",
+        note: "Run views of a space inside Kubiq. They need Kubiq on GPUI Fast.",
+        api: "ui.nsh",
     },
     ScopeInfo {
         scope: SpaceScope::FsRead,
@@ -255,6 +263,9 @@ pub fn wanted(manifest: &Manifest) -> BTreeSet<SpaceScope> {
     }
     if manifest.web.live {
         out.insert(WebLive);
+    }
+    if manifest.ui.nsh {
+        out.insert(UiNsh);
     }
     for fs in &p.fs {
         out.insert(FsRead);

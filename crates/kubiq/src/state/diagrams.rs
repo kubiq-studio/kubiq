@@ -52,7 +52,7 @@ pub use colours::DiagramColours;
 /// cache holds no other version marker — there is no bundle to hash, because there is no bundle.
 /// The part after the version is Kubiq's own: change it with each change to the site config, to the
 /// text measurement or to the CSS pass.
-const RENDERER: &str = "merman 0.8.0, kubiq 2";
+const RENDERER: &str = "merman 0.14.0, kubiq 2";
 
 /// The shape of what is written down, so a change to it invalidates every entry at once.
 const CACHE_FORMAT: &str = "v1";
@@ -180,8 +180,10 @@ fn draw(
         ..Default::default()
     };
     let config = colours::site_config(colours, &family, gantt_width);
-    let rendered = merman::Renderer::new()
-        .with_engine(merman::Engine::new().with_site_config(config))
+    let rendered = merman::Renderer::builder()
+        .with_site_config(config)
+        .build()
+        .map_err(|e| e.to_string())?
         .render(merman::RenderRequest::svg(
             source,
             merman::OperationControl::new(),

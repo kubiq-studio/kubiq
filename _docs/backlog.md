@@ -590,6 +590,11 @@ change what Kubiq does (here), or where a document lives (there)?
 | G682 | `ProjectsHeld` goes to the local host only, so an agent on a remote host sees no other project there, whatever its reach | [`tech/transport-contract.md`](./tech/transport-contract.md) |
 | G683 | A background agent keeps `ask_user_question`, so its question goes to the user and not to its parent (`D326`) | [`features/workbench-agents.md`](./features/workbench-agents.md) |
 | G684 | A build on GPUI Fast (`D340`) captures no window. GPUI Fast has no screen-capture API and keeps `render_to_image` behind `test-support`. The capture control, a picture of a space and a feedback screenshot are missing in that build. Closing it needs a patch of GPUI Fast or an upstream route | [`features/workbench.md`](./features/workbench.md), [`features/workbench-spaces.md`](./features/workbench-spaces.md), [`tech/decisions.md`](./tech/decisions.md) |
+| G685 | A test of a space sees the file, the data and the events of an NSH view (`D341`), and not what the view draws. The check of a space does not compile a view, so an error in it comes when the space opens it | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G686 | NSH has no type files in its crates, so an editor does not check the `nsh` imports of a view (`D341`) | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G687 | NSH views (`D341`) were tested on Linux only, in a window of the test platform | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G688 | A view of NSH (`D341`) that listens for the end of the application can hold the interface for about 0.2 seconds when it closes, because its engine ends on the thread of the interface | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G689 | The check and the pack of a space parse its sources in the host with the stack of a normal thread. A source that nests deeply can overflow it, and that ends the application. The view and the program of a space compile in the worker, which has a process of its own | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
 
 ## Related docs
 

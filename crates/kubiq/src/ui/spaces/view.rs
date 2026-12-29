@@ -37,6 +37,7 @@ use crate::ui::spaces::front::{self, Shown};
 use crate::ui::spaces::html::Page;
 use crate::ui::spaces::limits::{self, Size};
 use crate::ui::spaces::metrics::Metrics;
+use crate::ui::spaces::nsh;
 use crate::ui::spaces::places::Spot;
 use crate::ui::spaces::stats::{Meter, SurfaceSize, SurfaceStats};
 use crate::ui::spaces::step::Step;
@@ -163,6 +164,7 @@ pub struct SpaceView {
     pub(crate) meter: Rc<Meter>,
     pub canvases: HashMap<String, CanvasState>,
     pub pages: HashMap<String, Page>,
+    pub views: HashMap<String, nsh::View>,
     /// Which surface came first, for the lists.
     pub order: Vec<String>,
     pub commands: Vec<Command>,
@@ -360,6 +362,7 @@ impl SpaceView {
             meter: Rc::default(),
             canvases: HashMap::new(),
             pages: HashMap::new(),
+            views: HashMap::new(),
             order: Vec::new(),
             commands: Vec::new(),
             status: Vec::new(),
@@ -644,7 +647,7 @@ impl SpaceView {
                 surface, envelope, ..
             } => {
                 if envelope.get("deleteSurface").is_some() {
-                    self.close_surface(&surface);
+                    self.close_surface(&surface, cx);
                 } else {
                     self.known(&surface);
                     if envelope.get("createSurface").is_some() {
@@ -707,7 +710,24 @@ impl SpaceView {
                     page.picture((w, h), &png, window, cx);
                 }
             }
-            Event::SurfaceClosed { surface, .. } => self.close_surface(&surface),
+            Event::Nsh {
+                surface,
+                modules,
+                data,
+                ..
+            } => {
+                self.known(&surface);
+                let view = nsh::View::open(surface.clone(), modules, data, window, cx);
+                if let Some(old) = self.views.insert(surface, view) {
+                    old.close(cx);
+                }
+            }
+            Event::NshTold { surface, told, .. } => {
+                if let Some(view) = self.views.get_mut(&surface) {
+                    view.told(told, cx);
+                }
+            }
+            Event::SurfaceClosed { surface, .. } => self.close_surface(&surface, cx),
             Event::Commands { commands, .. } => self.commands = commands,
             Event::Status { items, .. } => self.status = items,
             Event::Toast { tone, text, id, .. } => {
@@ -774,6 +794,9 @@ impl SpaceView {
             Event::Inspect { value, .. } => self.inspected = Some(value),
             Event::Crashed { reason, .. } => {
                 self.dialogs.clear();
+                for view in self.views.values_mut() {
+                    view.end("The program of the space stopped.", cx);
+                }
                 // A new version that never loaded leaves the last good interface on screen.
                 match self.reloading {
                     true => self.load_error = Some(reason),
@@ -935,6 +958,8 @@ impl SpaceView {
                 }
             } else if self.pages.contains_key(id) {
                 stats.kind = "html";
+            } else if self.views.contains_key(id) {
+                stats.kind = "nsh";
             } else {
                 // A panel of a surface that is not open.
                 return false;
@@ -972,7 +997,7 @@ impl SpaceView {
         }
     }
 
-    fn close_surface(&mut self, surface: &str) {
+    fn close_surface(&mut self, surface: &str, cx: &mut App) {
         self.forms.remove(surface);
         self.raw.remove(surface);
         self.measured.remove(surface);
@@ -984,13 +1009,19 @@ impl SpaceView {
         if let Some(page) = self.pages.remove(surface) {
             page.close();
         }
+        if let Some(view) = self.views.remove(surface) {
+            view.close(cx);
+        }
         self.order.retain(|s| s != surface);
     }
 
     /// Tell the host that nobody looks at the space any more.
-    pub fn close(&mut self) {
+    pub fn close(&mut self, cx: &mut App) {
         for (_, page) in self.pages.drain() {
             page.close();
+        }
+        for (_, view) in self.views.drain() {
+            view.close(cx);
         }
         (self.send)(Request::Close {
             instance: self.instance,
