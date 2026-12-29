@@ -16,7 +16,7 @@ pub struct Alias {
 }
 
 /// The tools of the harnesses whose own name is not plain.
-const HARNESS: &[(&str, &str)] = &[
+const HARNESS: Names = &[
     ("AskUserQuestion", "Ask you a question"),
     ("Bash", "Run"),
     ("BashOutput", "Read command output"),
@@ -44,9 +44,12 @@ const HARNESS: &[(&str, &str)] = &[
     ("WebSearch", "Search the web"),
 ];
 
+/// The names of tools, each with its plain form.
+type Names = &'static [(&'static str, &'static str)];
+
 /// The tools of Kubiq's servers. The names are exact, so a server of another vendor with a name that
 /// starts like one of these gets no plain name from here.
-const KUBIQ: &[(&[&str], &[(&str, &str)])] = &[
+const KUBIQ: &[(&[&str], Names)] = &[
     (
         &["project-info"],
         &[
@@ -422,7 +425,7 @@ fn shown(plain: &str, rest: &str, exact: String) -> Alias {
     Alias { text, exact }
 }
 
-fn look_up(table: &[(&'static str, &'static str)], name: &str) -> Option<&'static str> {
+fn look_up(table: Names, name: &str) -> Option<&'static str> {
     table
         .iter()
         .find(|(known, _)| *known == name)

@@ -168,6 +168,8 @@ try { links.open("https://a.com/early"); } catch (e: any) { console.log("early:"
     h.line("names no web address and no file");
     // Nobody pressed.
     link(&h, "https://b.com/?no=press");
+    // It can wait in the queue, and must not use the press below.
+    h.eval(1, "1");
     let press = |h: &Harness| {
         h.send(Request::HtmlInput {
             instance: 1,
