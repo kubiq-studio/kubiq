@@ -2716,6 +2716,10 @@ fn project_row(
         true => filtered_rows(rows.clone(), &needle),
         false => rows.clone(),
     };
+    let marks: Vec<_> = shown
+        .iter()
+        .map(|(_, at)| (*at == Some(StartIn::Kubiq)).then_some(crate::ui::kit::KUBIQ_AGENT_ICON))
+        .collect();
     let shown: Vec<(String, Option<ProjectId>)> = shown
         .into_iter()
         .map(|(name, at)| match at {
@@ -2741,12 +2745,13 @@ fn project_row(
             StartIn::Project(project) => this.pick_new_agent_project(project, window, cx),
         },
     )
-    .dots(dots);
+    .dots(dots)
+    .marks(marks);
     hint_row(
         "new-agent-project-hint",
         "Project",
         "The project the agent starts in. The Kubiq agent is over every open project, and it opens \
-         on the Dashboard. The saved agents of a project and its last start fill the rest of \
+         in a side panel. The saved agents of a project and its last start fill the rest of \
          the form.",
         div()
             .flex_none()

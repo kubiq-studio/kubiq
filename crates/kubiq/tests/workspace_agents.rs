@@ -654,9 +654,9 @@ fn the_sidebar_groups_by_workspace_once_a_linked_one_has_agents() {
     assert_eq!(groups[2].binding, Some(WorkspaceBinding::Task(task)));
 }
 
-/// The Kubiq agent is beside the Dashboard, in a project that no list shows (`D329`, `D342`).
+/// The Kubiq agent has a side panel, and a project that no list shows (`D329`, `D342`, `D345`).
 #[gpui::test]
-fn the_kubiq_agent_lives_beside_the_dashboard_and_in_no_list(cx: &mut TestAppContext) {
+fn the_kubiq_agent_lives_in_a_side_panel_and_in_no_list(cx: &mut TestAppContext) {
     use kubiq::state::RailMode;
     use kubiq::state::dock::PanelKind;
     let fixture = Fixture::open(cx);
@@ -756,7 +756,7 @@ fn the_kubiq_agent_lives_beside_the_dashboard_and_in_no_list(cx: &mut TestAppCon
     });
     cx.run_until_parked();
     fixture.state.read_with(cx, |state, cx| {
-        assert_eq!(state.workbench.rail_mode, RailMode::CONTROL);
+        assert_eq!(state.workbench.rail_mode, RailMode::IDE, "the mode stays");
         assert!(state.holds_panel(&PanelKind::KubiqAgent));
         assert!(state.in_kubiq_panel(agent, cx));
         assert_eq!(state.project(cx), before);
@@ -876,6 +876,58 @@ fn the_kubiq_agent_lives_beside_the_dashboard_and_in_no_list(cx: &mut TestAppCon
         let host = kubiq::state::ChatHost::Column(slot);
         assert_eq!(state.chat_host_slot(host, cx), Some(slot));
     });
+}
+
+/// The rail's entry opens and closes the panel in the mode on screen. The mode and the project stay,
+/// and each mode keeps its own answer (`D345`).
+#[gpui::test]
+fn the_rail_entry_toggles_the_kubiq_agent_in_each_mode(cx: &mut TestAppContext) {
+    use kubiq::state::RailMode;
+    let fixture = Fixture::open(cx);
+    fixture
+        .state
+        .update(cx, |state, cx| state.close_new_agent(cx));
+    let project = fixture.state.read_with(cx, |state, cx| state.project(cx));
+    let click = |cx: &mut TestAppContext| {
+        fixture
+            .state
+            .update(cx, |state, cx| state.toggle_kubiq_panel(cx));
+        cx.run_until_parked();
+    };
+    let shown = |cx: &mut TestAppContext| {
+        fixture
+            .state
+            .read_with(cx, |state, cx| state.kubiq_panel_shown(cx))
+    };
+    let go = |cx: &mut TestAppContext, mode| {
+        fixture
+            .state
+            .update(cx, |state, cx| state.set_rail_mode(mode, cx));
+        cx.run_until_parked();
+    };
+    for mode in [
+        RailMode::IDE,
+        RailMode::GIT,
+        RailMode::AGENTS,
+        RailMode::TASKS,
+        RailMode::TEAMS_ALL,
+        RailMode::CONTROL,
+    ] {
+        go(cx, mode);
+        assert!(!shown(cx), "{}: closed until it is opened there", mode.label());
+        click(cx);
+        assert!(shown(cx), "{}: the click opens it", mode.label());
+        fixture.state.read_with(cx, |state, cx| {
+            assert_eq!(state.workbench.rail_mode, mode, "the mode stays");
+            assert_eq!(state.project(cx), project, "the project stays");
+        });
+        if mode != RailMode::IDE {
+            click(cx);
+            assert!(!shown(cx), "{}: the second click closes it", mode.label());
+        }
+    }
+    go(cx, RailMode::IDE);
+    assert!(shown(cx), "the mode that had it open brings it back");
 }
 
 /// One click starts the agent in a window that does not hold its project yet. The start waits for

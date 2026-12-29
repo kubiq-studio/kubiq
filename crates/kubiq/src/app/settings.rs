@@ -355,6 +355,9 @@ impl AppState {
             // Same shape, one question per ACP harness. The list it walks may still be on its way
             // in, which is why the `AgentTypes` answer asks again.
             self.ask_acp_capabilities_all(true);
+            if self.on_kubiq_settings() {
+                self.on_show_kubiq_agent(cx);
+            }
         }
         cx.notify();
     }
@@ -610,6 +613,11 @@ impl AppState {
             .is_some_and(|spec| !self.workbench.settings.ui.offers(spec.tier))
         {
             return;
+        }
+        // Its form is the page. The list of the definitions must not draw it.
+        if self.on_kubiq_settings() {
+            self.workbench.settings.definition_form = None;
+            self.workbench.settings.kubiq_found = None;
         }
         self.workbench.settings.nav = nav;
         self.workbench.settings.row_confirm = None;
@@ -2336,31 +2344,14 @@ impl AppState {
         cx.notify();
     }
 
-    /// Open Settings on the form of a global definition, by its id. The form waits for the host's
-    /// list, because the window may not have it, and a list that arrives closes the form.
-    pub fn edit_definition(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.workbench.settings.definition_wanted = Some(id.to_string());
-        match self.workbench.settings.open {
-            true => self.bus.send(Message::ListAgentDefinitions),
-            false => self.toggle_settings(cx),
-        }
-        self.set_settings_nav(SettingsSection(crate::ext::ids::SETTINGS_APP_AGENTS), cx);
-    }
-
-    /// The list arrived: take out of it the definition that [`Self::edit_definition`] waits for.
-    pub(super) fn settle_definition_edit(&mut self) {
-        let settings = &mut self.workbench.settings;
-        let Some(id) = settings.definition_wanted.take().filter(|_| settings.open) else {
-            return;
-        };
-        settings.definition_found = settings.definitions.iter().find(|it| it.id == id).cloned();
-        if settings.definition_found.is_none() {
-            tracing::warn!("there is no agent definition \u{201c}{id}\u{201d}");
-        }
-    }
-
+    /// The page of the Kubiq agent draws the definition form in place of a list, so it goes back to
+    /// the list of the definitions.
     pub fn close_definition_form(&mut self, cx: &mut Context<Self>) {
         self.workbench.settings.definition_form = None;
+        self.workbench.settings.detail = Default::default();
+        if self.on_kubiq_settings() {
+            self.set_settings_nav(SettingsSection(crate::ext::ids::AGENT_DEFINITIONS), cx);
+        }
         cx.notify();
     }
 

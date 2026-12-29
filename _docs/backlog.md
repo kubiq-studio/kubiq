@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Every open question, known gap and deferred item across the project, in one register.
 read_when: you are planning the next piece of work, or you hit something unresolved and need somewhere to put it
-updated: 2026-12-28
+updated: 2026-12-29
 verified: 2026-12-27
 review_cycle: monthly
 ---
@@ -595,6 +595,7 @@ change what Kubiq does (here), or where a document lives (there)?
 | G687 | NSH views (`D341`) were tested on Linux only, in a window of the test platform | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
 | G688 | A view of NSH (`D341`) that listens for the end of the application can hold the interface for about 0.2 seconds when it closes, because its engine ends on the thread of the interface | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
 | G689 | The check and the pack of a space parse its sources in the host with the stack of a normal thread. A source that nests deeply can overflow it, and that ends the application. The view and the program of a space compile in the worker, which has a process of its own | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G700 | The Kubiq agent has no **Restart** that applies its changed definition (`D345`). `UpdateConversationSetup` restarts in the same session, but it does not carry the prompt, the harness, the account, the delegates or the token budget. The user closes the conversation and starts the agent again | [`features/stats.md`](./features/stats.md) |
 
 ## Related docs
 

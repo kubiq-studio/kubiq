@@ -2,8 +2,8 @@
 id: workbench-rail
 title: The rail
 summary: The column down the window's left edge — the project mark, the modes and the project badges — and how it switches what the centre shows.
-keywords: [rail, mark, modes, project badges, switch project, switch mode, activity bar]
-targets: [ui.rail, ui.rail.mark, ui.rail.modes, ui.rail.projects, ui.rail.mode.teams]
+keywords: [rail, mark, modes, project badges, switch project, switch mode, activity bar, kubiq agent]
+targets: [ui.rail, ui.rail.mark, ui.rail.modes, ui.rail.projects, ui.rail.kubiq-agent, ui.rail.mode.teams]
 order: 5
 status: current
 related: [workbench-modes, workbench-titlebar, workbench-panels, projects, git-overview, agents-starting, kb-overview, db-overview, teams-overview, tasks-overview]
@@ -18,6 +18,7 @@ are looking at. Exactly one mode is active at a time, drawn in the accent colour
 | Part | What it does |
 |---|---|
 | The mark | The Kubiq logo above the rail, in the open project's colour; it tells you which project the window is on |
+| **Kubiq** | The first entry under **APP**. It opens the chat of the Kubiq agent in a side panel, and a second click closes it. The mode and the project stay. The dot is its state: working, waiting for you, or off |
 | **APP** modes | **Dashboard**, **All Teams** and [Spaces](workbench-spaces); they answer for the whole window and work with no project open |
 | **PROJECT** modes | **IDE**, **DB**, **Git**, **Agents**, **KB** and **Tasks**; each needs a project, and says so until one is open |
 | Project badges | One badge per project in this window, at the foot of the rail; click one to switch to that project |

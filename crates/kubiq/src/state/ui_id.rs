@@ -240,6 +240,8 @@ pub const RAIL_PROJECTS: UiId = UiId::new("rail.projects");
 /// help page and a user's personalisation both point at. The match in [`rail_mode`] is
 /// exhaustive, so a *new* mode is a compile error here until it is named.
 pub const RAIL_MODE_CONTROL: UiId = UiId::new("rail.mode.control");
+/// The entry of the Kubiq agent (`D345`). It is no mode: it opens a panel in the mode on screen.
+pub const RAIL_KUBIQ_AGENT: UiId = UiId::new("rail.kubiq-agent");
 pub const RAIL_MODE_EXPLORER: UiId = UiId::new("rail.mode.explorer");
 pub const RAIL_MODE_IDE: UiId = UiId::new("rail.mode.ide");
 pub const RAIL_MODE_GIT: UiId = UiId::new("rail.mode.git");
@@ -307,6 +309,7 @@ pub const CATALOGUE: &[UiId] = &[
     RAIL_MARK,
     RAIL_MODES,
     RAIL_PROJECTS,
+    RAIL_KUBIQ_AGENT,
     RAIL_MODE_CONTROL,
     RAIL_MODE_EXPLORER,
     RAIL_MODE_IDE,
@@ -413,6 +416,14 @@ const DESCRIPTIONS: &[(UiId, TargetInfo)] = &[
             label: "Project badges",
             blurb: "One badge per project open in this window, newest last; ⌘1 to ⌘9 switch \
                     between them.",
+        },
+    ),
+    (
+        RAIL_KUBIQ_AGENT,
+        TargetInfo {
+            label: "Kubiq agent",
+            blurb: "Opens the chat of the Kubiq agent in a side panel of the mode on screen. The \
+                    dot is its state.",
         },
     ),
     (

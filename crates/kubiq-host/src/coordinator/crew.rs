@@ -935,6 +935,31 @@ impl Coordinator {
         );
     }
 
+    /// Give the settings page of the Kubiq agent its definition: write the built-in one when there is
+    /// none, or over the one there is with `reset` (`D345`). No project is made and no agent starts.
+    pub(super) fn ensure_kubiq_definition(&mut self, client: ClientId, reset: bool) {
+        let default = self.settings.host().default_agent.clone();
+        let written = match reset {
+            true => self
+                .agents
+                .reset_kubiq_definition(default.as_ref())
+                .map(|_| ()),
+            false => self
+                .agents
+                .ensure_kubiq_definition(default.as_ref())
+                .map(|_| ()),
+        };
+        match written {
+            Ok(()) => self.send_definitions(client),
+            Err(error) => self.host.send(
+                To::Client(client),
+                Message::AccountError {
+                    error: format!("{error:#}"),
+                },
+            ),
+        }
+    }
+
     /// It is started as any other agent, with no parent: the user talks to it.
     fn start_kubiq_agent(&mut self, client: ClientId, project: ProjectId) -> Result<(), String> {
         let default = self.settings.host().default_agent.clone();

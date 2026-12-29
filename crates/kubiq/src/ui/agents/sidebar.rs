@@ -32,7 +32,6 @@ use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, IconName, Sizable as _, Size};
 
 use kubiq_proto::ids::ProjectId;
-use kubiq_proto::messages::KUBIQ_DEFINITION;
 use kubiq_proto::mission::{MissionSnapshot, Phase};
 use kubiq_proto::work::{AgentId, WorkAgent, WorkSession};
 use kubiq_proto::workspace::WorkspaceBinding;
@@ -112,13 +111,10 @@ fn kubiq_row(app: &AppState, agents: &AgentsView, cx: &mut Context<AppState>) ->
         && let Some(agent) = app.teams_agent(id, cx)
     {
         let benched = is_benched(app, agents, id);
-        // The badge takes the place of the identity, which would squeeze the title out. A title that
-        // is still the name of the agent needs no badge.
+        // The mark of the agent takes the place of the identity, which would squeeze the title out.
         let mut label = app.agent_label(agent);
         label.identity = Default::default();
-        let badge = (label.title != KUBIQ_DEFINITION)
-            .then(|| (KUBIQ_DEFINITION.to_string(), theme::accent()));
-        return agent_row(app, label, agent, benched, badge, cx);
+        return agent_row(app, label, agent, benched, None, cx);
     }
     let error = app.stats.kubiq.error.clone();
     let (state, tip) = match status {
@@ -145,7 +141,7 @@ fn kubiq_row(app: &AppState, agents: &AgentsView, cx: &mut Context<AppState>) ->
         .cursor_pointer()
         .hover(|this| this.bg(theme::hover()))
         .child(
-            Icon::new(IconName::Bot)
+            Icon::new(crate::ui::kit::KUBIQ_AGENT_ICON)
                 .with_size(Size::XSmall)
                 .text_color(theme::text_muted()),
         )
@@ -951,6 +947,7 @@ fn agent_row(
             eid("agents-row-mark", id),
             cx,
         ))
+        .children(crate::ui::conversation::kubiq_mark(app, id, cx))
         // The title, then the identity faint beside it — capped so a long one never squeezes the
         // title out — and the standard agent tooltip on both.
         .child(elided_with(

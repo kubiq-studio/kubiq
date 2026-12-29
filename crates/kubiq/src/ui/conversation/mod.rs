@@ -477,10 +477,22 @@ pub fn lifecycle_header(
                 .items_center()
                 .gap_1p5()
                 .child(lifecycle_menu(app, conversation, view, cx))
+                .children(kubiq_mark(app, conversation.id, cx))
                 .children(switch),
         )
         .child(crate::ui::teams::status::status_chip(status, 1.0))
         .into_any_element()
+}
+
+/// The mark of the Kubiq agent, beside the name of the agent that is it (`D345`). `None` for any
+/// other agent.
+pub fn kubiq_mark(app: &AppState, agent: AgentId, cx: &App) -> Option<Icon> {
+    (app.kubiq_agent(cx) == Some(agent)).then(|| {
+        Icon::new(kit::KUBIQ_AGENT_ICON)
+            .with_size(Size::XSmall)
+            .flex_none()
+            .text_color(theme::accent())
+    })
 }
 
 /// The state mark on its own, for a surface that puts it somewhere other than beside the menu.

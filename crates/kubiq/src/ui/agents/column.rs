@@ -185,6 +185,7 @@ fn tab(
         eid("agents-tab-mark", id),
         cx,
     ))
+    .children(crate::ui::conversation::kubiq_mark(app, id, cx))
     .child(
         div()
             .id(eid("agents-tab-name", id))

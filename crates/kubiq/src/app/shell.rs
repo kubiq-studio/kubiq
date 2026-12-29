@@ -2366,9 +2366,7 @@ impl Render for AppState {
             self.restore_teams_chats(cx);
         }
         self.sync_composer_drafts(window, cx);
-        if let Some(definition) = self.workbench.settings.definition_found.take() {
-            self.open_definition_form(Some(definition), None, window, cx);
-        }
+        self.fill_kubiq_definition(window, cx);
         self.fill_project_form(window, cx);
         self.fill_ask_fields(window, cx);
         self.settle_publish(window, cx);

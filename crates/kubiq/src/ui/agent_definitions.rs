@@ -14,7 +14,9 @@ use gpui::{
 };
 use gpui_component::IconName;
 use kubiq_proto::ids::ProjectId;
-use kubiq_proto::messages::{AgentDefinition, TAG_COORDINATOR, TAG_DOC, TAG_WORKER};
+use kubiq_proto::messages::{
+    AgentDefinition, KUBIQ_DEFINITION, TAG_COORDINATOR, TAG_DOC, TAG_WORKER,
+};
 
 use crate::app::AppState;
 use crate::ext::ids;
@@ -23,9 +25,9 @@ use crate::theme;
 use crate::theme::{Family, Role};
 use crate::ui::kit::{
     ListHeader, RowAction, Width, check_box, check_box_if, delete_control, detail_banners,
-    detail_footer, detail_page, form_group, icon_button, inline_confirm, label_hint, list_row,
-    primary_button_if, record_list, row_action, row_verb, section_bar, section_page, setting_row,
-    state_chip, text_field, type_tag,
+    detail_footer, detail_page, form_group, ghost_button, icon_button, inline_confirm, label_hint,
+    list_row, primary_button_if, record_list, row_action, row_verb, section_bar, section_page,
+    setting_row, state_chip, text_field, type_tag,
 };
 
 /// Where the section is drawn.
@@ -33,6 +35,8 @@ use crate::ui::kit::{
 pub enum Level {
     /// The application settings: the global definitions.
     App,
+    /// The page of the Kubiq agent (`D345`): the editor of one global definition, with no list.
+    Kubiq,
     /// A project the catalogue holds: its own definitions and the globals it inherits.
     Project(ProjectId),
     /// A project dialog with no record yet (create mode, or the kitchen sink's fixture).
@@ -50,6 +54,7 @@ impl Level {
     fn prefix(self) -> &'static str {
         match self {
             Level::App => "app-agent-definitions",
+            Level::Kubiq => "app-kubiq-agent",
             _ => "project-agent-definitions",
         }
     }
@@ -57,6 +62,7 @@ impl Level {
     fn section(self) -> SettingsSection {
         match self {
             Level::App => SettingsSection(ids::AGENT_DEFINITIONS),
+            Level::Kubiq => SettingsSection(ids::KUBIQ_AGENT),
             _ => SettingsSection(ids::PROJECT_AGENT_DEFINITIONS),
         }
     }
@@ -85,8 +91,14 @@ pub fn panel(
     if level != Level::NoRecord
         && let Some(form) = &app.workbench.settings.definition_form
         && form.project == level.project()
+        // The form of the Kubiq agent is for its own page, and that page draws no other.
+        && (level == Level::Kubiq)
+            == (form.project.is_none() && form.original_id.as_deref() == Some(KUBIQ_DEFINITION))
     {
         return editor(app, window, cx, level, form.original_id.clone());
+    }
+    if level == Level::Kubiq {
+        return kubiq_wait(app, cx);
     }
 
     let own: Vec<AgentDefinition> = match level {
@@ -99,7 +111,7 @@ pub fn panel(
             .filter(|it| it.project == Some(project))
             .cloned()
             .collect(),
-        Level::NoRecord => Vec::new(),
+        Level::Kubiq | Level::NoRecord => Vec::new(),
     };
 
     let add = (level != Level::NoRecord).then(|| {
@@ -131,6 +143,7 @@ pub fn panel(
     body.extend(notice(app, level, cx));
 
     match level {
+        Level::Kubiq => {}
         Level::NoRecord => {
             body.push(faint("Create the project first."));
         }
@@ -172,6 +185,22 @@ pub fn panel(
     }
 
     section_page(prefix, bar, body)
+}
+
+/// The page of the Kubiq agent before its definition arrived.
+fn kubiq_wait(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+    let prefix = Level::Kubiq.prefix();
+    let mut body: Vec<AnyElement> = notice(app, Level::Kubiq, cx).into_iter().collect();
+    body.push(faint(if app.can_write_definition() {
+        "Loading\u{2026}"
+    } else {
+        app.no_harness_reason()
+    }));
+    section_page(
+        prefix,
+        section_bar(prefix, "Kubiq agent", None, None, None, None),
+        body,
+    )
 }
 
 /// The host's last refusal for the level's section, as its banner: over the list, and over the
@@ -298,7 +327,12 @@ fn own_row(
             ElementId::Name(format!("{key}-edit").into()),
             RowAction::Edit,
             cx.listener(move |this, _, window, cx| {
-                this.open_definition_form(Some(edit.clone()), None, window, cx)
+                // The Kubiq agent has a page of its own.
+                if edit.id == KUBIQ_DEFINITION && edit.project.is_none() {
+                    this.open_kubiq_settings(cx);
+                } else {
+                    this.open_definition_form(Some(edit.clone()), None, window, cx);
+                }
             }),
         )
         .into_any_element(),
@@ -543,7 +577,8 @@ fn editor(
     });
     let banner = detail_banners([confirm, notice(app, level, cx)]);
     let project = level.project();
-    let delete = original.map(|id| {
+    let kubiq = level == Level::Kubiq;
+    let delete = original.filter(|_| !kubiq).map(|id| {
         delete_control(
             prefix,
             "this agent definition",
@@ -553,11 +588,13 @@ fn editor(
             cx.listener(|this, _, _, cx| this.detail_keep(cx)),
         )
     });
+    // The Kubiq agent always has a definition, so its page has a reset in the place of Delete.
+    let reset = kubiq.then(|| reset_control(prefix, detail.confirm_delete, cx));
     let footer = detail_footer(
         prefix,
         ready,
         "Name and harness are required.",
-        delete,
+        delete.or(reset),
         cx.listener(|this, _, _, cx| this.close_definition_form(cx)),
         cx.listener(|this, _, _, cx| this.save_new_agent_definition(cx)),
     );
@@ -587,9 +624,17 @@ fn editor(
             cx,
         )],
     );
+    let first = match kubiq {
+        true => crate::ui::kit::section_note(
+            "The agent over every open project. A change applies to its next conversation. Close \
+             the one that runs and start the agent again to use it.",
+        ),
+        false => name_row,
+    };
+    let crumb = if kubiq { "Kubiq agent" } else { &crumb };
     let page = detail_page(
         prefix,
-        &["Agent definitions", &crumb],
+        &["Agent definitions", crumb],
         move |_, _, cx| {
             view.update(cx, |this, cx| {
                 let values = this.definition_form_values(cx);
@@ -599,16 +644,34 @@ fn editor(
             })
         },
         banner,
-        vec![
-            name_row,
-            crate::ui::new_agent::body(app, window, cx),
-            launch,
-        ],
+        vec![first, crate::ui::new_agent::body(app, window, cx), launch],
         footer,
     );
     // Enter and ⌘⏎ save, the way they do on the New agent modal. The extra-folders dialog is
     // painted at the window root (`ui::shell`).
     crate::ui::new_agent::confirmable(div().size_full().child(page), cx).into_any_element()
+}
+
+/// The footer's reset of the Kubiq agent, or its question once pressed.
+fn reset_control(prefix: &str, confirming: bool, cx: &mut Context<AppState>) -> AnyElement {
+    if confirming {
+        return inline_confirm(
+            &format!("{prefix}-reset"),
+            "Replace all these settings with the defaults?",
+            "Reset",
+            "Keep",
+            true,
+            cx.listener(|this, _, _, cx| this.reset_kubiq_definition(cx)),
+            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
+        );
+    }
+    ghost_button(
+        ElementId::Name(format!("{prefix}-reset").into()),
+        Some(IconName::Undo),
+        "Reset to defaults",
+        cx.listener(|this, _, _, cx| this.detail_ask_delete(cx)),
+    )
+    .into_any_element()
 }
 
 /// A mode's display name, through the harness's own list — the raw value when the harness is gone

@@ -4045,7 +4045,35 @@ fn harnesses_capture() {
     }
 }
 
-/// The Kubiq agent beside the Dashboard, first in the explorer of a project, and over every project
+fn kubiq_definition() -> kubiq_proto::messages::AgentDefinition {
+    kubiq_proto::messages::AgentDefinition {
+        id: kubiq_proto::messages::KUBIQ_DEFINITION.to_string(),
+        description: Some("Coordinates the agents of every open project.".to_string()),
+        agent_type: "claude-code".to_string(),
+        account: None,
+        model: None,
+        mode: None,
+        thinking: None,
+        max_subagents: None,
+        prompt: Some("You are the Kubiq agent. Be brief.".to_string()),
+        mcps: vec!["kubiq-agents".to_string(), "kubiq-projects".to_string()],
+        skills: Vec::new(),
+        mission_assistant: None,
+        tags: Vec::new(),
+        disabled: false,
+        project: None,
+        grants: Vec::new(),
+        policies: Vec::new(),
+        local: None,
+        may_create_workspace: false,
+        reach: kubiq_proto::messages::AgentReach::Kubiq,
+        delegates: Vec::new(),
+        token_budget: None,
+        override_system_prompt: false,
+    }
+}
+
+/// The Kubiq agent in its side panel (`D345`) and on its settings page, first in the explorer of a project, and over every project
 /// in All Teams and All Agents (`D342`), with its menu and its row in the New Agent dialog.
 #[test]
 #[ignore]
@@ -4094,6 +4122,9 @@ fn kubiq_agent_capture() {
     });
     fx.send(answer());
     fx.shot("kubiq-agent-panel");
+    fx.mode(RailMode::IDE);
+    update(&mut fx, |s, _, cx| s.show_kubiq_agent(cx));
+    fx.shot("kubiq-agent-panel-ide");
 
     for (mode, name) in [
         (RailMode::AGENTS, "explorer"),
@@ -4109,4 +4140,15 @@ fn kubiq_agent_capture() {
         s.toggle_new_agent_list(kubiq::state::new_agent::OpenList::Project, window, cx);
     });
     fx.shot("kubiq-agent-new-agent");
+
+    update(&mut fx, |s, _, cx| {
+        s.close_new_agent(cx);
+        s.open_kubiq_settings(cx);
+    });
+    fx.send(Message::AgentDefinitions {
+        definitions: vec![kubiq_definition()],
+    });
+    fx.shot("kubiq-agent-settings");
+    update(&mut fx, |s, _, cx| s.detail_ask_delete(cx));
+    fx.shot("kubiq-agent-settings-reset");
 }

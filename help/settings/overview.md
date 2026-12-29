@@ -25,6 +25,7 @@ What belongs to one project, such as its name, colour and task board, is in
 | **File explorer**, **Editor**, **Search** | How files open, how tabs close, what searches skip; see [File explorer, editor and search](settings-files-and-search) |
 | **Harnesses**, **Isolation** | The harnesses you use, the accounts they sign in as, and confining agents; see [Harnesses and isolation](settings-harnesses) |
 | **Agent definitions** | Saved setups an agent starts from; see [Agent definitions](agents-definitions) |
+| **Kubiq agent** | The system prompt, MCP servers, harness, model and other answers of the Kubiq agent; see [Agent definitions](agents-definitions) |
 | **Skills**, **MCP servers** | The skills and tool servers an agent definition or a start can give an agent; see [Skills](settings-skills) and [MCP servers](settings-mcp-servers) |
 | **Assistance** | The model that names conversations and drafts short text; see [Assistance](settings-assist) |
 | **Spaces** | Which [spaces](workbench-spaces) run and what they may use; see [Spaces settings](settings-spaces) |

@@ -35,10 +35,6 @@ impl AppState {
                     }
                     this.bus.send(Message::ListStats);
                     this.ask_control_quotas(cx);
-                    // A panel that a saved arrangement brought back asks for its agent here.
-                    if this.holds_kind(&PanelKind::KubiqAgent, cx) {
-                        this.open_kubiq_agent(cx);
-                    }
                     true
                 });
                 if !matches!(asked, Ok(true)) {

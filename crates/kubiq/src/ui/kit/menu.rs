@@ -203,6 +203,8 @@ pub struct Picker {
     /// single-choice list often mixes rows that carry one (a mission's phase) with rows that do
     /// not (an "All ..." row).
     dots: Vec<Option<Rgba>>,
+    /// An icon before the label per row, parallel to `items` — see [`Self::marks`].
+    marks: Vec<Option<super::KubiqIcon>>,
     /// A faint secondary text per row, parallel to `items` — see [`Self::details`].
     details: Vec<Option<SharedString>>,
     /// Hover text per row, keyed by the row's label — see [`Self::row_tooltips`].
@@ -238,6 +240,7 @@ impl Picker {
             separators: Vec::new(),
             dim: Vec::new(),
             dots: Vec::new(),
+            marks: Vec::new(),
             details: Vec::new(),
             row_tooltips: Vec::new(),
             selected: None,
@@ -299,6 +302,12 @@ impl Picker {
     /// A status colour per row, in `items` order. `None` at an index draws that row with no dot.
     pub fn dots(mut self, dots: impl IntoIterator<Item = Option<Rgba>>) -> Self {
         self.dots = dots.into_iter().collect();
+        self
+    }
+
+    /// An icon before the label, in `items` order, for a row that is no value like the others.
+    pub fn marks(mut self, marks: impl IntoIterator<Item = Option<super::KubiqIcon>>) -> Self {
+        self.marks = marks.into_iter().collect();
         self
     }
 
@@ -412,6 +421,7 @@ impl RenderOnce for Picker {
             separators,
             dim,
             dots,
+            marks,
             details,
             row_tooltips,
             selected,
@@ -482,6 +492,7 @@ impl RenderOnce for Picker {
                     separator: separators.contains(&ix),
                     dim: dim.contains(&ix),
                     dot: dots.get(ix).copied().flatten(),
+                    mark: marks.get(ix).copied().flatten(),
                     tooltip: row_tooltips
                         .iter()
                         .find(|(row, _)| *row == label)
@@ -588,6 +599,8 @@ struct PanelRow {
     /// [`crate::ui::kit::toggle_pill`] wears, so a filter moved off a pill row into a menu reads
     /// the same way.
     dot: Option<Rgba>,
+    /// An icon of the row's own, before the label.
+    mark: Option<super::KubiqIcon>,
     /// Faint secondary text after the label, truncated before it.
     detail: Option<SharedString>,
     /// What hovering the row says — why a disabled row cannot be picked, most of all.
@@ -706,6 +719,12 @@ fn menu_panel(
                         item.dot
                             .map(|colour| div().size(px(7.)).flex_none().rounded_full().bg(colour)),
                     )
+                    .children(item.mark.map(|icon| {
+                        Icon::new(icon)
+                            .with_size(Size::XSmall)
+                            .flex_none()
+                            .text_color(theme::accent())
+                    }))
                     .child(label_cell(item.label, item.detail));
                 if let Some(text) = item.tooltip {
                     row = row.tooltip(move |window, cx| {
@@ -1461,6 +1480,7 @@ impl RenderOnce for MultiPicker {
                     separator: false,
                     dim: false,
                     dot: dots.get(ix).copied(),
+                    mark: None,
                     detail: None,
                     tooltip: None,
                 })

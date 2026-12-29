@@ -7928,6 +7928,31 @@ was one more place to look for an agent.
 **Cost:** the system project has no other view, so the explorer cannot say before the first click whether an
 agent of an earlier run comes back.
 
+### D345 — The Kubiq agent opens in every mode from the rail, and has its own settings page
+
+This changes `D342`.
+
+- **The rail has an entry for it, first in the application's group.** The entry has the Kubiq mark and a dot for
+  the state. It is no `RailModeSpec`, because it changes no mode.
+- **A click opens or closes `PanelKind::KubiqAgent` in the mode on screen** (`AppState::toggle_kubiq_panel`). The
+  mode and the project stay. The panel is drawn in every mode and needs no project. It stays mode-owned, so each
+  mode keeps its own answer, and a mode that was never arranged opens without it.
+- **One mark on each surface**: `kit::KUBIQ_AGENT_ICON`, which is the icon `titlebar-about`.
+- **Its definition has a page in the application settings**, `kubiq.settings.kubiq-agent`. The page is the editor
+  of the definitions (`Level::Kubiq`) on the global definition `Kubiq`. There is no second store.
+- **The page needs no start.** `EnsureKubiqDefinition` writes the built-in definition when there is none, with no
+  system project and no agent. With `reset` it writes it over the one there is, after a confirm.
+- **A change applies to the next conversation.** A conversation keeps the prompt it started with.
+
+**Why the rail and not the titlebar:** a narrow window puts the titlebar's icons in its **More** panel, and the
+titlebar has the same mark for **About**. The group of the application is in every mode, with or without a project,
+and its first entry is never cut off.
+
+**Rejected:** a rail mode for the agent, because the user would leave the work that the question is about. A
+settings record of its own, because the host launches from the definition.
+
+**Cost:** the rail has room for one project badge less.
+
 ### D346 — A link of a space opens where the user selects, and a tab does not name the space
 
 This changes the mark of `D323`.

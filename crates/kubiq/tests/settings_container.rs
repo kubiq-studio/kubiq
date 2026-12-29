@@ -28,6 +28,7 @@ fn the_overlay_draws_the_same_rows_in_the_same_order() {
         "Browser",
         "Harnesses",
         "Agent definitions",
+        "Kubiq agent",
         "Skills",
         "MCP servers",
         "Isolation",
@@ -167,11 +168,11 @@ fn the_live_dialog_offers_general_always_and_the_record_backed_only_with_a_recor
     }
 }
 
-/// The sections that ask the host something on arrival, and only those — thirteen, and fourteen on
+/// The sections that ask the host something on arrival, and only those — fourteen, and fifteen on
 /// Windows, where Shell integration asks the same way Command line does. The chain of
 /// `if nav == …` this replaced is what a contributed section could not have joined.
 #[test]
-fn thirteen_overlay_sections_ask_something_on_arrival() {
+fn fourteen_overlay_sections_ask_something_on_arrival() {
     let asking: Vec<&str> = app_sections()
         .iter()
         .filter(|spec| spec.on_show.is_some())
@@ -179,6 +180,7 @@ fn thirteen_overlay_sections_ask_something_on_arrival() {
         .collect();
     let mut expected = vec![
         ids::HARNESSES.0,
+        ids::KUBIQ_AGENT.0,
         ids::SKILLS.0,
         ids::MCP_SERVERS.0,
         ids::POLICIES.0,
