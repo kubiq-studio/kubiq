@@ -4,6 +4,9 @@
 //! The lists are drawn over a surface that counts its clicks, and under a parent that counts the
 //! Enter and ⌘⏎ it receives, as a form does.
 
+#[cfg(feature = "gpui-fast")]
+extern crate gpui_fast as gpui;
+
 use gpui::{
     Context, FocusHandle, InteractiveElement as _, IntoElement, Modifiers, MouseButton,
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, TestAppContext,
