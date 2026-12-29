@@ -440,7 +440,7 @@ Fork and the three toggles), and what puts the conversation away (Hide, Close). 
 position: a hairline that did not take a place in the list would slide every row below it onto the
 wrong verb.
 
-**The menu of the Kubiq agent has three more rows** (`D342`), above the last section. **Its tasks** and **Its
+**The menu of the Kubiq agent has three more rows** (`D342`), above the last section. **Agent tasks** and **Agent
 wiki** open the board and the wiki that it writes for itself. **Edit its prompt…** opens its definition in
 Settings. A saved prompt applies at the next start.
 

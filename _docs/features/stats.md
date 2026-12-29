@@ -120,7 +120,7 @@ before the first start. The definition has the reach *Open projects*, and it may
 have the worker tag at that moment. The agent is an ordinary conversation, so its menu, its approval cards and
 its restore after a restart are those of a chat. Its row is in *Running agents*, under `Kubiq`, and a click on
 its name opens the panel. One window at a time has the agent. In another window the panel offers **Go to it**.
-**Its tasks** and **Its wiki**, in the menu of the agent, open the board and the wiki that it writes for itself.
+**Agent tasks** and **Agent wiki**, in the menu of the agent, open the board and the wiki that it writes for itself.
 Another mode shows the project of the user again (`D336`). With isolation off, only the prompt of the agent
 keeps it away from the files of other projects. A start that fails says why in the panel and in the log.
 

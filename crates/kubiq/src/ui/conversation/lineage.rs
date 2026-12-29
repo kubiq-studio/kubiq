@@ -75,8 +75,8 @@ pub fn kubiq_rows() -> Vec<LineageRow> {
     };
     vec![
         row("", None),
-        row("Its tasks", Some(LineageVerb::KubiqPlace(RailMode::TASKS))),
-        row("Its wiki", Some(LineageVerb::KubiqPlace(RailMode::KB))),
+        row("Agent tasks", Some(LineageVerb::KubiqPlace(RailMode::TASKS))),
+        row("Agent wiki", Some(LineageVerb::KubiqPlace(RailMode::KB))),
         row("Edit its prompt\u{2026}", Some(LineageVerb::KubiqPrompt)),
     ]
 }

@@ -7773,7 +7773,7 @@ and an ask that comes during it gets no answer, because git can be slow on a lar
 
 ### D336 — The window points at the system project for its board and its wiki only
 
-**Its tasks** and **Its wiki** on the page of the Kubiq agent open the normal screens. `WindowSlot::on_system` makes the
+**Agent tasks** and **Agent wiki** on the page of the Kubiq agent open the normal screens. `WindowSlot::on_system` makes the
 system project the active one, and `WindowSlot::active` keeps the project of the user. Each other mode goes back to it
 first (`AppState::leave_kubiq_project`).
 
