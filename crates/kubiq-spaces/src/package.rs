@@ -116,6 +116,10 @@ pub struct Checked {
 /// Check that a bundle would load: the manifest, the version of the API, every import and every
 /// library hash.
 pub fn check(bundle: &Bundle) -> anyhow::Result<Checked> {
+    loader::deep(|| check_here(bundle))?
+}
+
+fn check_here(bundle: &Bundle) -> anyhow::Result<Checked> {
     let manifest = bundle.manifest()?;
     let line = api::pick(api::lines(), manifest.space.api.as_deref()).map_err(|e| anyhow!(e))?;
     let graph = loader::graph(bundle, &manifest, line).map_err(|e| anyhow!(e))?;

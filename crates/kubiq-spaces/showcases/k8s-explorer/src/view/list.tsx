@@ -1,7 +1,7 @@
 // The centre: a table of the chosen kind, its filters, and under a pod table the live log.
 
 import { ui, bind, type Tone } from "kubiq";
-import { Column, Row, Text, Table, Toolbar, Spacer, Select, TextField, Segmented, Split, Log, Badge, Empty, Status, Button, Icon } from "kubiq/a2ui";
+import { Column, Text, Table, Toolbar, Spacer, Select, TextField, Segmented, Split, Log, Badge, Empty, Status, Button, Icon } from "kubiq/a2ui";
 import { NAMESPACES, type Pod } from "../sim";
 import { age, percent, since } from "../format";
 import { cluster, view, inNs, select, follow, deletePod, restartPod, restartDeployment, scale, showLogs, go, hooks, KINDS } from "./app";

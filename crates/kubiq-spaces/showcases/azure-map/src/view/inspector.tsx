@@ -26,7 +26,7 @@ function head(icon: string, title: string, subtitle: string, tone: Tone = "accen
 }
 
 function stats(r: Resource) {
-  const cpu = estate.last(r, "cpu"), errors = estate.last(r, "errors");
+  const cpu = estate.last(r, "cpu");
   return (
     <Row gap={8}>
       <Stat weight={1} label="Load" value={count(estate.last(r, "load"))} unit={r.kind.unit} spark={r.metrics.load} tone="info" />

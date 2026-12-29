@@ -23,7 +23,7 @@ use crate::html::{self, HtmlHost, HtmlMessage, HtmlSink};
 use crate::manifest::{Bound, Manifest};
 use crate::powers::{self, CallError, Env};
 pub use crate::process::WorkerMode;
-use crate::proto::{ConsoleLine, Event, Held, InstanceId, Level, Request, Source};
+use crate::proto::{ConsoleLine, Event, Held, InstanceId, Level, Request, Source, Stats};
 use crate::remote::{Lost, Remote, RemoteOptions};
 use crate::runtime::{Entry, StateStore};
 use crate::scopes::Effective;
@@ -52,6 +52,10 @@ pub const RELOAD_DEBOUNCE: Duration = Duration::from_millis(150);
 pub const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 const STATE_SAVE_EVERY: Duration = Duration::from_millis(300);
 const STATS_EVERY: Duration = Duration::from_secs(1);
+/// How the console line of a reload starts that did not load.
+pub const RELOAD_FAILED: &str = "The reload failed: ";
+/// How long the pages are counted after a `Request::Look`, so that the next one has numbers.
+const LOOK_KEPT: Duration = Duration::from_secs(60);
 /// The share of one processor that an instance may use over time, and the processor time that it
 /// may use at once before the share counts. The host measures the process of the space from
 /// outside and holds it back when it is over.
@@ -206,6 +210,13 @@ impl Common {
     }
 }
 
+/// The numbers of the pages of this space, while somebody counts them.
+fn pages_of(common: &Common, id: InstanceId) -> Option<crate::html_stats::HtmlStats> {
+    let mut html = common.html.stats()?;
+    html.pages.retain(|page| page.instance == id);
+    Some(html)
+}
+
 type Table = Arc<Mutex<HashMap<InstanceId, Handle>>>;
 
 pub fn spawn(options: HostOptions) -> Client {
@@ -273,35 +284,6 @@ pub fn spawn(options: HostOptions) -> Client {
             }
         });
     Client { tx, rx }
-}
-
-fn instance_of(request: &Request) -> Option<InstanceId> {
-    Some(match request {
-        Request::Open { instance, .. }
-        | Request::Consent { instance, .. }
-        | Request::Permissions { instance, .. }
-        | Request::Close { instance }
-        | Request::Reload { instance }
-        | Request::Action { instance, .. }
-        | Request::Input { instance, .. }
-        | Request::Canvas { instance, .. }
-        | Request::Layout { instance, .. }
-        | Request::Command { instance, .. }
-        | Request::Answer { instance, .. }
-        | Request::Picked { instance, .. }
-        | Request::Unpick { instance, .. }
-        | Request::Eval { instance, .. }
-        | Request::Call { instance, .. }
-        | Request::HtmlSize { instance, .. }
-        | Request::HtmlInput { instance, .. }
-        | Request::Nsh { instance, .. }
-        | Request::Inspect { instance }
-        | Request::Watch { instance, .. } => *instance,
-        Request::Theme { .. }
-        | Request::Rules
-        | Request::Work { .. }
-        | Request::CancelWork { .. } => return None,
-    })
 }
 
 fn route(common: &Arc<Common>, table: &Table, request: Request) {
@@ -378,7 +360,7 @@ fn route(common: &Arc<Common>, table: &Table, request: Request) {
         }
         _ => {}
     }
-    let Some(instance) = instance_of(&request) else {
+    let Some(instance) = request.instance() else {
         return;
     };
     let mut table_guard = table.lock().unwrap();
@@ -610,6 +592,12 @@ struct Instance {
     swap_by: Option<Instant>,
     /// The inspector waits for the answer of the worker.
     inspecting: bool,
+    /// So do these agents, each with its `ask`.
+    looking: Vec<u64>,
+    /// The last `Request::Look`, while the pages are counted for it.
+    looked: Option<Instant>,
+    /// The numbers of the last second, for a look. The rates in them need two moments.
+    measured: Stats,
     /// A panel shows the numbers: report each second, and with the counts of the heap.
     watch: (bool, bool),
     /// Processor time that the instance may still use, in seconds.
@@ -672,6 +660,9 @@ impl Instance {
             link_at: None,
             swap_by: None,
             inspecting: false,
+            looking: Vec::new(),
+            looked: None,
+            measured: Stats::default(),
             watch: (false, false),
             cpu_tokens: burst,
             cpu_at: now,
@@ -1144,13 +1135,14 @@ impl Instance {
             self.leave_home(Some(&slot.home));
             self.home = Some(slot.home.clone());
             self.current = Some(slot);
-            self.common.watch(self.id, self.watch.0);
+            self.common
+                .watch(self.id, self.watch.0 || self.looked.is_some());
         }
     }
 
     fn load_failed(&mut self, reason: String, reload: bool) {
         if self.current.is_some() && reload {
-            self.say(Level::Error, format!("The reload failed: {reason}"));
+            self.say(Level::Error, format!("{RELOAD_FAILED}{reason}"));
             self.say(
                 Level::System,
                 "The last version that loaded is still running.",
@@ -1364,11 +1356,30 @@ impl Instance {
                     slot.remote.inspect();
                     self.inspecting = true;
                 }
-                None => self.inspected(json!({})),
+                None => {
+                    self.inspecting = true;
+                    self.inspected(json!({}));
+                }
             },
+            Request::Look { ask, .. } => {
+                self.looking.push(ask);
+                let Some(slot) = &mut self.current else {
+                    self.inspected(json!({}));
+                    return true;
+                };
+                // With a panel open, the numbers of the last second are there.
+                if !self.watch.0 {
+                    slot.remote.report(false);
+                }
+                slot.remote.inspect();
+                self.looked = Some(Instant::now());
+                self.common.watch(self.id, true);
+            }
             Request::Watch { on, heap, .. } => {
                 self.watch = (on, on && heap);
-                self.common.watch(self.id, on && self.current.is_some());
+                let looked = self.looked.is_some();
+                self.common
+                    .watch(self.id, (on || looked) && self.current.is_some());
                 if let (true, Some(slot)) = (on, &mut self.current) {
                     slot.remote.report(heap);
                 }
@@ -1563,7 +1574,6 @@ impl Instance {
 
     /// Send everything about the instance to the inspector. `value` is the part of the runtime.
     fn inspected(&mut self, mut value: Value) {
-        self.inspecting = false;
         value["instance"] = json!({
             "id": self.id,
             "path": self.path,
@@ -1574,10 +1584,41 @@ impl Instance {
             "dataDir": self.home.as_ref().map(|h| &h.dir),
             "signer": self.home.as_ref().and_then(|h| h.signer.as_deref()),
         });
-        self.emit(Event::Inspect {
-            instance: self.id,
-            value,
-        });
+        let instance = self.id;
+        let looking = std::mem::take(&mut self.looking);
+        if !looking.is_empty() {
+            let mut value = value.clone();
+            if let Some(stats) = value.get_mut("stats") {
+                self.measure(stats);
+            }
+            for ask in looking {
+                let (value, ask) = (value.clone(), Some(ask));
+                self.emit(Event::Inspect {
+                    instance,
+                    value,
+                    ask,
+                });
+            }
+        }
+        if std::mem::take(&mut self.inspecting) {
+            self.emit(Event::Inspect {
+                instance,
+                value,
+                ask: None,
+            });
+        }
+    }
+
+    /// Put into the numbers of now what only the last second knows, and the pages.
+    fn measure(&self, stats: &mut Value) {
+        let last = &self.measured;
+        let longest = stats["longestUs"].as_u64().unwrap_or(0);
+        stats["longestUs"] = json!(longest.max(last.longest_us));
+        stats["host"]["cpuMs"] = json!(last.host.cpu_ms);
+        stats["host"]["cpuPercent"] = json!(last.host.cpu_percent);
+        stats["host"]["cpuLimit"] = json!(last.host.cpu_limit);
+        stats["host"]["pausedMs"] = json!(last.host.paused_ms);
+        stats["html"] = json!(pages_of(&self.common, self.id));
     }
 
     /// After the messages of a turn: the watch over the workers, the state of a load, the
@@ -1720,7 +1761,7 @@ impl Instance {
                 .fatal()
                 .map(str::to_string)
                 .filter(|_| slot.loading.is_none());
-            let inspected = match self.inspecting {
+            let inspected = match self.inspecting || !self.looking.is_empty() {
                 true => slot.remote.inspected(),
                 false => None,
             };
@@ -1749,6 +1790,10 @@ impl Instance {
         if self.saved_at.elapsed() >= STATE_SAVE_EVERY {
             self.save_state();
         }
+        if self.looked.is_some_and(|at| at.elapsed() > LOOK_KEPT) {
+            self.looked = None;
+            self.common.watch(self.id, self.watch.0 && self.current.is_some());
+        }
         if self.stats_at.elapsed() >= STATS_EVERY
             && let Some(slot) = &mut self.current
         {
@@ -1762,11 +1807,9 @@ impl Instance {
             if watched {
                 // The answer comes with the next report.
                 slot.remote.report(heap);
-                stats.html = self.common.html.stats().map(|mut html| {
-                    html.pages.retain(|page| page.instance == self.id);
-                    html
-                });
+                stats.html = pages_of(&self.common, self.id);
             }
+            self.measured = stats.clone();
             if watched || stats.events != self.stats_events {
                 self.stats_events = stats.events;
                 self.emit(Event::Stats {

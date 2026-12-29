@@ -24,6 +24,13 @@ struct Shop {
     setup: Setup,
 }
 
+fn setup() -> Setup {
+    Setup {
+        worker: common::worker(),
+        ..Setup::default()
+    }
+}
+
 fn shop() -> Shop {
     let dir = tempfile::tempdir().unwrap();
     let config = Config {
@@ -46,7 +53,7 @@ fn shop() -> Shop {
         _dir: dir,
         config,
         open: Vec::new(),
-        setup: Setup::default(),
+        setup: setup(),
     }
 }
 
@@ -463,6 +470,158 @@ fn a_check_says_every_problem_and_where_it_is() {
     assert!(package::check(&bundle).is_err());
 }
 
+/// A new space, with these files over the ones of the template.
+fn with(shop: &Shop, files: &[(&str, &str)]) -> String {
+    let (space, _) = shop.space(WorkOp::New {
+        name: "Checked".into(),
+        template: "a2ui".into(),
+        place: Place::Library,
+    });
+    common::write(Path::new(&space.path), files);
+    space.path
+}
+
+#[test]
+fn a_check_finds_each_error_and_a_part_of_the_logic() {
+    let shop = shop();
+    let main = "import { gone } from \"./b\";\nconst a = 1;\nconst a = 2;\nbreak;\n";
+    let path = with(
+        &shop,
+        &[
+            ("src/main.tsx", main),
+            ("src/b.ts", "export const gone = 1;\nconsle.log(gone);\n"),
+            // No module imports it.
+            ("src/later.ts", "export const x = ;\n"),
+            (
+                "tests/one.json",
+                "{\n  \"steps\": [\n    {\"wait\": 1},\n    {\"clik\": \"Add\"}\n  ]\n}\n",
+            ),
+            ("tests/two.json", "{\n  \"steps\": [,]\n}\n"),
+        ],
+    );
+    let report = shop.check(&path);
+    let found: Vec<_> = report.problems.iter().map(|p| (p.level, at(p))).collect();
+    use Severity::{Error, Warning};
+    for want in [
+        (Error, ("src/main.tsx", 3, 7)),
+        (Error, ("src/main.tsx", 4, 1)),
+        (Warning, ("src/main.tsx", 1, 10)),
+        (Warning, ("src/b.ts", 2, 1)),
+        (Warning, ("src/later.ts", 1, 18)),
+        (Error, ("tests/one.json", 4, 5)),
+    ] {
+        assert!(
+            found.contains(&want),
+            "{want:?} is not in {:#?}",
+            report.problems
+        );
+    }
+    let mut tests = report
+        .problems
+        .iter()
+        .filter(|p| p.file == "tests/two.json");
+    assert_eq!(tests.next().map(|p| p.line), Some(2));
+}
+
+/// What only the script engine refuses. It compiles in the worker and runs nothing.
+#[test]
+fn the_script_engine_compiles_each_module() {
+    let shop = shop();
+    let path = with(
+        &shop,
+        &[
+            (
+                "src/main.tsx",
+                "import \"./b\";\nthrow new Error(\"it ran\");\n",
+            ),
+            (
+                "src/b.ts",
+                "export const ok = 1;\n\nexport const r = /(?<a>x)(?<a>y)/;\n",
+            ),
+        ],
+    );
+    let report = shop.check(&path);
+    let [one] = &report.problems[..] else {
+        panic!("{report:#?}")
+    };
+    // The engine gives a pattern no place.
+    assert_eq!(
+        (one.level, one.file.as_str()),
+        (Severity::Error, "src/b.ts"),
+        "{one:?}"
+    );
+
+    let mark = "const mark = (c: unknown, _: unknown) => c;\ntype T = number;\n@mark class A {}\nconsole.log(A);\n";
+    write(
+        Path::new(&path),
+        &[("src/main.tsx", mark), ("src/b.ts", "")],
+    );
+    let report = shop.check(&path);
+    let one = report.problems.iter().find(|p| p.level == Severity::Error);
+    assert_eq!(one.map(at), Some(("src/main.tsx", 3, 1)), "{report:#?}");
+}
+
+#[test]
+fn a_text_is_checked_as_if_it_were_a_file() {
+    let shop = shop();
+    let path = with(&shop, &[]);
+    let check = |file: &str, text: &str| -> Result<Report, String> {
+        let op = WorkOp::CheckText {
+            path: path.clone(),
+            file: file.into(),
+            text: text.into(),
+        };
+        match shop.run(op)? {
+            WorkReply::Checked(report) => Ok(report),
+            other => panic!("{other:?}"),
+        }
+    };
+    let ok = check(
+        "src/new.ts",
+        "import { state } from \"kubiq\";\nexport const n = state.get(\"n\");\n",
+    );
+    assert_eq!(ok.unwrap().problems, []);
+    let bad = check(
+        "src/new.ts",
+        "import { x } from \"./none\";\nx();\nnone();\n",
+    )
+    .unwrap();
+    let found: Vec<_> = bad.problems.iter().map(|p| (p.level, p.line)).collect();
+    assert_eq!(
+        found,
+        [(Severity::Error, 1), (Severity::Warning, 3)],
+        "{bad:#?}"
+    );
+    assert_eq!(
+        check("space.toml", "manifest = 1\n[space\n")
+            .unwrap()
+            .errors(),
+        1
+    );
+    assert_eq!(
+        check("tests/a.json", "{\"steps\": [{\"no\": 1}]}")
+            .unwrap()
+            .errors(),
+        1
+    );
+    assert!(check("../out.ts", "1").is_err());
+    assert!(check("src/a.css", "a {}").is_err());
+    assert!(!Path::new(&path).join("src/new.ts").exists());
+}
+
+/// A deep source fills the stack of a normal thread.
+#[test]
+fn a_deep_source_does_not_end_the_host() {
+    let shop = shop();
+    let deep = format!(
+        "export const a = {}1{};\n",
+        "(".repeat(20_000),
+        ")".repeat(20_000)
+    );
+    let path = with(&shop, &[("src/main.tsx", &deep)]);
+    shop.check(&path);
+}
+
 #[test]
 fn a_check_of_the_manifest_has_places() {
     let shop = shop();
@@ -515,14 +674,17 @@ fn the_showcases_pass() {
         _dir: dir,
         config,
         open: Vec::new(),
-        setup: Setup::default(),
+        setup: setup(),
     };
     let listed = shop.list();
     assert!(listed.len() >= 8);
     for one in listed {
         let bundle = kubiq_spaces::bundle::Bundle::open(Path::new(&one.path)).unwrap();
         let agreed = package::check(&bundle).is_ok();
-        assert_eq!(shop.check(&one.path).errors() == 0, agreed, "{}", one.path);
+        let report = shop.check(&one.path);
+        assert_eq!(report.errors() == 0, agreed, "{}", one.path);
+        // Authors copy from them, so the check finds nothing at all.
+        assert_eq!(report.problems, [], "{}", one.path);
     }
 }
 

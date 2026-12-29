@@ -364,52 +364,90 @@ pub fn survey(bundle: &Bundle, manifest: &Manifest, line: &Line) -> (Graph, Vec<
                 continue;
             }
         };
-        let loaded = match compiled(&name, source.clone()) {
-            Ok(loaded) => loaded,
-            Err(fault) => {
-                faults.push(fault);
-                continue;
-            }
-        };
-        for (module, used) in transpile::names_of(&name, &loaded.code) {
-            let Some(exports) = line.exports().get(&module) else {
-                continue;
-            };
-            let place = || transpile::place_of(&name, &source, &module, Some(&used));
-            match exports.get(&used) {
-                Some(None) => {}
-                Some(Some(why)) => {
-                    graph.deprecated.push(format!(
-                        "`{name}` imports `{used}` from `{module}`, which is deprecated {why}"
-                    ));
-                    let (line, col) = place().unwrap_or_default();
-                    graph.deprecated_at.push((name.clone(), line, col));
-                }
-                None => {
-                    let text = format!(
-                        "`{name}` imports `{used}` from `{module}`. API {} has no such export.",
-                        line.version
-                    );
-                    faults.push(Fault::of(&name, place(), text));
-                }
-            }
-        }
-        let mut deps = Vec::new();
-        for spec in &loaded.imports {
-            match resolve(bundle, manifest, line, &name, spec) {
-                Ok(dep) => {
-                    deps.push(dep.clone());
-                    todo.push(dep);
-                }
-                Err(text) => {
-                    let place = transpile::place_of(&name, &source, spec, None);
-                    faults.push(Fault::of(&name, place, text));
-                }
-            }
-        }
+        let deps = examine(
+            bundle,
+            manifest,
+            line,
+            &name,
+            source,
+            &mut graph,
+            &mut faults,
+        );
+        todo.extend(deps.iter().cloned());
         graph.modules.insert(name, deps);
     }
     (graph, faults)
+}
+
+/// Compile the module `name` from this text, and look where each of its imports leads. The answer has
+/// the modules that it imports.
+pub fn examine(
+    bundle: &Bundle,
+    manifest: &Manifest,
+    line: &Line,
+    name: &str,
+    source: String,
+    graph: &mut Graph,
+    faults: &mut Vec<Fault>,
+) -> Vec<String> {
+    let loaded = match compiled(name, source.clone()) {
+        Ok(loaded) => loaded,
+        Err(fault) => {
+            faults.push(fault);
+            return Vec::new();
+        }
+    };
+    for (module, used) in transpile::names_of(name, &loaded.code) {
+        let Some(exports) = line.exports().get(&module) else {
+            continue;
+        };
+        let place = || transpile::place_of(name, &source, &module, Some(&used));
+        match exports.get(&used) {
+            Some(None) => {}
+            Some(Some(why)) => {
+                graph.deprecated.push(format!(
+                    "`{name}` imports `{used}` from `{module}`, which is deprecated {why}"
+                ));
+                let (line, col) = place().unwrap_or_default();
+                graph.deprecated_at.push((name.to_string(), line, col));
+            }
+            None => {
+                let text = format!(
+                    "`{name}` imports `{used}` from `{module}`. API {} has no such export.",
+                    line.version
+                );
+                faults.push(Fault::of(name, place(), text));
+            }
+        }
+    }
+    let mut deps = Vec::new();
+    for spec in &loaded.imports {
+        match resolve(bundle, manifest, line, name, spec) {
+            Ok(dep) => deps.push(dep),
+            Err(text) => {
+                let place = transpile::place_of(name, &source, spec, None);
+                faults.push(Fault::of(name, place, text));
+            }
+        }
+    }
+    deps
+}
+
+/// The stack for work on the sources of a space in the host.
+const DEEP_STACK: usize = 256 << 20;
+
+/// Do `work` on a thread with a deep stack. The parser and what walks its tree go one call deeper for
+/// each level of the source, and a full stack ends the process.
+pub fn deep<T: Send>(work: impl FnOnce() -> T + Send) -> std::io::Result<T> {
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new()
+            .name("spaces-check".into())
+            .stack_size(DEEP_STACK)
+            .spawn_scoped(scope, work)?;
+        Ok(thread
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+    })
 }
 
 #[cfg(test)]

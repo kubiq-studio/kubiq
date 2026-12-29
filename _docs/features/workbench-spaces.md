@@ -7,7 +7,7 @@ summary: Spaces, the small TypeScript applications that run inside Kubiq — the
 read_when: you are changing how a space runs, what it may do, the Spaces mode, how a space is edited or published, the settings of spaces, the manifest editor, the space API, a space test or the `kubiq-spaces` tools
 updated: 2026-12-29
 verified: 2026-12-29
-code_anchors: [crates/kubiq-spaces/src/lib.rs, crates/kubiq-spaces/src/host.rs, crates/kubiq-spaces/src/nsh.rs, crates/kubiq/src/ui/spaces/nsh.rs, crates/kubiq-spaces/src/scopes.rs, crates/kubiq-spaces/src/testing.rs, crates/kubiq-spaces/src/work.rs, crates/kubiq-spaces/src/workshop.rs, crates/kubiq-spaces/src/manifest_edit.rs, crates/kubiq-spaces/src/assets.rs, crates/kubiq-proto/src/spaces.rs, crates/kubiq-host/src/spaces/mod.rs, crates/kubiq-host/src/spaces/bench.rs, crates/kubiq-host/src/mcp/spaces.rs, crates/kubiq-host/src/mcp/space_channel.rs, crates/kubiq-host/src/mcp/format.rs, crates/kubiq-host/src/spaces/talk.rs, crates/kubiq-host/src/spaces/listen.rs, crates/kubiq-spaces/src/channel.rs, crates/kubiq/src/app/spaces.rs, crates/kubiq/src/app/space_picture.rs, crates/kubiq/src/ui/spaces/places.rs, crates/kubiq/src/ui/spaces/hub.rs, crates/kubiq/src/ui/spaces/code.rs, crates/kubiq/src/ui/spaces/docks.rs, crates/kubiq/src/ui/spaces/settings.rs, crates/kubiq/src/ui/spaces/manifest.rs, crates/kubiq-spaces/src/picks.rs, crates/kubiq-spaces/src/connections.rs, crates/kubiq-spaces/src/secrets.rs, crates/kubiq-spaces/src/shell.rs, crates/kubiq-spaces/src/tools.rs, crates/kubiq-spaces/src/agent_runs.rs, crates/kubiq-spaces/src/grants.rs, crates/kubiq-host/src/spaces/connections.rs, crates/kubiq-host/src/spaces/secrets.rs, crates/kubiq-host/src/spaces/tools.rs, crates/kubiq-host/src/spaces/agent_runs.rs, crates/kubiq/src/ui/spaces/pick.rs, crates/kubiq/src/ui/spaces/setup.rs, crates/kubiq/src/ui/spaces/step.rs, crates/kubiq-spaces/src/dialogs.rs, crates/kubiq-spaces/src/instances.rs, crates/kubiq-host/src/spaces/instances.rs, crates/kubiq-host/src/mcp/space_user.rs, crates/kubiq-host/src/mcp/sql/space.rs, crates/kubiq-host/src/mcp/store/space.rs, crates/kubiq-host/src/mcp/browser/space.rs, crates/kubiq/src/app/browser/space.rs, crates/kubiq-spaces/src/oidc.rs, crates/kubiq-spaces/src/editor.rs, crates/kubiq/src/ui/spaces/view.rs, crates/kubiq/src/ui/spaces/surface.rs]
+code_anchors: [crates/kubiq-spaces/src/lib.rs, crates/kubiq-spaces/src/host.rs, crates/kubiq-spaces/src/nsh.rs, crates/kubiq/src/ui/spaces/nsh.rs, crates/kubiq-spaces/src/scopes.rs, crates/kubiq-spaces/src/testing.rs, crates/kubiq-spaces/src/work.rs, crates/kubiq-spaces/src/workshop.rs, crates/kubiq-spaces/src/check.rs, crates/kubiq-spaces/src/runtime/lint.rs, crates/kubiq-spaces/src/runtime/compile.rs, crates/kubiq-host/src/spaces/trace.rs, crates/kubiq-spaces/src/manifest_edit.rs, crates/kubiq-spaces/src/assets.rs, crates/kubiq-proto/src/spaces.rs, crates/kubiq-host/src/spaces/mod.rs, crates/kubiq-host/src/spaces/bench.rs, crates/kubiq-host/src/mcp/spaces.rs, crates/kubiq-host/src/mcp/space_channel.rs, crates/kubiq-host/src/mcp/format.rs, crates/kubiq-host/src/spaces/talk.rs, crates/kubiq-host/src/spaces/listen.rs, crates/kubiq-spaces/src/channel.rs, crates/kubiq/src/app/spaces.rs, crates/kubiq/src/app/space_picture.rs, crates/kubiq/src/ui/spaces/places.rs, crates/kubiq/src/ui/spaces/hub.rs, crates/kubiq/src/ui/spaces/code.rs, crates/kubiq/src/ui/spaces/docks.rs, crates/kubiq/src/ui/spaces/settings.rs, crates/kubiq/src/ui/spaces/manifest.rs, crates/kubiq-spaces/src/picks.rs, crates/kubiq-spaces/src/connections.rs, crates/kubiq-spaces/src/secrets.rs, crates/kubiq-spaces/src/shell.rs, crates/kubiq-spaces/src/tools.rs, crates/kubiq-spaces/src/agent_runs.rs, crates/kubiq-spaces/src/grants.rs, crates/kubiq-host/src/spaces/connections.rs, crates/kubiq-host/src/spaces/secrets.rs, crates/kubiq-host/src/spaces/tools.rs, crates/kubiq-host/src/spaces/agent_runs.rs, crates/kubiq/src/ui/spaces/pick.rs, crates/kubiq/src/ui/spaces/setup.rs, crates/kubiq/src/ui/spaces/step.rs, crates/kubiq-spaces/src/dialogs.rs, crates/kubiq-spaces/src/instances.rs, crates/kubiq-host/src/spaces/instances.rs, crates/kubiq-host/src/mcp/space_user.rs, crates/kubiq-host/src/mcp/sql/space.rs, crates/kubiq-host/src/mcp/store/space.rs, crates/kubiq-host/src/mcp/browser/space.rs, crates/kubiq/src/app/browser/space.rs, crates/kubiq-spaces/src/oidc.rs, crates/kubiq-spaces/src/editor.rs, crates/kubiq/src/ui/spaces/view.rs, crates/kubiq/src/ui/spaces/surface.rs]
 depends_on: [tech-transport, tech-architecture, feat-workbench]
 review_cycle: monthly
 ---
@@ -294,18 +294,30 @@ the file at its line. The space under test is the one that the user uses, so eac
 ### The agent
 
 The MCP server `kubiq-spaces` gives an agent the guide, the types and the examples (`space_docs`), and the
-loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `space_screenshot`,
-`space_state`, `space_logs`, `space_act`, `space_eval`, `space_stop`, `space_pin_libs`, `space_pack`,
-`space_list`. The agent and the user look at the same running space. Four more tools are for the functions and
+loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `space_restart`,
+`space_screenshot`, `space_state`, `space_logs`, `space_devtools`, `space_act`, `space_eval`, `space_stop`,
+`space_pin_libs`, `space_pack`, `space_list`. The agent and the user look at the same running space. Four more tools are for the functions and
 events of a space that runs ([below](#an-agent-and-a-space-that-runs)).
 
+- **`space_check` finds the errors without a run** (`D343`): every syntax error, an import that leads nowhere, a
+  module that the script engine does not compile, an assignment to a constant or an import, and a test file with
+  an unknown step. It warns about a name that is not declared, about what nothing uses and about code that never
+  runs. An error stops a publish, and a warning does not. A script that no module imports gives warnings alone,
+  unless the space has `[ui] nsh = true`. With `file` and `text` it checks a text before the agent writes it.
+  Types are not checked. The Checks tool, `spaces-cli check` and a publish use the same check.
+- **`space_test` checks first**, and runs no test when the check has an error outside `tests/`. A failed case has
+  the number of the step, the reason, the error lines of the console and the texts on the surfaces.
+- **`space_restart` starts a running space again** and gives the console lines since then. When the new version
+  does not load, the one of before still runs. The saved state stays.
+- **`space_devtools` gives the messages, the numbers, the runtime and the errors.** No tab of the window
+  changes. What the user selected, answered, copied or typed into a page has its kind and its size alone.
 - **`space_screenshot` gives a picture of the space, or of one panel or surface.** The space and the view come
   to the front first. The picture holds the space alone, because the rest of the window can show another
   project. There is no picture while a card, a dialog or a menu covers the window, while the user looks at
   another project, or while the window capture is off in the settings. A build on GPUI Fast gives no
   picture (`G684`). The text of the answer names each part
   that is blank, as a live page is.
-- **`space_run` starts a space that runs again**, and `space_stop` closes it with its tab.
+- **`space_run` starts a space, also one that runs**, and `space_stop` closes it with its tab.
 - **`space_logs` reads the console** from a cursor, so an agent gets each line one time. It says how many lines
   are gone and why the space stopped. The console of a closed space stays until its window closes.
 - **`space_eval` runs code and answers its value.** It works only in a space of the project of the agent, whose
@@ -416,6 +428,13 @@ four tools of `kubiq-spaces` (`D339`):
   tool, for 15 s at most. `app/space_picture.rs` draws the window and cuts the space out of the same frame.
   `ui/spaces/places.rs` has the box of each surface from that draw. `kit::overlay::raise()` counts what covers
   the window. The capture of the operating system is no fallback, because it sees other windows.
+- **The check.** `check.rs` puts the parts together, for a space or for one text. `runtime/lint.rs` has the rules
+  over the semantic model of oxc, and `GLOBALS`, the names of the runtime. `runtime/compile.rs` compiles each
+  module in QuickJS and runs none. That is a locked worker with `Boot::compile`. `loader::deep()` gives the
+  parser a deep stack.
+- **The developer tools of an agent.** `spaces/trace.rs` keeps the last 200 messages of each space, and 256 KiB
+  of them at most. `Request::Look` asks for the runtime and the numbers, and `Event::Inspect` with an `ask` goes to
+  the tool alone. A look counts the pages for the next 60 s.
 - **An answer of an eval.** `Request::Eval` carries `ask`, and `Event::Evaluated` gives it back with the value
   or the error. It goes to the tool that asked and not to the window.
 - **The functions and events for agents.** `mcp/space_channel.rs` has the tools and `mcp/format.rs` the formats.
@@ -460,6 +479,7 @@ four tools of `kubiq-spaces` (`D339`):
 | A view does not compile, or the user refused `ui:nsh` | `ui.nsh` throws. The program can open a form |
 | An NSH view fails when it starts, or its program stops | The view ends and its surface shows a note. The Console has the reason |
 | An NSH view sends too much | A call rejects. Other messages are lost, and the Console says so once |
+| The process of the compiler does not start | The check says so in a warning, and gives the rest |
 | The window gives no picture for an agent | The tool answers the reason, and what the user can do |
 | The code of an eval gives no answer in 10 s | The tool says so. What the code started can still run |
 | A function for agents fails, or gives no answer in time | The tool gives the error, or says so. What the function started can still run |
@@ -469,7 +489,7 @@ four tools of `kubiq-spaces` (`D339`):
 ## Related docs
 
 - [Transport contract](../tech/transport-contract.md) — the message rows
-- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314`, `D317` to `D323`, `D337` to `D339`, `D341`
+- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314`, `D317` to `D323`, `D337` to `D339`, `D341`, `D343`
 - [Workbench](./workbench.md) — the modes and the panels
 
 ## Next steps

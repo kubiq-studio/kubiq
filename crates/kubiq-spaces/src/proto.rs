@@ -153,6 +153,13 @@ pub enum Request {
     Inspect {
         instance: InstanceId,
     },
+    /// The same for an agent, answered with an `Event::Inspect` that has this `ask`. It changes
+    /// nothing that a window watches. The numbers of the pages come with a second look, because
+    /// nobody counts them before the first one.
+    Look {
+        instance: InstanceId,
+        ask: u64,
+    },
     /// Report `Event::Stats` each second from now on, also when nothing happened, and with the
     /// counts of the heap when `heap` is set. A panel that shows the numbers sends it while it is
     /// open, and sends it with both off when it closes.
@@ -325,6 +332,9 @@ pub enum Event {
     Inspect {
         instance: InstanceId,
         value: Value,
+        /// The `ask` of a `Request::Look`. A window has no such answer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ask: Option<u64>,
     },
     /// The answer to a `Request::Eval` with an `ask`: the value as the console writes it, or the
     /// error. A promise answers when it settles.
@@ -395,6 +405,7 @@ impl Request {
             | Request::HtmlInput { instance, .. }
             | Request::Nsh { instance, .. }
             | Request::Inspect { instance, .. }
+            | Request::Look { instance, .. }
             | Request::Watch { instance, .. } => *instance = id,
             Request::Rules
             | Request::Theme { .. }
@@ -403,15 +414,35 @@ impl Request {
         }
     }
 
-    /// The instance of the requests that change what an interface holds of a space.
-    pub fn told(&self) -> Option<InstanceId> {
-        match self {
-            Request::Permissions { instance, .. }
+    /// The space that it is about.
+    pub fn instance(&self) -> Option<InstanceId> {
+        Some(match self {
+            Request::Open { instance, .. }
+            | Request::Consent { instance, .. }
+            | Request::Permissions { instance, .. }
+            | Request::Close { instance }
+            | Request::Reload { instance }
+            | Request::Action { instance, .. }
             | Request::Input { instance, .. }
+            | Request::Canvas { instance, .. }
+            | Request::Layout { instance, .. }
+            | Request::Command { instance, .. }
             | Request::Answer { instance, .. }
-            | Request::Picked { instance, .. } => Some(*instance),
-            _ => None,
-        }
+            | Request::Picked { instance, .. }
+            | Request::Unpick { instance, .. }
+            | Request::Eval { instance, .. }
+            | Request::Call { instance, .. }
+            | Request::HtmlSize { instance, .. }
+            | Request::HtmlInput { instance, .. }
+            | Request::Nsh { instance, .. }
+            | Request::Inspect { instance }
+            | Request::Look { instance, .. }
+            | Request::Watch { instance, .. } => *instance,
+            Request::Theme { .. }
+            | Request::Rules
+            | Request::Work { .. }
+            | Request::CancelWork { .. } => return None,
+        })
     }
 
     /// The name of the variant, for a log that must not have what is in it.
@@ -438,6 +469,7 @@ impl Request {
             Request::HtmlInput { .. } => "HtmlInput",
             Request::Nsh { .. } => "Nsh",
             Request::Inspect { .. } => "Inspect",
+            Request::Look { .. } => "Look",
             Request::Watch { .. } => "Watch",
             Request::Work { .. } => "Work",
             Request::CancelWork { .. } => "CancelWork",

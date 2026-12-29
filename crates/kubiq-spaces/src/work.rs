@@ -82,6 +82,12 @@ pub enum WorkOp {
     Check {
         path: String,
     },
+    /// The same for one file, as if it had this text. `file` is there or not, and nothing is written.
+    CheckText {
+        path: String,
+        file: String,
+        text: String,
+    },
     /// Write the package of a folder into the registry with no signature, and put it on the list.
     Pack {
         path: String,
@@ -353,6 +359,15 @@ pub struct TestCase {
     pub failures: Vec<String>,
     /// The console of the run.
     pub console: Vec<String>,
+    /// The step that failed, from 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<usize>,
+    /// The error lines of the console, with their places.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<String>,
+    /// The first texts that the surfaces had when the step failed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shown: Vec<String>,
 }
 
 #[cfg(test)]

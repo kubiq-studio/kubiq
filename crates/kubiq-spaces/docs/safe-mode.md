@@ -28,6 +28,9 @@ QuickJS, the SDK and the TypeScript compiler run in one worker process for each 
 there only write frames to a pipe. The host checks each frame as data from an attacker. A fault in
 the engine gives an attacker the worker, not the host.
 
+The check of a space compiles its modules in QuickJS too, in a worker of its own with the same lock
+(`src/runtime/compile.rs`). It runs none of them. The answer to the host is a short text and a place for each file.
+
 ## Guarantees
 
 ### Runtime
@@ -265,7 +268,7 @@ On each system it can do all that the grants of its space allow.
 | 25 | Low | A renewal of a token can make a call of a connection last longer than its time limit |
 | 6 | Low | A child in a new session outlives the timeout of its program |
 | 16 | Low | A controlled worker can still attack the kernel through an allowed call |
-| 17 | Low | `check` and `pack` run the compiler in the process that calls them |
+| 17 | Low | `check` and `pack` run the TypeScript compiler in the process that calls them |
 | 10 | Low | Other systems than Linux check a path and then open it, so a changed folder can move the call |
 | 13 | Low | A program runs in the project folder, and its row does not name it |
 | 14 | Low | A child of a program can outlive a killed host |

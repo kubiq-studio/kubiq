@@ -2,7 +2,7 @@
 
 import { ui, layout, commands, state, fs, type A2uiSurface } from "kubiq";
 import * as catalog from "kubiq/a2ui";
-import { Badge, Button, Cell, Code, Column, Grid, IconButton, Log, Panel, Row, Scroll, Spacer, Text, Toolbar, Tree } from "kubiq/a2ui";
+import { Badge, Button, Cell, Code, Column, Grid, IconButton, Log, Panel, Scroll, Spacer, Text, Toolbar, Tree } from "kubiq/a2ui";
 import type { Example, Group, MakeGroup, Tools } from "./example";
 import { pretty, sourceOf } from "./source";
 import { layoutGroup } from "./groups/layout";

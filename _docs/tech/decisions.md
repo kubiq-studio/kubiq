@@ -7928,6 +7928,28 @@ was one more place to look for an agent.
 **Cost:** the system project has no other view, so the explorer cannot say before the first click whether an
 agent of an earlier run comes back.
 
+### D343 — The check of a space finds errors of logic, and its compile in QuickJS runs in a locked worker
+
+- **One check for all.** `kubiq_spaces::check` serves the Checks tool, `spaces-cli check`, a publish and
+  `space_check`.
+- **The rules over the logic are few**, and read the semantic model of oxc. A rule stays out when a good space
+  can break it. So a promise that nobody waits for is no finding, because many calls are made that way.
+- **What fails for certain is an error.** The rest is a warning, and never stops a publish.
+- **QuickJS compiles each module in a worker** with the lock of a space, and runs none. The host reads the answer
+  as data from an attacker.
+- **An agent reads the developer tools from the host.** A ring of messages and `Request::Look` give them. No
+  question goes to the window, so no tab of the user changes.
+
+**Why:** an agent fixes what it can read. One error for each call costs one turn for each error.
+
+**Rejected:** `oxc_linter`, because it is large and most of its rules are about style. The compile in the host,
+because a fault of QuickJS would then be in the host (`D312`). A `clear_state` for `space_restart`, because the
+state belongs to all that run from one source, and `space_eval` with `state.clear()` does it in a space of the
+project.
+
+**Cost:** each check starts a process. The list of the globals is in Rust, and a test compares it with the
+runtime.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

@@ -6,6 +6,8 @@
 //! **step** with a deadline. The interrupt handler stops a step that passes it, and the drain of
 //! promise jobs checks it too.
 
+pub mod compile;
+pub mod lint;
 pub mod loader;
 pub mod transpile;
 
@@ -250,6 +252,8 @@ pub struct Boot {
     /// The version of the frames that the host speaks.
     #[serde(default)]
     pub wire: u64,
+    /// The worker compiles files and runs none ([`compile`]).
+    pub compile: bool,
 }
 
 /// The number of a console level on the pipe.

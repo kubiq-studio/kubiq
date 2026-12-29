@@ -14,16 +14,14 @@ use semver::Version;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::api;
 use crate::bundle::{self, Bundle};
+use crate::check;
 use crate::grants::{self, sha256_hex};
 use crate::manifest::{self, Manifest};
-use crate::manifest_edit::{self, key_place};
+use crate::manifest_edit;
 use crate::package::{self, EXTENSION, MAX_ENTRIES, MAX_FILE, MAX_TOTAL};
 use crate::paths;
-use crate::permissions::Risk;
-use crate::proto::{Event, Source};
-use crate::runtime::loader;
+use crate::proto::Event;
 use crate::signing::SecretKey;
 use crate::template;
 use crate::testing::Setup;
@@ -342,7 +340,13 @@ impl Shop<'_> {
                         .map_err(anyhow::Error::msg)?,
                 )
             }
-            WorkOp::Check { path } => WorkReply::Checked(check(&self.find(&path)?.root)),
+            WorkOp::Check { path } => {
+                WorkReply::Checked(check::space(&self.find(&path)?.root, &self.setup.worker))
+            }
+            WorkOp::CheckText { path, file, text } => {
+                let root = self.find(&path)?.root;
+                WorkReply::Checked(check::text(&root, &self.setup.worker, &file, &text)?)
+            }
             WorkOp::Pack { path } => self.pack(&path)?,
             WorkOp::Next { path } => self.next(&path)?,
             WorkOp::Publish {
@@ -753,7 +757,7 @@ impl Shop<'_> {
         if watch.cancelled() {
             return Ok(WorkReply::Cancelled);
         }
-        let problems = check(&from.root).errors();
+        let problems = check::space(&from.root, &self.setup.worker).errors();
         if problems > 0 {
             refuse!("The check found {problems} errors.");
         }
@@ -1003,6 +1007,21 @@ fn files(known: &Known) -> Result2<WorkReply> {
     Ok(WorkReply::Files(out))
 }
 
+/// The paths of the files of a space, as a package has them.
+pub(crate) fn paths_of(bundle: &Bundle) -> Vec<String> {
+    let mut out = Files {
+        kind: Kind::Package,
+        editable: false,
+        entry: None,
+        files: Vec::new(),
+        more: false,
+    };
+    // What the walk found before an error still counts.
+    let _ = walk(bundle, "", &mut out);
+    let files = out.files.into_iter().filter(|f| !f.dir);
+    files.map(|f| f.path).collect()
+}
+
 fn walk(bundle: &Bundle, folder: &str, out: &mut Files) -> Result2<()> {
     let mut entries = bundle.list(folder)?;
     entries.sort_by_key(|e| (!e.dir, e.name.to_lowercase()));
@@ -1053,7 +1072,7 @@ fn walk(bundle: &Bundle, folder: &str, out: &mut Files) -> Result2<()> {
 }
 
 /// The plain path of a file of a space. A name that is in no package is none of its files.
-fn plain(file: &str) -> Result2<String> {
+pub(crate) fn plain(file: &str) -> Result2<String> {
     match paths::normalize(file) {
         Some(p) if p.is_empty() => refuse!("Give the file a name."),
         Some(p) if p.split('/').any(bundle::ignored) => {
@@ -1197,102 +1216,6 @@ fn pin(known: &Known) -> Result2<String> {
             .map_err(anyhow::Error::msg)?;
     }
     write(known, manifest::FILE, &text, Some(&hash))
-}
-
-/// What `package::check` does, but it goes on after an error, and it gives places.
-fn check(root: &Path) -> Report {
-    let mut report = Report::default();
-    let bundle = match Bundle::open(root) {
-        Ok(bundle) => bundle,
-        Err(e) => {
-            let text = format!("{e:#}");
-            report.problems = vec![manifest_edit::problem(&text, None, Severity::Error)];
-            return report;
-        }
-    };
-    let text = match bundle.read_text(manifest::FILE) {
-        Ok(text) => text,
-        Err(e) => {
-            let text = format!("Cannot read {}: {e}", manifest::FILE);
-            report.problems = vec![manifest_edit::problem(&text, None, Severity::Error)];
-            return report;
-        }
-    };
-    let manifest = match Manifest::parse(&text) {
-        Ok(manifest) => manifest,
-        Err(why) => {
-            report.problems = manifest_edit::problems(&text, &why);
-            return report;
-        }
-    };
-    let mut say = |level, key: &str, words: &str| {
-        let problem = manifest_edit::problem(words, key_place(&text, key), level);
-        report.problems.push(problem);
-    };
-    let line = match api::pick(api::lines(), manifest.space.api.as_deref()) {
-        Ok(line) => line,
-        Err(why) => {
-            say(Severity::Error, "space.api", &why);
-            return report;
-        }
-    };
-    if manifest.space.api.is_none() {
-        say(Severity::Warning, "space", &api::missing(line));
-    }
-    let (graph, faults) = loader::survey(&bundle, &manifest, line);
-    for (name, lib) in &manifest.libs {
-        let key = format!("libs.{name}");
-        let path = paths::normalize(&lib.path).unwrap_or_default();
-        // A library that a module imports was read above.
-        if faults.iter().any(|f| f.file == path) {
-            continue;
-        }
-        if let Err(e) = loader::load(&bundle, &manifest, line, &path) {
-            say(Severity::Error, &key, &format!("{key}: {e}"));
-        } else if lib.sha256.is_none() && bundle.source() == Source::Folder {
-            let words = manifest_edit::unpinned(&key);
-            say(Severity::Warning, &key, &words);
-        }
-    }
-    report.problems.extend(faults.into_iter().map(|f| {
-        // The entry is a key of the manifest.
-        let entry = f.file == manifest::FILE && f.line == 0;
-        let at = entry.then(|| key_place(&text, "space.entry")).flatten();
-        let (line, col) = at.unwrap_or((f.line, f.col));
-        Problem {
-            level: Severity::Error,
-            file: f.file,
-            line,
-            col,
-            text: f.text,
-        }
-    }));
-    let places = graph.deprecated_at.iter();
-    let deprecated = places.zip(&graph.deprecated);
-    report
-        .problems
-        .extend(deprecated.map(|((file, line, col), text)| Problem {
-            level: Severity::Warning,
-            file: file.clone(),
-            line: *line,
-            col: *col,
-            text: text.clone(),
-        }));
-    report.problems.sort_by(|a, b| {
-        let key = |p: &Problem| (p.level == Severity::Warning, p.file.clone(), p.line);
-        key(a).cmp(&key(b))
-    });
-    report.api = Some(line.version.to_string());
-    report.modules = graph.modules.len();
-    let asks = grants::asks(&manifest, &grants::Asker::default());
-    report.permissions = asks
-        .into_iter()
-        .map(|row| match row.risk {
-            Risk::High => format!("{} (high risk)", row.text),
-            _ => row.text,
-        })
-        .collect();
-    report
 }
 
 #[cfg(test)]

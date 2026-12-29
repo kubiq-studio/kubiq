@@ -148,6 +148,9 @@ pub fn serve(
                 return;
             }
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if boot.compile {
+                    return crate::runtime::compile::serve(&port, &inbox);
+                }
                 run(boot, sdk, port, inbox, &gone)
             }));
             match ran {
@@ -270,7 +273,10 @@ fn run(
                     let text = serde_json::to_string(&stats).unwrap_or_default();
                     post(&writer, &ToHost::Report { text });
                 }
-                ToWorker::Init { .. } | ToWorker::Reply { .. } | ToWorker::Paused { .. } => {}
+                ToWorker::Init { .. }
+                | ToWorker::Reply { .. }
+                | ToWorker::Paused { .. }
+                | ToWorker::Compile { .. } => {}
             }
             if vm.fatal().is_some() {
                 break;

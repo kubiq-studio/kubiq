@@ -267,6 +267,7 @@ impl Remote {
             state: options.state.lock().unwrap().values.clone(),
             lock: options.mode.locks(),
             wire: wire::VERSION,
+            compile: false,
         };
         // The SDK is compiled once in the host, from its own files, and each worker gets the
         // result. So a worker starts without that work, and a test can give a line of its own.
@@ -762,6 +763,8 @@ impl Remote {
                 };
                 self.stage(event, bytes);
             }
+            // Only a worker that compiles has this answer.
+            ToHost::Compiled { .. } => {}
             ToHost::Report { text } => {
                 if text.len() <= REPORT_CAP
                     && let Ok(mut report) = serde_json::from_str::<WorkerStats>(&text)
