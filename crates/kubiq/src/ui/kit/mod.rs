@@ -71,6 +71,10 @@ pub use files::{
     file_row, filter_bar, kind_icon, row_font, row_height, row_indent, twisty, view_switch,
 };
 pub use icons::KubiqIcon;
+
+/// The Kubiq agent, on each surface that shows it (`D345`): the one-colour mark of Kubiq.
+pub const KUBIQ_AGENT_ICON: KubiqIcon = KubiqIcon::TitlebarAbout;
+
 pub use menu::{
     Checklist, ChecklistRow, ContextItem, MultiPicker, Picker, PickerStyle, context_menu, context_panel, multi_label,
     multi_order,

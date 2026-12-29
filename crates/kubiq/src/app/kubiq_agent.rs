@@ -1,5 +1,6 @@
-//! The Kubiq agent: one agent over every open project (`D329`). Its chat is a side panel of the
-//! Dashboard, and a column or a chat tab of the modes that show agents (`D342`).
+//! The Kubiq agent: one agent over every open project (`D329`). Its chat is a side panel that the
+//! rail opens in the mode on screen (`D345`), and a column or a chat tab of the modes that show
+//! agents (`D342`).
 //!
 //! It is an ordinary conversation of the **system project**, which the host makes at the first use
 //! and which no list shows. The first chat tab of that project holds it, so a restart brings it back
@@ -61,9 +62,27 @@ impl AppState {
         }
     }
 
-    /// Whether the side panel of the Dashboard is where this conversation is read.
+    /// Whether the side panel of the agent is where this conversation is read.
     pub fn in_kubiq_panel(&self, agent: AgentId, cx: &App) -> bool {
-        self.workbench.rail_mode == RailMode::CONTROL && self.kubiq_agent(cx) == Some(agent)
+        self.kubiq_agent(cx) == Some(agent) && self.holds_kind(&PanelKind::KubiqAgent, cx)
+    }
+
+    /// Whether that panel is on screen now.
+    pub fn kubiq_panel_shown(&self, cx: &App) -> bool {
+        self.panels
+            .get(&PanelKind::KubiqAgent)
+            .is_some_and(|panel| dock::on_screen(&self.dock, panel, cx))
+    }
+
+    /// The rail's entry: open the panel in the mode on screen, or close it there.
+    pub fn toggle_kubiq_panel(&mut self, cx: &mut Context<Self>) {
+        if self.kubiq_panel_shown(cx) {
+            self.pending_panels
+                .push(PanelEdit::Close(PanelKind::KubiqAgent));
+            cx.notify();
+        } else {
+            self.show_kubiq_agent(cx);
+        }
     }
 
     /// The Kubiq agent, if this window has it.
@@ -103,9 +122,8 @@ impl AppState {
             .find(|slot| slot.id != self.window_id && slot.system.is_some())
     }
 
-    /// Go to the Dashboard, with the agent in its side panel.
+    /// Show the agent in its side panel, in the mode on screen.
     pub fn show_kubiq_agent(&mut self, cx: &mut Context<Self>) {
-        self.set_rail_mode(RailMode::CONTROL, cx);
         self.pending_panels
             .push(PanelEdit::Reveal(PanelKind::KubiqAgent));
         self.stats.kubiq.error = None;
@@ -114,7 +132,7 @@ impl AppState {
     }
 
     /// Show the agent in the mode on screen: its card in **All Teams**, a column in the modes of
-    /// columns, and the side panel of the Dashboard from every other one.
+    /// columns, and the side panel in every other one.
     fn reveal_kubiq_agent(&mut self, agent: AgentId, cx: &mut Context<Self>) {
         match self.workbench.rail_mode {
             RailMode::TEAMS_ALL => self.select_in_teams(TeamsSelection::Agent(agent), cx),
@@ -146,19 +164,27 @@ impl AppState {
         cx.notify();
     }
 
-    /// The first row of the **New agent** dialog: show the agent on the Dashboard and start it.
+    /// The first row of the **New agent** dialog: show the agent in its side panel and start it.
     /// `prompt` is what the user typed there. It becomes the draft, so nothing typed is lost.
     pub fn pick_kubiq_agent(&mut self, prompt: String, cx: &mut Context<Self>) {
-        if self.kubiq_elsewhere(cx).is_none() && !prompt.trim().is_empty() {
+        if self.kubiq_elsewhere(cx).is_some() {
+            self.show_kubiq_agent_elsewhere(cx);
+            return;
+        }
+        if !prompt.trim().is_empty() {
             self.stats.kubiq.draft = Some(prompt);
             if let Some(agent) = self.kubiq_agent(cx) {
                 self.settle_kubiq_draft(agent, cx);
             }
         }
-        self.set_rail_mode(RailMode::CONTROL, cx);
-        self.pending_panels
-            .push(PanelEdit::Reveal(PanelKind::KubiqAgent));
-        self.wake_kubiq_agent(cx);
+        self.show_kubiq_agent(cx);
+        match self.kubiq_status(cx) {
+            KubiqStatus::Here(_) | KubiqStatus::Elsewhere => {}
+            // The panel asked for the project alone.
+            KubiqStatus::Starting => self.stats.kubiq.wake |= self.kubiq_project(cx).is_none(),
+            KubiqStatus::Stopped => self.restore_kubiq_agent(cx),
+            KubiqStatus::Off => self.start_kubiq_agent(cx),
+        }
     }
 
     /// A draft that the agent already has stays.
@@ -176,20 +202,92 @@ impl AppState {
         }
     }
 
-    /// Open the definition of the agent. What the user saves there applies at the next start.
-    /// The definition is on the host of this machine, so Settings goes to that host.
-    pub fn edit_kubiq_prompt(&mut self, cx: &mut Context<Self>) {
-        self.bus.set_active(HostRef::Local);
-        self.edit_definition(KUBIQ_DEFINITION, cx);
+    /// Open the settings page of the agent (`D345`).
+    pub fn open_kubiq_settings(&mut self, cx: &mut Context<Self>) {
+        let page = SettingsSection(crate::ext::ids::KUBIQ_AGENT);
+        if self.workbench.settings.open {
+            self.set_settings_nav(page, cx);
+        } else {
+            // Opening Settings runs the arrival of this page.
+            self.workbench.settings.nav = page;
+            self.toggle_settings(cx);
+        }
     }
 
-    /// Whether the definition exists. The host writes it at the first start.
-    pub fn has_kubiq_definition(&self) -> bool {
-        self.workbench
-            .settings
-            .definitions
-            .iter()
-            .any(|it| it.id == KUBIQ_DEFINITION)
+    /// Whether the settings page of the agent is the section of the application settings.
+    pub(super) fn on_kubiq_settings(&self) -> bool {
+        self.workbench.settings.nav == SettingsSection(crate::ext::ids::KUBIQ_AGENT)
+    }
+
+    /// The page is on screen: get what its form offers, and the definition. The host writes the
+    /// definition when there is none. It is always the host of this machine, so Settings goes to
+    /// that host.
+    pub(crate) fn on_show_kubiq_agent(&mut self, cx: &mut Context<Self>) {
+        self.bus.set_active(HostRef::Local);
+        self.workbench.settings.definition_form = None;
+        self.workbench.settings.kubiq_written = None;
+        self.workbench.settings.detail = Default::default();
+        for ask in [
+            Message::ListAccounts,
+            Message::ListAgentTypes,
+            Message::ListMcps,
+            Message::ListPolicies,
+            Message::EnsureKubiqDefinition { reset: false },
+        ] {
+            self.bus.send(ask);
+        }
+        self.on_show_catalog(cx);
+    }
+
+    /// Write the built-in definition over the stored one, once the page confirmed it.
+    pub fn reset_kubiq_definition(&mut self, cx: &mut Context<Self>) {
+        self.workbench.settings.errors.clear();
+        self.workbench.settings.detail.confirm_delete = false;
+        self.workbench.settings.kubiq_written = Some("The default settings are back.");
+        self.bus.send_to(
+            HostRef::Local,
+            Message::EnsureKubiqDefinition { reset: true },
+        );
+        cx.notify();
+    }
+
+    /// A list of definitions replaced `before`. True when the settings page of the agent keeps its
+    /// form: the definition is the same, or the form has changes and the page wrote nothing.
+    pub(super) fn settle_kubiq_definition(
+        &mut self,
+        before: &[AgentDefinition],
+        cx: &Context<Self>,
+    ) -> bool {
+        if !self.workbench.settings.open || !self.on_kubiq_settings() {
+            return false;
+        }
+        let kubiq =
+            |list: &[AgentDefinition]| list.iter().find(|it| it.id == KUBIQ_DEFINITION).cloned();
+        let settings = &self.workbench.settings;
+        let found = kubiq(&settings.definitions);
+        let changed = self.definition_form_values(cx) != settings.detail.snapshot;
+        if settings.definition_form.is_some()
+            && settings.kubiq_written.is_none()
+            && (changed || found == kubiq(before))
+        {
+            return true;
+        }
+        self.workbench.settings.kubiq_found = found;
+        false
+    }
+
+    /// Open the form of the settings page on the definition that arrived.
+    pub(super) fn fill_kubiq_definition(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(definition) = self.workbench.settings.kubiq_found.take() else {
+            return;
+        };
+        self.open_definition_form(Some(definition), None, window, cx);
+        if let Some(text) = self.workbench.settings.kubiq_written.take() {
+            self.workbench.settings.errors.insert(
+                SettingsSection(crate::ext::ids::KUBIQ_AGENT),
+                crate::state::settings::Notice::new(crate::state::settings::Status::Ok, text),
+            );
+        }
     }
 
     /// Show the board or the wiki of the Kubiq agent. The window points at the system project until
@@ -303,14 +401,6 @@ impl AppState {
         self.stats.kubiq.error = None;
         self.bus
             .send_to(HostRef::Local, Message::OpenKubiqAgent { start });
-        // The panel offers the prompt only when there is a definition. A list that arrives closes
-        // the definition form, so an open form stops the ask. Settings on another host has the list
-        // of that host.
-        if self.workbench.settings.definition_form.is_none() && self.bus.active() == HostRef::Local
-        {
-            self.bus
-                .send_to(HostRef::Local, Message::ListAgentDefinitions);
-        }
         cx.notify();
     }
 

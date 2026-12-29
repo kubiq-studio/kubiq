@@ -1,5 +1,5 @@
-//! The Kubiq agent in the side panel of the Dashboard: its chat, or the one thing to do about having
-//! none (`D342`).
+//! The side panel of the Kubiq agent: its chat, or the one thing to do about having none (`D342`,
+//! `D345`).
 
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
 use gpui_component::IconName;
@@ -9,7 +9,7 @@ use crate::state::agents::KUBIQ_SLOT;
 use crate::theme;
 use crate::ui::conversation::{self, ConversationView};
 use crate::ui::empty::empty_page;
-use crate::ui::kit::{ghost_button, primary_button};
+use crate::ui::kit::{KUBIQ_AGENT_ICON, ghost_button, primary_button};
 
 const WHAT: &str = "It sees the agents, the tasks and the wiki of every open project. It can write \
                     tasks, message agents and start them, and you approve each of these.";
@@ -84,13 +84,12 @@ pub(crate) fn render(
             )),
         )
     };
-    // The host writes the definition at the first start, so there is no prompt to edit before it.
-    let prompt = (app.has_kubiq_definition() && button.is_some()).then(|| {
+    let prompt = button.is_some().then(|| {
         ghost_button(
             "kubiq-agent-prompt",
             None,
-            "Edit its prompt\u{2026}",
-            cx.listener(|this, _, _, cx| this.edit_kubiq_prompt(cx)),
+            "Agent settings\u{2026}",
+            cx.listener(|this, _, _, cx| this.open_kubiq_settings(cx)),
         )
     });
     let footer = button.map(|button| {
@@ -103,6 +102,6 @@ pub(crate) fn render(
             .children(prompt)
             .into_any_element()
     });
-    page.child(empty_page(title, &note, IconName::Bot, footer))
+    page.child(empty_page(title, &note, KUBIQ_AGENT_ICON, footer))
         .into_any_element()
 }

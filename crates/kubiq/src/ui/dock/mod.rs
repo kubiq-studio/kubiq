@@ -345,6 +345,9 @@ impl WorkbenchPanel {
                     label,
                     tooltip,
                     dot_status: status,
+                    icon: attached
+                        .filter(|id| app.kubiq_agent(cx) == Some(*id))
+                        .map(|_| crate::ui::kit::KUBIQ_AGENT_ICON.into()),
                     pinned: app.tab_pinned(&self.kind, cx),
                     ..TabInfo::default()
                 }
@@ -485,6 +488,7 @@ impl WorkbenchPanel {
             },
             PanelKind::KubiqAgent => TabInfo {
                 label: "Kubiq agent".into(),
+                icon: Some(crate::ui::kit::KUBIQ_AGENT_ICON.into()),
                 ..TabInfo::default()
             },
             PanelKind::Work(key) => crate::ui::items::tab(app, key),
@@ -600,7 +604,8 @@ pub struct TabInfo {
     /// Protected from close. Drawn as a small glyph before the label; `false` for every kind that
     /// offers no pin at all.
     pub pinned: bool,
-    /// A glyph drawn before the label. Only the browser's tab and the tab of a space have one.
+    /// A glyph drawn before the label: the browser's tab, the tab of a space and the tabs of the
+    /// Kubiq agent have one.
     pub icon: Option<gpui_component::Icon>,
     /// The mode on screen and every tab of its rail entry, in order (`D316`). The strip draws one
     /// tab for each: this panel's own for the mode on screen, and a press on another goes to that

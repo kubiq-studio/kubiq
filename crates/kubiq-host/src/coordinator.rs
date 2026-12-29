@@ -2752,6 +2752,7 @@ impl Coordinator {
                 self.opened_behind(client, project_id, error);
             }
             Message::OpenKubiqAgent { start } => self.open_kubiq_agent(client, start),
+            Message::EnsureKubiqDefinition { reset } => self.ensure_kubiq_definition(client, reset),
             Message::KubiqAgent { .. } => {
                 tracing::warn!("the host was sent the Kubiq agent, which only it may send");
             }
@@ -17583,6 +17584,51 @@ done
         let rows = coordinator.project_rows();
         let row = rows.iter().find(|row| row.id == other).unwrap();
         assert!(!row.open && row.tasks.is_empty());
+    }
+
+    /// The settings page gets a definition with no project and no agent. An edit stays, and only a
+    /// reset gives the built-in definition back (`D345`).
+    #[cfg(unix)]
+    #[test]
+    fn the_settings_of_the_kubiq_agent_need_no_start() {
+        let (mut coordinator, client) = test_coordinator();
+        coordinator.agents.set_commands(BTreeMap::from([(
+            "claude-code".to_string(),
+            "/bin/sh".to_string(),
+        )]));
+        let ask = |it: &mut Coordinator, reset| {
+            it.dispatch(client.id(), Message::EnsureKubiqDefinition { reset });
+            let said: Vec<Message> = client.from_host().try_iter().collect();
+            assert!(
+                !said.iter().any(|it| matches!(
+                    it,
+                    Message::ProjectAdded { .. } | Message::ConversationStarted { .. }
+                )),
+                "no project is made and no agent starts"
+            );
+            said.into_iter()
+                .find_map(|it| match it {
+                    Message::AgentDefinitions { definitions, .. } => {
+                        definitions.into_iter().find(|it| it.id == "Kubiq")
+                    }
+                    _ => None,
+                })
+                .expect("the list has the definition")
+        };
+
+        let built_in = ask(&mut coordinator, false);
+        assert_eq!(
+            built_in.reach,
+            kubiq_proto::messages::AgentReach::Kubiq,
+            "it is the built-in definition"
+        );
+        let mut edited = built_in.clone();
+        edited.prompt = Some("Be brief.".to_string());
+        edited.mcps.clear();
+        coordinator.agents.save_definition(edited.clone()).unwrap();
+
+        assert_eq!(ask(&mut coordinator, false), edited, "an edit stays");
+        assert_eq!(ask(&mut coordinator, true), built_in);
     }
 
     /// The first use makes the system project and the definition. No agent is offered the project,

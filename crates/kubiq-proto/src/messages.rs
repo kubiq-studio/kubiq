@@ -1609,6 +1609,13 @@ pub enum Message {
         project_id: Option<ProjectId>,
         error: Option<String>,
     },
+    /// UI → host: the settings page of the Kubiq agent is on screen (`D345`). The host writes the
+    /// built-in definition when there is none. With `reset` it writes it over the one there is. It
+    /// makes no project and starts no agent. Answered with [`Message::AgentDefinitions`], or with
+    /// [`Message::AccountError`].
+    EnsureKubiqDefinition {
+        reset: bool,
+    },
     /// Take over every pane and every conversation running in a project, from whichever window
     /// owned them until now.
     ///

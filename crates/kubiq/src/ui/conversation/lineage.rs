@@ -38,7 +38,7 @@ pub enum LineageVerb {
     /// Go to the board or the wiki that the Kubiq agent writes for itself.
     KubiqPlace(RailMode),
     /// Open the definition of the Kubiq agent, which has its prompt.
-    KubiqPrompt,
+    KubiqSettings,
 }
 
 /// One row that the menu of an agent gets from its lineage. A row with no verb is a line to read.
@@ -77,7 +77,7 @@ pub fn kubiq_rows() -> Vec<LineageRow> {
         row("", None),
         row("Agent tasks", Some(LineageVerb::KubiqPlace(RailMode::TASKS))),
         row("Agent wiki", Some(LineageVerb::KubiqPlace(RailMode::KB))),
-        row("Edit its prompt\u{2026}", Some(LineageVerb::KubiqPrompt)),
+        row("Agent settings\u{2026}", Some(LineageVerb::KubiqSettings)),
     ]
 }
 
@@ -190,7 +190,7 @@ pub(super) fn run(
         Some(LineageVerb::KubiqPlace(mode)) => {
             app.show_kubiq_place(mode, cx);
         }
-        Some(LineageVerb::KubiqPrompt) => app.edit_kubiq_prompt(cx),
+        Some(LineageVerb::KubiqSettings) => app.open_kubiq_settings(cx),
         None => {}
     }
 }

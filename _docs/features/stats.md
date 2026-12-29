@@ -3,7 +3,7 @@ id: feat-stats
 title: Stats
 kind: feature
 status: draft
-summary: The Dashboard — the window's dashboard across its open projects. Overview shows the live agents, what needs the user, the projects and an activity feed. A side panel has the Kubiq agent, the one agent over every open project. Token usage charts what the agents spent.
+summary: The Dashboard — the window's dashboard across its open projects. Overview shows the live agents, what needs the user, the projects and an activity feed. A button opens the Kubiq agent, the one agent over every open project. Token usage charts what the agents spent.
 read_when: you are changing the Dashboard, the usage meter's schema or its buckets, or the one thing the interface polls the host for
 updated: 2026-12-29
 verified: 2026-12-15
@@ -108,15 +108,18 @@ Retry sends that prompt again. Otherwise the error came from another request, an
 
 **Quota rings show what each login has left.** The store holds one quota reading for each harness and identity pair, shared by every agent that runs as that identity. Four agents on one login are one entry and one `QueryQuota`. An agent row draws a small `kit::quota_ring` beside its harness icon. The right column starts with a *Limits* block: one ring, the entry's name as Settings writes it, and the readings of the two windows the ring draws, the outer one first. `AppState::control_logins` is the list: each harness entry on offer (installed, not hidden, signed in where it is a named one), then any other login a listed agent runs on. An entry whose harness reports no quota or that has no reading has no line, and the block is absent when no line is left. The poll asks the host for each of these logins that has no reading and no question in flight, and only for harnesses that can be probed. The first ask takes the host's cached reading. A reading or an error that is ten minutes old asks the provider again (`StatsState::quota_due`), so the ring of an idle login moves too. `ConversationStarted` asks the same way for named identities.
 
-**The Kubiq agent is one agent over every open project (`D329`), in a side panel of the Dashboard (`D342`).**
-**Kubiq agent**, at the end of the tab strip, opens the panel at the right (`PanelKind::KubiqAgent`). The first
+**The Kubiq agent is one agent over every open project (`D329`), in a side panel of any mode (`D345`).**
+**Kubiq agent**, at the end of the tab strip, and the **Kubiq** entry of the rail open the panel at the right
+(`PanelKind::KubiqAgent`). The first
 row of the **New Agent** dialog's Project list opens it and starts the agent. The panel closes as any other,
 and the agent runs on. The first time that it opens, the host makes a project for the agent, `Kubiq`, in
 `<config root>/kubiq-agent/`. No list shows that project: not the rail, the picker, *All projects* or the
 *Open projects* tile. With no agent, the panel offers **Start the Kubiq agent**. The start writes the global
-definition `Kubiq` if there is none, and the user can change it as any other. **Edit its prompt…** opens it, in
-the panel and in the menu of the agent. A saved prompt applies at the next start. There is nothing to edit
-before the first start. The definition has the reach *Open projects*, and it may start the definitions that
+definition `Kubiq` if there is none, and the user can change it as any other. **Agent settings…** opens
+its page in Settings, from the panel and from the menu of the agent. The page is the editor of the definitions
+(`ui/agent_definitions.rs`, `Level::Kubiq`), with **Reset to defaults** in place of **Delete**. It writes the definition
+when there is none (`EnsureKubiqDefinition`), so it works before the first start. A change applies to the next
+conversation. The definition has the reach *Open projects*, and it may start the definitions that
 have the worker tag at that moment. The agent is an ordinary conversation, so its menu, its approval cards and
 its restore after a restart are those of a chat. Its row is in *Running agents*, under `Kubiq`, and a click on
 its name opens the panel. One window at a time has the agent. In another window the panel offers **Go to it**.
