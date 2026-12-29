@@ -313,18 +313,19 @@ fn footer(
     let config_dir = record.and_then(|agent| agent.config_dir.clone());
     let dump = record.and_then(|agent| agent.debug_dump.clone());
 
-    let mut row = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(reveal("info-open-home", "Open home", run_dir, cx))
-        .child(reveal(
-            "info-open-config",
-            "Open config dir",
-            config_dir,
-            cx,
-        ));
-    if dump.is_some() {
+    let mut row = div().flex().items_center().gap_2();
+    // The file manager that they open is the interface's, and a page has none.
+    if !crate::IN_PAGE {
+        row = row
+            .child(reveal("info-open-home", "Open home", run_dir, cx))
+            .child(reveal(
+                "info-open-config",
+                "Open config dir",
+                config_dir,
+                cx,
+            ));
+    }
+    if dump.is_some() && !crate::IN_PAGE {
         row = row.child(reveal("info-open-dump", "Open dump", dump, cx));
     }
     row = row.child(capabilities_button(app, harness, cx));

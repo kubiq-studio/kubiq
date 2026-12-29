@@ -164,7 +164,8 @@ pub(super) fn card(
                 .child(div().flex_none().child(state_chip(word, colour, 1.0)))
                 .child(div().flex_1())
                 .children(retry)
-                .child(open),
+                // The interface serves the canvas on loopback, and a page serves nothing.
+                .children((!crate::IN_PAGE).then_some(open)),
         )
         .children(failure.map(|reason| line(reason, theme::danger())))
         .when(!record.status.is_empty(), |card| {

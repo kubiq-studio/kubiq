@@ -202,17 +202,21 @@ fn actions(
     let (copy, download) = (key.to_string(), key.to_string());
     let response = &exchange.response;
     let whole = !response.truncated && !response.body.is_empty();
-    strip
-        .item(
-            StripItem::button(
-                "api-copy-body",
-                IconName::Copy,
-                "Copy the body, or the value that is selected",
-                false,
-                cx.listener(move |this, _, _, cx| this.copy_api_body(&copy, cx)),
-            )
-            .decorate(parts::stop),
+    let strip = strip.item(
+        StripItem::button(
+            "api-copy-body",
+            IconName::Copy,
+            "Copy the body, or the value that is selected",
+            false,
+            cx.listener(move |this, _, _, cx| this.copy_api_body(&copy, cx)),
         )
+        .decorate(parts::stop),
+    );
+    // The dialog that names the file is the system's, and a page cannot open it.
+    if crate::IN_PAGE {
+        return strip.into_any_element();
+    }
+    strip
         .item(
             StripItem::button(
                 "api-download-body",

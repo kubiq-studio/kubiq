@@ -612,6 +612,12 @@ of this workspace uses that target. These rules keep it possible:
   `PaneOutput` have a form that does not block.
 - **Gate with `target_family = "wasm"`.** A feature that a page cannot have answers with an error or with
   nothing.
+- **Do not draw a control that a page cannot serve.** `kubiq::IN_PAGE` is true in a browser build. Hide the
+  control when the interface itself starts a process, opens a socket, reads a file, opens a dialog of the
+  system or opens a window. Keep it when it sends a message to the host. `HostRef::Local` does not answer this
+  question, because the host of a page is its `Local` one.
+
+Both engines compile for the target (`D340`). **Add a project** opens the folder picker of the host there.
 
 ## Rationale
 

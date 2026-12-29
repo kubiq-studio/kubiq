@@ -22,11 +22,7 @@ pub const MONO_FONT: &str = "Cascadia Mono";
 /// A page has no system font, so it serves this one.
 #[cfg(target_family = "wasm")]
 pub const MONO_FONT: &str = "JetBrains Mono";
-#[cfg(not(any(
-    target_os = "macos",
-    target_os = "windows",
-    target_family = "wasm"
-)))]
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_family = "wasm")))]
 pub const MONO_FONT: &str = "DejaVu Sans Mono";
 
 /// The proportional family the block-list markdown view (`ui/mdview/`) sets a document in: the

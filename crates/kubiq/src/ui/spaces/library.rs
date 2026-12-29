@@ -231,19 +231,23 @@ impl Render for Library {
                                 cx.listener(|_, _, _, cx| cx.emit(ToRunning)),
                             ))
                         })
-                        .child(ghost_button(
-                            "add-folder",
-                            Some(IconName::FolderOpen),
-                            "Open folder\u{2026}",
-                            cx.listener(|this, _, window, cx| this.choose(true, window, cx)),
-                        ))
-                        .child(kit::text_button(
-                            "open-package",
-                            kit::ButtonStyle::Ghost,
-                            tone::icon("package"),
-                            "Open package\u{2026}",
-                            cx.listener(|this, _, window, cx| this.choose(false, window, cx)),
-                        ))
+                        .children((!crate::IN_PAGE).then(|| {
+                            ghost_button(
+                                "add-folder",
+                                Some(IconName::FolderOpen),
+                                "Open folder\u{2026}",
+                                cx.listener(|this, _, window, cx| this.choose(true, window, cx)),
+                            )
+                        }))
+                        .children((!crate::IN_PAGE).then(|| {
+                            kit::text_button(
+                                "open-package",
+                                kit::ButtonStyle::Ghost,
+                                tone::icon("package"),
+                                "Open package\u{2026}",
+                                cx.listener(|this, _, window, cx| this.choose(false, window, cx)),
+                            )
+                        }))
                         .child(kit::primary_button(
                             "new-space",
                             Some(IconName::Plus),

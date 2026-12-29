@@ -46,7 +46,7 @@ impl AppState {
     /// Idempotent: asking again while it is up keeps the cursor it already has, so a second ⇧F1
     /// does not blank the highlight the user is reading.
     pub fn open_help_target(&mut self, cx: &mut Context<Self>) {
-        if self.workbench.help_target.is_none() {
+        if self.workbench.help_target.is_none() && !crate::IN_PAGE {
             self.workbench.help_target = Some(crate::state::HelpTargeting::default());
         }
         cx.notify();
@@ -88,6 +88,10 @@ impl AppState {
     /// Bring the panel on screen showing one page, by id. What a `kubiq://<project>/help/<id>` link
     /// arrives at, and what a link inside a page follows.
     pub fn open_help_page(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // The pages are files that the interface reads, and a page of a browser reads none.
+        if crate::IN_PAGE {
+            return;
+        }
         self.leave_presentation();
         self.ensure_help(cx);
         let panel = self.panel(PanelKind::Help, cx);
@@ -108,6 +112,9 @@ impl AppState {
     /// `navigate` has no `Window`, so the panel is queued for the frame that does — the same way a
     /// link to the log console is. Everything else is [`Self::open_help_page`]'s.
     pub(super) fn reveal_help_page(&mut self, id: &str, cx: &mut Context<Self>) {
+        if crate::IN_PAGE {
+            return;
+        }
         self.ensure_help(cx);
         self.help.visit(id);
         self.load_help_page(id);

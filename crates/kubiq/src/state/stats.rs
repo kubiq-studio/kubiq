@@ -331,7 +331,9 @@ impl AgentState {
     /// over.
     pub fn status(self) -> Status {
         match self {
-            AgentState::Waiting | AgentState::Asking => Status::new(Lifecycle::Waiting, Doing::NeedsYou),
+            AgentState::Waiting | AgentState::Asking => {
+                Status::new(Lifecycle::Waiting, Doing::NeedsYou)
+            }
             AgentState::Error => Status::new(Lifecycle::Ended, Doing::Failed),
             AgentState::Starting => Status::new(Lifecycle::Starting, Doing::Unknown),
             // The three ways of working have one colour, so any of them is the mark.

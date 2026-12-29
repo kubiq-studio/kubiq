@@ -136,7 +136,7 @@ fn entries(app: &AppState, cx: &App) -> Vec<Entry> {
     }
     out.push(Entry::Add);
     out.push(Entry::CloneRepo);
-    if app.offers(crate::state::settings::Tier::Experimental) {
+    if app.dials_remotes() {
         out.push(Entry::Remote);
     }
     if !empty {
@@ -251,7 +251,7 @@ fn press(
     };
     match (entry, new_window) {
         (Entry::Project(project, group), true) => {
-            if matches!(group, Group::Elsewhere(..)) {
+            if crate::IN_PAGE || matches!(group, Group::Elsewhere(..)) {
                 return;
             }
             match surface {
@@ -289,7 +289,7 @@ fn press(
                 this.close_all_projects(cx);
             }
         },
-        (Entry::Add, false) => this.choose_folder(None, cx),
+        (Entry::Add, false) => this.choose_folder(None, window, cx),
         (Entry::CloneRepo, false) => this.open_clone(None, window, cx),
         (Entry::Remote, false) => open_remote(this, window, cx),
         (Entry::Others, false) => this.open_all_projects(window, cx),
@@ -678,14 +678,14 @@ fn row(
     // A project whose folder has gone offers the two actions that can help. Not a drone-served
     // one: its folder is on the drone's machine, and a folder picked on this one would re-point
     // the record at the wrong disk — opening it again is what re-dials.
-    if !healthy && entry.record.runs_on.is_none() {
+    if !healthy && entry.record.runs_on.is_none() && !crate::IN_PAGE {
         line = line.child(action(
             format!("project-locate-{project}"),
             IconName::FolderOpen,
             "Locate",
             cx.listener(move |this, _, window, cx| {
                 this.clear_project_filter(window, cx);
-                this.choose_folder(Some(project), cx)
+                this.choose_folder(Some(project), window, cx)
             }),
         ));
     }
@@ -705,7 +705,7 @@ fn row(
 
     // Send it to a window of its own. It leaves this window, and this window closes if it held
     // nothing else.
-    if !matches!(group, Group::Elsewhere(..)) {
+    if !crate::IN_PAGE && !matches!(group, Group::Elsewhere(..)) {
         line = line.child(action(
             format!("project-window-{project}"),
             IconName::ExternalLink,
@@ -901,7 +901,7 @@ fn add_row(selected: bool, cx: &mut Context<AppState>) -> impl IntoElement {
                 .text_color(theme::text_muted())
                 .child("Add a project\u{2026}"),
         )
-        .on_click(cx.listener(|this, _, _, cx| this.choose_folder(None, cx)))
+        .on_click(cx.listener(|this, _, window, cx| this.choose_folder(None, window, cx)))
 }
 
 /// The other way in: a project Kubiq has to fetch first.

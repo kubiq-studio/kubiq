@@ -447,12 +447,14 @@ fn destination(
                     )
                     .max_w(px(300.)),
                 )
-                .child(ghost_button(
-                    "clone-parent-choose",
-                    None,
-                    "Choose\u{2026}",
-                    cx.listener(|this, _, _, cx| this.choose_clone_folder(cx)),
-                )),
+                .children((!crate::IN_PAGE).then(|| {
+                    ghost_button(
+                        "clone-parent-choose",
+                        None,
+                        "Choose\u{2026}",
+                        cx.listener(|this, _, _, cx| this.choose_clone_folder(cx)),
+                    )
+                })),
         )
         .child(
             field(theme::border(), focused)

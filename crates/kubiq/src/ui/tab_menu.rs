@@ -116,7 +116,12 @@ pub fn rows_for(
                 SEPARATOR,
             ]);
             // The explorer's own path rows, drawn from the one list both menus read.
-            rows.extend(ExplorerAction::SHARED_FILE.map(ExplorerAction::label));
+            rows.extend(
+                ExplorerAction::SHARED_FILE
+                    .into_iter()
+                    .filter(|action| action.available())
+                    .map(ExplorerAction::label),
+            );
             rows.extend(["Reveal in Explorer", "Refresh", SEPARATOR, "Save"]);
             if formattable {
                 rows.push("Format");

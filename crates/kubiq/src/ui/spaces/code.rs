@@ -848,14 +848,16 @@ fn place_field(code: &Entity<Code>, place: &Place, cx: &App) -> gpui::Div {
                     theme::text_muted(),
                     theme::font(Family::Content, Role::Meta),
                 )))
-                .child(ghost_button(
-                    "space-new-choose",
-                    Some(IconName::FolderOpen),
-                    "Choose\u{2026}",
-                    move |_, window, cx| {
-                        choose.update(cx, |code, cx| code.choose_folder(window, cx))
-                    },
-                )),
+                .children((!crate::IN_PAGE).then(|| {
+                    ghost_button(
+                        "space-new-choose",
+                        Some(IconName::FolderOpen),
+                        "Choose\u{2026}",
+                        move |_, window, cx| {
+                            choose.update(cx, |code, cx| code.choose_folder(window, cx))
+                        },
+                    )
+                })),
         ),
         _ => None,
     };

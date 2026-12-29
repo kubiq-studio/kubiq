@@ -351,6 +351,11 @@ impl ViewerKind {
     /// Excalidraw canvas whose nodes can be dragged. It reads the source and never writes it.
     pub fn layouts(self) -> &'static [ViewLayout] {
         match self {
+            // The editors of these files are web panels, and a page serves none.
+            ViewerKind::Excalidraw | ViewerKind::Drawio if crate::IN_PAGE => &[ViewLayout::Preview],
+            ViewerKind::Mermaid if crate::IN_PAGE => {
+                &[ViewLayout::Source, ViewLayout::Preview, ViewLayout::Split]
+            }
             ViewerKind::Excalidraw | ViewerKind::Drawio => &[ViewLayout::Edit, ViewLayout::Preview],
             ViewerKind::Markdown => &[
                 ViewLayout::Source,

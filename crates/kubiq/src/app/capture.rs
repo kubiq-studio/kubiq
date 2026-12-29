@@ -56,7 +56,7 @@ impl AppState {
     /// button, the tooltip and the keystroke together — the handler below is a no-op where this
     /// is false. The render route needs nothing of the platform, so nothing else is asked.
     pub fn capture_offered(&self, _cx: &App) -> bool {
-        AVAILABLE && self.workbench.settings.ui.capture_enabled
+        AVAILABLE && !crate::IN_PAGE && self.workbench.settings.ui.capture_enabled
     }
 
     /// Photograph this window into a dirty untitled tab.
@@ -538,6 +538,7 @@ fn packed_rgba(
 
 /// The same reorder, honouring a row stride — a padded row reads correctly, and a short
 /// buffer is refused rather than read past its end.
+#[cfg_attr(target_family = "wasm", expect(dead_code))]
 fn packed_rgba_rows(
     data: &[u8],
     stride: usize,

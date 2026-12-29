@@ -763,6 +763,11 @@ impl AppState {
 
     /// A followed web link: opened where a remembered answer says, or asked about.
     pub(crate) fn open_web_link(&mut self, url: String, cx: &mut Context<Self>) {
+        // The browser that shows this page is the one browser there is.
+        if crate::IN_PAGE {
+            cx.open_url(&url);
+            return;
+        }
         let remembered = self
             .workbench
             .url_choice
@@ -788,8 +793,7 @@ impl AppState {
         };
         self.close_file_dialog(cx);
         if remember {
-            self.workbench.url_choice =
-                Some((target, web_time::Instant::now() + BROWSER_REMEMBER));
+            self.workbench.url_choice = Some((target, web_time::Instant::now() + BROWSER_REMEMBER));
         }
         self.open_url_in(&url, target, cx);
     }
