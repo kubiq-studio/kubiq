@@ -264,7 +264,7 @@ import { effect, mount, signal, Text, token, View } from "nsh";
 import { space } from "kubiq/nsh";
 import { Panel } from "kubiq/nsh/kit";
 function App() {
-  const size = (name) => ({ height }) => space.emit(name, height);
+  const size = (name) => ({ bounds }) => space.emit(name, bounds.size.height);
   // The tokens come with the first frame, so an effect says each value.
   effect(() => space.emit("kit " + token("kit-base"), 1));
   effect(() => space.emit("primary " + token("primary"), 1));
@@ -305,7 +305,7 @@ mount(App);
         seen.push(last);
     }
     let (kubiq, standard) = (&seen[0], &seen[1]);
-    assert_ne!(kubiq["base"], standard["base"]);
+    assert!(kubiq["base"].as_f64() < standard["base"].as_f64(), "{seen:?}");
     for same in ["kit", "token kit", "token primary"] {
         assert_eq!(kubiq[same], standard[same], "{same}");
     }
@@ -326,7 +326,7 @@ function App() {
   const pick = signal("a");
   effect(() => space.emit("look " + token("primary") + " " + token("radius-md") + " " + token("text-base"), 1));
   effect(() => space.emit("pick " + pick(), 1));
-  const size = (name) => ({ width, height }) => space.emit(name, [Math.round(width), Math.round(height)]);
+  const size = (name) => ({ bounds }) => space.emit(name, bounds.size.height);
   return (
     <Panel>
       <Button variant="primary" onPress={() => space.emit("pressed", 1)} style={{ width: 400, height: 100 }}>Go</Button>
@@ -356,7 +356,7 @@ mount(App);
     };
     let first = look(&f, cx, "");
     f.event("pick a", cx);
-    f.event("text", cx);
+    assert!(f.event("text", cx).as_f64().is_some());
     let mut window = gpui::VisualTestContext::from_window(f.window.into(), cx);
     window.simulate_click(
         gpui::point(gpui::px(100.), gpui::px(50.)),
