@@ -183,9 +183,11 @@ message rather than three so the board never draws a card naming a session it ha
 ### 8. Conversation — a live agent
 
 `StartConversation`, `PromptAgent`, `CancelTurn`, `AnswerPermission`, `SetAgentConfig`,
-`EndConversation`, `UnloadConversation`, `AbortConversation`, `ResumeConversation`;
+`EndConversation`, `UnloadConversation`, `AbortConversation`, `ResumeConversation`,
+`AskConversationSetup`, `UpdateConversationSetup`;
 `ConversationStarted`,
-`ConversationUpdate`, `ConversationEnded`, `ConversationUnloaded`, `ConversationError`.
+`ConversationUpdate`, `ConversationEnded`, `ConversationUnloaded`, `ConversationError`,
+`ConversationSetup`.
 
 The one family whose vocabulary was borrowed rather than invented — the Agent Client Protocol's
 (`D53`), with `_docs/references/acp-protocol.md` as the reference.

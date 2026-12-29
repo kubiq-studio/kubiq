@@ -117,6 +117,7 @@ fn reach(label: &str, ok: bool, note: &str) -> Reach {
         label: label.into(),
         ok,
         note: note.into(),
+        link: None,
     }
 }
 

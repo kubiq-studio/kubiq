@@ -390,6 +390,7 @@ impl Connectors {
                         label: "Client secret".into(),
                         ok: false,
                         note: why.into(),
+                        link: None,
                     }],
                 };
                 for row in &rows {

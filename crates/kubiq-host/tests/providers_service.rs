@@ -315,6 +315,23 @@ impl TaskProvider for Fake {
     fn whoami(&self, _: &Identity) -> Result<Person> {
         self.0.read(|| Ok(me()))
     }
+    fn reach(&self, _: &Identity, binding: Option<&Binding>) -> Result<Vec<Reach>> {
+        let row = |label: &str, ok, link: Option<&str>| Reach {
+            label: label.into(),
+            ok,
+            note: String::new(),
+            link: link.map(str::to_string),
+        };
+        let mut rows = vec![row("Signed in as Ada", true, None)];
+        if binding.is_some_and(|binding| binding.container.as_str() == "hidden") {
+            rows.push(row(
+                "Repository",
+                false,
+                Some("https://tracker.example/apps"),
+            ));
+        }
+        Ok(rows)
+    }
     fn describe(&self, _: &Identity, _: &Binding) -> Result<Description> {
         self.0.read(|| {
             Ok(Description {
@@ -342,6 +359,9 @@ impl TaskProvider for Fake {
         _: Option<&str>,
     ) -> Result<ItemPage> {
         self.0.read(|| {
+            if binding.container.as_str() == "hidden" {
+                return Err(Refusal::Missing("Not Found".into()).into());
+            }
             if binding.container.as_str() == "slow" {
                 while !self.0.go.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(5));
@@ -1603,6 +1623,24 @@ fn a_connection_is_tried_through_its_provider() {
         _ => None,
     });
     assert!(rows[0].ok);
+}
+
+/// The count is refused too, and its refusal does not hide the page where the right is given.
+#[test]
+fn a_test_of_a_hidden_container_fails_with_the_page_for_the_right() {
+    let (desk, _) = desk(Vec::new());
+    desk.send(ProvidersRequest::Test {
+        ask: TaskSrcQueryId::generate(),
+        provider: Box::new(desk.provider("hidden")),
+    });
+    let report = desk.event(|event| match event {
+        ProvidersEvent::Tested { report, .. } => Some(report),
+        ProvidersEvent::Refused { why, .. } => panic!("only the refusal came: {why}"),
+        _ => None,
+    });
+    assert!(!report.passed());
+    assert_eq!(report.lines.len(), 1);
+    assert!(report.lines[0].link.is_some());
 }
 
 // ── what must not be lost, and what must not happen ─────────────────

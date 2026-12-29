@@ -3035,6 +3035,35 @@ impl AppState {
                 cx.notify();
             }
 
+            // What *Update agent settings* opens on.
+            Message::ConversationSetup {
+                agent_id,
+                project_id,
+                agent_type,
+                account,
+                setup,
+                running,
+                resumes,
+                refused,
+            } => {
+                if let Some(why) = refused {
+                    self.workbench.agent_settings_asked = None;
+                    self.raise_notification(
+                        NotificationRequest::error(Family::Agents, why).with_category("settings"),
+                    );
+                    cx.notify();
+                    return None;
+                }
+                let update = crate::state::new_agent::AgentUpdate {
+                    agent_id,
+                    running,
+                    resumes,
+                    before: setup,
+                    confirming: false,
+                };
+                self.show_agent_settings(project_id, agent_type, account, update, cx);
+            }
+
             // A start that failed before a conversation existed still has to say so, which is why
             // the sentence goes to the workbench as well as onto the transcript: the screen the
             // user is looking at is the agents screen either way.
@@ -3338,8 +3367,11 @@ impl AppState {
                         });
                     form.models = models;
                     form.probing = false;
-                    form.model = model;
-                    form.thinking = thinking;
+                    // An agent that runs has its answers already, and "none" is one of them.
+                    if form.update.is_none() {
+                        form.model = model;
+                        form.thinking = thinking;
+                    }
                 }
                 if editor_clean {
                     let values = self.definition_form_values(cx);
@@ -4484,6 +4516,11 @@ impl AppState {
     /// Only a pane is ever owed it here. Every other panel takes the keyboard from the dock, which
     /// focuses whatever panel it has just displayed.
     pub(super) fn take_focus(&mut self, window: &mut Window, cx: &mut App) {
+        // The answer that opens *Update agent settings* comes with no window. The dialog has no
+        // field, so the root takes its keys, and the composer behind it gets none of them.
+        if std::mem::take(&mut self.workbench.agent_settings_opened) {
+            self.workbench_focus.focus(window, cx);
+        }
         let Some(pane_id) = self.pending_focus.take() else {
             return;
         };

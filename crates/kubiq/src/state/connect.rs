@@ -340,6 +340,13 @@ pub fn sign_in_refused(reach: &[Reach]) -> bool {
     reach.first().is_some_and(|row| !row.ok)
 }
 
+/// The row of the last check that says why a list of repositories can be short: one with a page where
+/// a person gives more. A right that is missing comes before a wider one.
+pub fn short_list_row(reach: &[Reach]) -> Option<&Reach> {
+    let linked = || reach.iter().filter(|row| row.link.is_some());
+    linked().find(|row| !row.ok).or_else(|| linked().next())
+}
+
 /// A connection row's second line: who is signed in, and what the last check found.
 pub fn reach_line(account: &str, reach: Option<&[Reach]>) -> String {
     let who = if account.is_empty() {

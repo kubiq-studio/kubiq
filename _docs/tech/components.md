@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: The reusable components Kubiq builds out of its own primitives — the floating popover, the multi-select dropdown a filter or a form narrows with, the activity bar a conversation heads with, the file picker any screen raises to choose a path, the viewer that draws one open file whole, the diff renderer two screens reach a change through, and the capabilities and tools panels each asked for by two surfaces — the state that drives them, and the discipline that keeps a compound a component rather than a one-off screen's decoration.
 read_when: you are building a control that floats above another, letting a screen choose several values at once, adding a second activity reading to a conversation's bar, wiring a screen to choose a path on the interface's or a host's filesystem, adding a file kind the viewer draws, reaching a diff or a harness's capabilities from a second screen, or reshaping something the kit's primitives are insufficient for and a one-off would have duplicated
-updated: 2026-12-24
+updated: 2026-12-28
 verified: 2026-12-22
 code_anchors: [crates/kubiq/src/ui/kit/popover.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/src/ui/kit/mod.rs, crates/kubiq/src/ui/kit/tree.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/app/host_browse.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/teams/graph.rs, crates/kubiq/src/app/teams.rs, crates/kubiq/src/state/agents.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/ui/kb/mod.rs, crates/kubiq/src/ui/git/diff.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/ui/tools.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/state/editor.rs]
 depends_on: [tech-ui]
@@ -92,7 +92,9 @@ things differ, and they are the whole component:
 
 - **A row toggles instead of answering.** `on_pick(index)` reports which row was clicked and
   nothing closes the list, so narrowing to three values is three clicks rather than three reopens.
-  The caller decides what a tick means; the control keeps no selection of its own.
+  The caller decides what a tick means; the control keeps no selection of its own. From the
+  keyboard, Enter toggles the cursor row and ⌘⏎ closes the list. `kit::Picker` has the same keys, and
+  [`ui-and-design.md`](./ui-and-design.md) owns them.
 - **Closed, it says what is ticked** — the values comma-separated in the list's own order, elided
   to `kit::menu::MULTI_WIDTH` with the whole list on the hover, through `kit::elided`, so the
   truncated label and the tooltip are one string and cannot disagree. Nothing ticked reads as the
@@ -107,7 +109,8 @@ with the record's own values.
 **Order is `multi_order(len, selected, query)`.** With the field empty the ticked rows are drawn
 first, because a selection scattered down a long list takes reading to recover. Once something is
 typed nothing is pinned: the list is the search result in the search's own order, since a ticked
-row lifted above better matches reads as a match that it is not. A list with **no** search field —
+row lifted above better matches reads as a match that it is not. The order holds while the list is
+open: a tick does not move its row, and the next opening draws it first. A list with **no** search field —
 the states filter below — has no query to be empty and is never reordered, so four fixed rows do
 not jump under the pointer as they are ticked.
 

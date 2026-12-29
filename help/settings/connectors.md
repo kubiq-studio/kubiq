@@ -46,6 +46,11 @@ see [Accounts](agents-accounts).
   and that the token was made in that organization and has not expired.
 - **GitHub browser login needs a client secret.** Register your GitHub application with **App
   registration…**, add its client secret, and give GitHub the **Callback URL** shown there.
+- **My private GitHub repositories are not listed.** Press **Check again** on the row of the
+  connection. A GitHub App reaches private repositories only where it is installed: press **Open
+  GitHub**, install the App on your account or organization, and choose the repositories. Give the App the
+  permissions **Contents**, **Issues** and **Pull requests**. For an OAuth App, an owner of the
+  organization must approve the application.
 - **GitHub says Device Flow must be enabled.** Turn on **Enable Device Flow** in the settings of your
   GitHub application, or use **Browser login**.
 - **Browser login needs an application.** On a self-managed install, register one with **App
@@ -57,5 +62,6 @@ see [Accounts](agents-accounts).
 - **The secret field is empty when I edit.** A stored secret is never shown. Leave the field empty to
   keep it, or press **Clear secret** to delete it.
 - **Deleting a registration did not break my connections.** Each keeps the application it was made
-  with; only new sign-ins under it are gone.
+  with; only new sign-ins under it are gone. A browser login through a GitHub App is the exception: it
+  needs the client secret of the registration, and stops after 8 hours.
 - **A connection says expired.** Disconnect it and connect again.

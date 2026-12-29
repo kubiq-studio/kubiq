@@ -2042,6 +2042,8 @@ pub fn install_key_bindings(cx: &mut App) {
     cx.bind_keys(crate::ui::archify::paint::key_bindings());
     cx.bind_keys(crate::ui::cells::keys::key_bindings());
     cx.bind_keys(crate::ui::code_nav::key_bindings());
+    // Last, so an open list's keys win over the bindings of the field in it.
+    cx.bind_keys(crate::ui::kit::menu::key_bindings());
     gpui_terminal::install_key_bindings(cx);
 }
 

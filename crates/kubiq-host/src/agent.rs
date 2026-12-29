@@ -537,6 +537,10 @@ pub struct ConverseOptions {
     /// The sandbox policies this launch picked, by layer name, on top of the definition's own
     /// and the defaults. Resolved in `compose_run`; only a confined run has a policy to join.
     pub policies: Vec<String>,
+    /// The four lists, the model and the mode above are all of it: the definition's own are not
+    /// added, and a `None` is the harness's own choice. Set once the user edited a conversation's
+    /// setup, so that a server they took off stays off and a wider mode does not come back.
+    pub exact: bool,
     /// Always-on instructions Kubiq adds to whatever the definition resolved — appended to the
     /// spec's `initial.instructions`, which the library writes wherever this harness reads them.
     /// Set for an agent bound to a remote (`D226`); `None` everywhere else.
@@ -549,6 +553,15 @@ pub struct ConverseOptions {
     /// The account, the model and the thinking level above are then exact, so `None` is none and
     /// never the definition's. The definition is named for its trust check only.
     pub only: Option<&'static str>,
+}
+
+/// What a definition adds to a run's lists ([`Agents::definition_brings`]).
+#[derive(Debug, Default)]
+pub struct Brings {
+    pub mcps: Vec<String>,
+    pub skills: Vec<String>,
+    pub policies: Vec<String>,
+    pub extra_rw: Vec<String>,
 }
 
 /// A sign-in into an account's config home (`D194`) that has been prepared and not yet
@@ -1249,6 +1262,34 @@ impl Agents {
     fn definition_skills(&self, id: &str, project: Option<ProjectId>) -> Option<Vec<String>> {
         self.definition_defaults(id, project)
             .and_then(|defaults| defaults.skills)
+    }
+
+    /// What a definition adds to a run's lists, with its `extends` chain folded in and scoped as
+    /// the run is: its servers, skills, write folders and policies. Empty for an id that the store
+    /// does not hold.
+    pub fn definition_brings(
+        &self,
+        id: &str,
+        project: ProjectId,
+        project_root: Option<&Path>,
+        local_agents: Option<&Path>,
+    ) -> Brings {
+        let global = self.definition_store();
+        let store = self.project_definition_store(project);
+        let mut records = crate::trust::read_definitions(&store.records_root);
+        let local = crate::trust::local_records(local_agents, &records);
+        records.extend(local);
+        let own = crate::trust::SnapshotProfiles::new(records, &store);
+        let scoped = ScopedProfileStore::new(&global, Some(&own));
+        let Some(record) = flattened(&scoped, id) else {
+            return Brings::default();
+        };
+        Brings {
+            mcps: canonical_mcps(record.defaults.mcps.clone().unwrap_or_default()),
+            skills: record.defaults.skills.clone().unwrap_or_default(),
+            policies: record.policies.clone(),
+            extra_rw: extra_rw_of(record, project_root),
+        }
     }
 
     /// Whether a definition grants `create_workspace` (D252), with its `extends` chain folded in
@@ -2751,6 +2792,8 @@ impl Agents {
             .definition
             .as_deref()
             .and_then(|definition| flattened(&definitions, definition));
+        // What the definition adds to this launch's lists: nothing, when those are exact.
+        let brings = flat.filter(|_| !options.exact);
         let instructions_text =
             match profile_name
                 .as_deref()
@@ -2766,7 +2809,7 @@ impl Agents {
         // The folders this run may write beyond the host-wide grants: the definition's own, read
         // through the run's scope, then this launch's. Only a confined run has a policy to add to.
         let extra_rw = if self.isolate {
-            let saved = flat
+            let saved = brings
                 .clone()
                 .map(|record| extra_rw_of(record, options.project_root.as_deref()))
                 .unwrap_or_default();
@@ -2780,7 +2823,7 @@ impl Agents {
         // warning — a deleted policy must not make every run that once picked it fail.
         let policies = if self.isolate {
             let store = self.policy_store();
-            let saved = flat
+            let saved = brings
                 .as_ref()
                 .map(|record| record.policies.clone())
                 .unwrap_or_default();
@@ -2822,7 +2865,7 @@ impl Agents {
                 picked_catalog.push(name.clone());
             }
         }
-        let catalog_mcps = flat
+        let catalog_mcps = brings
             .as_ref()
             .and_then(|record| record.defaults.mcps.clone())
             .map(canonical_mcps)
@@ -2841,7 +2884,9 @@ impl Agents {
                     })
                     .collect::<Vec<String>>()
             });
-        let catalog_mcps = if picked_catalog.is_empty() {
+        // An exact list is handed down even when it is empty: `None` lets the library read the
+        // definition's.
+        let catalog_mcps = if picked_catalog.is_empty() && !options.exact {
             catalog_mcps
         } else {
             Some(union(catalog_mcps.unwrap_or_default(), picked_catalog))
@@ -2865,10 +2910,10 @@ impl Agents {
         // Skills have no built-ins to split off. A run that picked none leaves the definition's
         // list to `resolve` (which also follows its `extends` chain); one that picked some hands
         // down the definition's own row with them added, since `flags.skills` outranks it.
-        let skills = if options.skills.is_empty() {
+        let skills = if options.skills.is_empty() && !options.exact {
             None
         } else {
-            let saved = flat
+            let saved = brings
                 .as_ref()
                 .and_then(|record| record.defaults.skills.clone())
                 .unwrap_or_default();
@@ -2894,6 +2939,7 @@ impl Agents {
             model: options.model,
             thinking: options.thinking,
             permission_mode: options.mode,
+            own_picks: options.exact,
             // The saved setup the picks sit on top of. `None` is a bare start, and the
             // library then falls back to whatever definition it resolves on its own.
             profile: options.definition,
@@ -5802,6 +5848,34 @@ mod tests {
                 spec.profiles
             );
         }
+
+        // Exact lists: what the definition adds is not added, so a folder taken off stays off.
+        let composed = agents
+            .compose_run(
+                "agent-2",
+                "claude-code",
+                cwd.path(),
+                Vec::new(),
+                IoModes::Structured,
+                ConverseOptions {
+                    definition: Some("review".to_string()),
+                    extra_rw: vec![at("from-launch/deep")],
+                    exact: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let spec = &composed.confined.as_ref().expect("confined").spec;
+        assert!(spec.add_dirs_rw.contains(&at("from-launch/deep")));
+        assert!(
+            !spec.add_dirs_rw.contains(&at("from-definition")),
+            "{:?}",
+            spec.add_dirs_rw
+        );
+        assert!(
+            spec.profiles.iter().any(|name| name == "always"),
+            "a default policy is not the definition's: it stays"
+        );
     }
 
     /// P6: every confined run keeps the real home, whether its conversation named a definition

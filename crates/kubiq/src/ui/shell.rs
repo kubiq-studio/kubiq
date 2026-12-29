@@ -102,6 +102,10 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         // ⌘⏎ is the search itself, whether the navigator is up or not. With a request tab in front
         // and the keyboard outside the search field, it is that tab's Send.
         .on_action(cx.listener(|this, _: &SubmitSearch, window, cx| {
+            if this.updating_agent() {
+                this.confirm_new_agent_form(window, cx);
+                return;
+            }
             if this.send_active_api(window, cx) {
                 return;
             }

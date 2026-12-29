@@ -81,6 +81,7 @@ pub(super) fn run_harness(harness: &dyn Harness, args: &[String]) -> Result<()> 
         fork: false,
         mcp_as_skill: clean_ids(run_args.mcp_as_skill.clone()),
         profile: run_args.profile.clone(),
+        own_picks: false,
     };
 
     let accounts = build_account_store();

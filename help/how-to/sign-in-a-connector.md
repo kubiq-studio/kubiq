@@ -18,4 +18,6 @@ Use this when you want Kubiq to act on a code host as you, for example to list a
 
 The connection appears in the list with a `valid` chip.
 
+A GitHub App reaches private repositories only where it is installed. If the check of the connection shows that it is not, press **Open GitHub**, install the App and choose the repositories. Then press **Check again**.
+
 If the server's certificate is not recognised, Kubiq shows its details; **Trust this certificate** or **Cancel**. To sign in again after a chip reads `expired`, disconnect the connection and connect once more. [Connectors](settings-connectors) covers registering your own application.

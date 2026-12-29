@@ -569,6 +569,25 @@ dropdown, `menu_panel`, `context_panel`, `popover`, the navigators, the picker d
 and the gaps between rows hit nothing, and without a blocking hitbox the click, hover and scroll
 reach the panel underneath.
 
+**An open `Picker` or `MultiPicker` takes every click in the window.** `menu_panel` paints a clear
+layer under its list, over all of the window. A click outside the list lands on that layer, so it
+closes the list and does nothing to the control it was over. The list itself stops the
+press of every mouse button, and the release of the left and right ones. `context_panel` has no such layer: a click outside it closes it and
+also reaches the control below.
+
+**An open list has the keyboard.** The focus goes to its search field, or to the list when it has no
+field, and goes back to where it was when the list closes. Up and Down move one cursor row, and pass
+over headings, separators and disabled rows (`kit::menu::step_cursor`). The list scrolls to keep the
+cursor in view, and the pointer moves the same cursor. Enter picks the row of a `Picker`. In a
+`MultiPicker`, Enter toggles the row and the list stays open, and ⌘⏎ or ⌃⏎ closes it. Escape closes each kind. The list
+takes these keys before the form below it, so Enter in a list never confirms a dialog. The state is
+`MenuKeys` in `ui/kit/menu.rs`. A caller adds nothing.
+
+**A set whose rows need more than one line is `kit::Checklist`.** The caller draws each row as a
+`ChecklistRow`, and `ChecklistRow::inert` is a heading or a locked tick. `list_panel` is the panel of
+all three controls, so the mouse and the keys are the same. The MCPs, Skills and Policies lists of
+the agent form are its callers.
+
 **A list hangs from the edge of its trigger.** `menu_panel` stands on a box with no size at the bottom
 corner of the trigger, or at the top corner for `MENU_ANCHOR_UP`. The list opens under its trigger
 when there is room, and `anchored` moves it into the window when there is not.
@@ -873,7 +892,7 @@ and the hover are one string. The selection goes *in* as well as out (`.selected
 is what lets one control be a filter preselected with what is narrowing the screen and a form
 preselected with what a record holds. `.captions(pairs)` groups the rows under headings, and then
 the groups are the order. Row order is otherwise `kit::multi_order`: with the search field empty
-the ticked rows are drawn first, under a query nothing is pinned — a ticked row lifted above better
+the rows that were ticked when the list opened are drawn first, under a query nothing is pinned — a ticked row lifted above better
 matches reads as a match it is not — and a list with no search field is never reordered at all.
 `tech/components.md` carries the rest, including the states filter that is its first use.
 

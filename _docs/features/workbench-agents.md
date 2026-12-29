@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The rail's Agents mode — a row of parallel columns, each a transcript and a composer over one live conversation, tabs that group agents into a column, the bench of agents no column is showing, the sidebar that lists every conversation the window holds, the three-dots menu over a live agent, and the New agent form all three surfaces raise.
 read_when: you are changing the agents screen — its columns, its tabs, what a tab drag means, the bench, the sidebar, a column's composer or footer, or the New agent form
-updated: 2026-12-27
+updated: 2026-12-28
 verified: 2026-12-26
 code_anchors: [crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/agents.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/state/new_agent.rs, crates/kubiq/src/app/new_agent.rs, crates/kubiq/src/ui/new_agent.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/conversation/lineage.rs, crates/kubiq/tests/conversation.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/agents/sidebar.rs, crates/kubiq/src/ui/agents/column.rs, crates/kubiq/src/state/status.rs, crates/kubiq/src/ui/work.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/tests/agents.rs, crates/kubiq/src/app/mission.rs]
 depends_on: [feat-workbench, tech-ui, feat-chat]
@@ -259,8 +259,10 @@ mission's planner and worker pick, and the window moves the last-used start targ
 for and the tools it answers — and what is ticked rides out on `StartConversation::mcps` or is
 written into `AgentDefinition::mcps`. This build lists Test, Project info, Manage Kubiq tasks, and Use
 kubiq tasks. It is a checklist and not a picker because several servers may be
-asked for at once, so the panel is the same `deferred`/`anchored` shape the pickers are built on
-with check-box rows in it, opening upward from the footer and staying down across ticks. The
+asked for at once and a row takes three lines, so the panel is `kit::Checklist`, opening upward from
+the footer and staying down across ticks. It has the mouse and the keys of a `MultiPicker`: Up and
+Down move, Enter ticks, ⌘⏎ or Escape closes the list and leaves the form up. The cursor passes over
+a heading and a locked row. `Skills` and `Policies` use the same panel. The
 host resolves a ticked name that is not a built-in against the skill and MCP catalog
 ([`../tech/agent-manager.md`](../tech/agent-manager.md), `D196`), where a project's layer shadows the
 application's, and `skills` rides beside `mcps` on `StartConversation`, `AgentPicks` and
@@ -287,8 +289,9 @@ the form. `Done`, Escape and the backdrop add a path still typed in the field fi
 keeps the dialog open with its error. The folders seed from the chosen definition's `grants`, a saved definition keeps them, and
 a start sends them as `grants`; the mission launchers send none. A folder that does not exist yet is
 created when a confined run starts, and one that cannot be created is left out of that run with a
-log warning rather than failing it (`Agents::rw_folder_ready`). A conversation's launch folders
-and picked policies are written on its row, so a revive after a restart is confined with them.
+log warning rather than failing it (`Agents::rw_folder_ready`). A conversation's launch folders,
+picked policies, MCP servers and skills are written on its row, so a revive after a restart and a
+fork launch with them.
 
 **The form's footer warns about a server that needs a sign-in.** One line appears when a ticked
 catalog MCP server is `Missing`, `Expired` or `Failed` in `settings.mcp_auth`. The state is looked
@@ -425,8 +428,8 @@ Fork (`ReviveConversation` with a fresh `agent_id`) copies the run directory and
 agent in the copy from this point on, leaving the source untouched.
 
 **The menu is in three sections, and the two hairlines between them are rows.** What the harness is
-doing (Stop, Abort, Unload, Resume), what the reader can reach for (Info, Fork and the three
-toggles), and what puts the conversation away (Hide, Close). A separator occupies an index in
+doing (Stop, Abort, Unload, Resume), what the reader can reach for (Info, *Update agent settings*,
+Fork and the three toggles), and what puts the conversation away (Hide, Close). A separator occupies an index in
 `lifecycle_menu_rows` and a dead arm in `pick_conversation_menu`, because the rows are dispatched by
 position: a hairline that did not take a place in the list would slide every row below it onto the
 wrong verb.
@@ -453,6 +456,25 @@ Three buttons at the foot reveal a folder in the desktop's own file manager — 
 (`WorkAgent::run_dir`), the configuration directory the library resolved (`WorkAgent::config_dir`),
 and the folder holding the capture, which is there only while there is a capture. A folder the host
 has reported no path for is drawn dead rather than dropped.
+
+**Update agent settings changes what an agent runs with and keeps its history.** The row sends
+`AskConversationSetup`, and the host's `ConversationSetup` opens the New agent form with
+`Purpose::Update` (`AppState::show_agent_settings`). The dialog edits the model, the effort, the
+mode, the extra folders, the policies, the MCP servers and the skills. The harness and the account
+are read only, because the session belongs to them. The definition's prompt, the subagent ceiling
+and the remote binding are not in it. The lists open with what the definition adds already ticked,
+and a save makes them exact: a server that the user takes off stays off, whatever the definition
+says. The mode is exact too: *The harness's own* never means the definition's mode. Default policies
+always apply. Enter and ⌘⏎ save, and then answer the confirm.
+A save does nothing while no answer changed. For a running agent the button reads *Save and
+restart*, and a confirm says that the change requires a restart. `Restart` sends
+`UpdateConversationSetup`: the host stops the process, replaces the setup and resumes the same
+harness session under the same `agent_id`, so the transcript stays. The turn in progress is lost.
+The subscriptions of the agent to space events stay with the session. A harness that gave no
+session id, or an ACP agent that cannot load one, cannot continue its session, and the confirm says
+that the agent starts without its memory. An agent that does not run takes the setup with no confirm and stays
+stopped until its next launch. An agent that a space started is refused, because the user consented
+to that setup in the space's own dialog.
 
 **Three toggles sit between Fork and the closing pair, and they are Kubiq's own rather than the
 harness's.**
@@ -493,8 +515,8 @@ own index.
 
 **Each item of the fixed list disables rather than disappears when it does not apply** — Stop only while a turn runs, Abort and Unload only
 while launched, Resume only while it is not, Fork only while nothing is in flight (copying a session
-store mid-append tears the last record), Hide only while a chat tab is attached, Info and Close
-always — so the shape of that list never changes under
+store mid-append tears the last record), Hide only while a chat tab is attached, Info, *Update agent
+settings* and Close always — so the shape of that list never changes under
 the cursor. The labels and their enablement are one list of pairs,
 `ui::conversation::lifecycle_menu_rows`, because `AppState::pick_conversation_menu` dispatches by
 position and a row in one copy of the list and not another is a menu whose rows do the wrong thing.
@@ -842,7 +864,8 @@ sees it. `steer_column()` is the one thing this screen sends through the Enter k
 nothing itself; `close_all_conversations()` is `bench_agent()` for every tab in every column, not
 `end_conversation()`. The lifecycle menu's rows resolve by position through
 `pick_conversation_menu()` onto `cancel_turn()`, `abort_agent()`, `unload_agent()`,
-`resume_agent()`, a dead index for the hairline, `open_conversation_info()`, `fork_conversation()`,
+`resume_agent()`, a dead index for the hairline, `open_conversation_info()`, `open_agent_settings()`,
+`fork_conversation()`,
 `toggle_conversation_persistent()`, `toggle_conversation_accept_all()`,
 `toggle_conversation_debug_dump()`, a second dead index, `hide_conversation_view()` — which finds
 the chat tab attached to this agent and closes it, ending nothing — and the confirm

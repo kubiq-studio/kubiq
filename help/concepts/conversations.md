@@ -25,6 +25,8 @@ The three-dots menu also holds the verbs for a conversation's life:
 - **Stop** interrupts the turn in progress and leaves the harness running.
 - **Abort** and **Unload** shut the harness down and keep the conversation; **Resume** starts it again
   where it left off.
+- **Update agent settings** changes the MCP servers, skills, policies and other settings of the agent. A
+  running agent restarts and continues the same conversation.
 - **Fork** copies the conversation and continues the copy as a second agent, leaving the first
   untouched.
 - **Make persistent** keeps the conversation across a restart of Kubiq, for harnesses that keep their

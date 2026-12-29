@@ -1065,9 +1065,9 @@ impl AppState {
     /// ```text
     /// 0 Stop   1 Abort   2 Unload   3 Resume
     /// 4 ─────
-    /// 5 Info   6 Fork   7 persistence   8 accept-all   9 dump
-    /// 10 ─────
-    /// 11 Hide   12 Close
+    /// 5 Info   6 Update agent settings   7 Fork   8 persistence   9 accept-all   10 dump
+    /// 11 ─────
+    /// 12 Hide   13 Close
     /// ```
     ///
     /// The order is [`crate::ui::conversation::lifecycle_menu_rows`]'s and nothing else's — the
@@ -1091,13 +1091,14 @@ impl AppState {
             3 => self.resume_agent(agent_id, cx),
             // 4 is the hairline above the tools.
             5 => self.open_conversation_info(agent_id, cx),
-            6 => self.fork_conversation(agent_id, cx),
-            7 => self.toggle_conversation_persistent(agent_id, cx),
-            8 => self.toggle_conversation_accept_all(agent_id, cx),
-            9 => self.toggle_conversation_debug_dump(agent_id, cx),
-            // 10 is the hairline above the closing pair.
-            11 => self.hide_conversation_view(agent_id, cx),
-            12 => {
+            6 => self.open_agent_settings(agent_id, cx),
+            7 => self.fork_conversation(agent_id, cx),
+            8 => self.toggle_conversation_persistent(agent_id, cx),
+            9 => self.toggle_conversation_accept_all(agent_id, cx),
+            10 => self.toggle_conversation_debug_dump(agent_id, cx),
+            // 11 is the hairline above the closing pair.
+            12 => self.hide_conversation_view(agent_id, cx),
+            13 => {
                 self.workbench.confirm_end_conversation = Some(agent_id);
                 cx.notify();
             }

@@ -4587,6 +4587,35 @@ pub enum Message {
     ResumeConversation {
         agent_id: AgentId,
     },
+    /// Ask what a conversation launches with, to edit it. Answered by
+    /// [`Message::ConversationSetup`], to the asking window only.
+    AskConversationSetup {
+        agent_id: AgentId,
+    },
+    /// The answer to [`Message::AskConversationSetup`].
+    ConversationSetup {
+        agent_id: AgentId,
+        /// The project whose definitions and catalog the conversation runs with.
+        project_id: ProjectId,
+        agent_type: String,
+        account: Option<String>,
+        /// What the next launch uses. The lists hold what the definition brings as well.
+        setup: RunSetup,
+        /// A process runs now, so an update has to restart it.
+        running: bool,
+        /// The next launch continues the harness's own session. `false` when the user sent a turn
+        /// and the harness gave no session id: a restart then loses what the agent remembers.
+        resumes: bool,
+        /// Why this conversation takes no update. The other fields are then of no use.
+        refused: Option<String>,
+    },
+    /// Replace what a conversation launches with. A process that runs is stopped, and started
+    /// again in the same harness session under the same `agent_id`. The transcript stays. A
+    /// conversation with no process starts with the new setup at its next launch.
+    UpdateConversationSetup {
+        agent_id: AgentId,
+        setup: RunSetup,
+    },
     /// Mark a conversation as one that outlives the window: its record and its run directory are
     /// kept, and it comes back after a restart rather than being collected.
     ///
@@ -5611,6 +5640,7 @@ impl Message {
             | Message::ResumeHarnessSession { project_id, .. }
             | Message::HarnessHistory { project_id, .. }
             | Message::ConversationStarted { project_id, .. }
+            | Message::ConversationSetup { project_id, .. }
             | Message::SearchProject { project_id, .. }
             | Message::CancelSearch { project_id, .. }
             | Message::SearchMatches { project_id, .. }
@@ -5987,6 +6017,32 @@ pub struct AgentPicks {
     #[serde(default)]
     pub grants: Vec<crate::settings::Grant>,
     /// The sandbox policies this launch runs under, as in [`Message::StartConversation`].
+    #[serde(default)]
+    pub policies: Vec<String>,
+}
+
+/// What an update can change about a conversation that exists
+/// ([`Message::UpdateConversationSetup`]).
+///
+/// The harness, the account and the folder are not here: the harness keeps its session under them,
+/// so a change loses the history. The lists are **exact**, unlike the picks of [`AgentPicks`]: what
+/// the definition brings and a list does not hold is off.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunSetup {
+    /// `None` is the harness's own choice, for these three.
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub thinking: Option<String>,
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub mcps: Vec<String>,
+    #[serde(default)]
+    pub skills: Vec<String>,
+    #[serde(default)]
+    pub grants: Vec<crate::settings::Grant>,
+    /// The sandbox policies on top of the default ones, which always apply.
     #[serde(default)]
     pub policies: Vec<String>,
 }

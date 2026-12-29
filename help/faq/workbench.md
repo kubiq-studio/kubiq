@@ -2,7 +2,7 @@
 id: faq-workbench
 title: Workbench questions
 summary: What people ask about tabs, panels and the window.
-keywords: [tab, panel, dock, window, layout, rail, mode]
+keywords: [tab, panel, dock, window, layout, rail, mode, dropdown, keyboard]
 order: 20
 related: [workbench-panels, panes]
 ---
@@ -18,6 +18,10 @@ Some kinds of panel only sit in some regions. The explorer stays in the left or 
 ## Can I move panels with the keyboard?
 
 No. You move a panel by dragging its tab, and a tab's right-click menu offers **Hide**, **Close** and **Pin** but not a move. See [Split and move panes](how-to-split-and-move-panes).
+
+## Can I use a dropdown with the keyboard?
+
+Yes. Open the list, then press **Up** and **Down** to move between the rows and **Enter** to pick one. In a list with a search field, type to filter it. In a list that takes several values, **Enter** ticks or clears the row, and **⌘⏎** or **Ctrl+Enter** closes the list. **Escape** closes a list and picks nothing.
 
 ## Why does my tab have no ×?
 

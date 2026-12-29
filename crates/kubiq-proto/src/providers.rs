@@ -1732,6 +1732,9 @@ pub struct Reach {
     pub ok: bool,
     #[serde(default)]
     pub note: String,
+    /// The page at the provider where a person gives the right that is missing, or a wider one.
+    #[serde(default)]
+    pub link: Option<String>,
 }
 
 /// What a test of a project provider found.

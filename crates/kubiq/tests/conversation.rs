@@ -40,7 +40,7 @@ use kubiq_proto::conversation::{
     ToolCallPatch, ToolCallRecord, ToolKind, ToolStatus, UsageRecord,
 };
 use kubiq_proto::ids::{ProjectId, SessionId};
-use kubiq_proto::messages::{AgentTypeInfo, Message};
+use kubiq_proto::messages::{AgentTypeInfo, Message, RunSetup};
 use kubiq_proto::projects::{ProjectHealth, ProjectRecord, ProjectSnapshot};
 use kubiq_proto::work::{Activity, AgentId, WorkAgent, WorkSession};
 
@@ -1047,7 +1047,9 @@ fn the_permission_dialog_reads_the_call_and_escape_closes_it_unanswered(cx: &mut
 /// be caught.
 #[test]
 fn the_lifecycle_menu_disables_resume_while_launched_and_unload_once_it_is_not() {
-    use kubiq::ui::conversation::lifecycle_menu_rows;
+    use kubiq::ui::conversation::{
+        LIFECYCLE_CLOSING_RULE, LIFECYCLE_DUMP_ROW, lifecycle_menu_rows,
+    };
 
     let mut conversation = Conversation::new(
         AgentId::generate(),
@@ -1062,8 +1064,8 @@ fn the_lifecycle_menu_disables_resume_while_launched_and_unload_once_it_is_not()
     let rows = lifecycle_menu_rows(&conversation, false, false, false, true, true);
     assert_eq!(
         rows.len(),
-        13,
-        "four verbs, five tools, two closings, two rules"
+        14,
+        "four verbs, six tools, two closings, two rules"
     );
     assert!(rows[0].1, "a turn is running");
     assert!(rows[1].1, "there is a process to kill");
@@ -1075,20 +1077,24 @@ fn the_lifecycle_menu_disables_resume_while_launched_and_unload_once_it_is_not()
         "the tools section opens with the reading"
     );
     assert!(rows[5].1, "the panel draws a record already in hand");
-    assert!(!rows[6].1, "a turn is in flight");
-    assert_eq!(rows[7].0, "Make persistent", "not kept yet");
-    assert_eq!(rows[8].0, "Accept all", "not overriding yet");
-    assert_eq!(rows[9].0, "Dump messages", "nothing is being written yet");
-    assert_eq!(rows[10].0, "", "the hairline above the closing pair");
-    assert_eq!(rows[11].0, "Hide", "putting the view away ends nothing");
-    assert!(rows[11].1, "a chat tab is attached to hide");
-    assert_eq!(rows[12].0, "Close", "the destructive verb stays last");
-    assert!(rows[12].1, "always enabled");
+    assert_eq!(rows[6].0, "Update agent settings");
+    assert!(rows[6].1, "a restart is what it is for");
+    assert!(!rows[7].1, "a turn is in flight");
+    assert_eq!(rows[8].0, "Make persistent", "not kept yet");
+    assert_eq!(rows[9].0, "Accept all", "not overriding yet");
+    assert_eq!(rows[10].0, "Dump messages", "nothing is being written yet");
+    assert_eq!(rows[11].0, "", "the hairline above the closing pair");
+    // The menu puts the rows of the other agents in front of this rule, by this index.
+    assert_eq!((LIFECYCLE_DUMP_ROW, LIFECYCLE_CLOSING_RULE), (10, 11));
+    assert_eq!(rows[12].0, "Hide", "putting the view away ends nothing");
+    assert!(rows[12].1, "a chat tab is attached to hide");
+    assert_eq!(rows[13].0, "Close", "the destructive verb stays last");
+    assert!(rows[13].1, "always enabled");
 
     // Nothing is looking at it: there is no view to put away, so the row is drawn dead rather
     // than refused after the click.
     let rows = lifecycle_menu_rows(&conversation, false, false, false, true, false);
-    assert!(!rows[11].1, "no chat tab is attached");
+    assert!(!rows[12].1, "no chat tab is attached");
 
     // Unloaded: no turn to stop, nothing to unload, Resume is what applies now.
     conversation.launched = false;
@@ -1098,33 +1104,33 @@ fn the_lifecycle_menu_disables_resume_while_launched_and_unload_once_it_is_not()
     assert!(!rows[1].1, "there is no process left to kill");
     assert!(!rows[2].1, "there is no harness to unload");
     assert!(rows[3].1, "not launched");
-    assert!(rows[6].1, "nothing is in flight to tear");
+    assert!(rows[7].1, "nothing is in flight to tear");
     assert_eq!(
-        rows[7].0, "Stop persisting",
+        rows[8].0, "Stop persisting",
         "the label says which way it goes"
     );
     assert_eq!(
-        rows[8].0, "Stop accepting all",
+        rows[9].0, "Stop accepting all",
         "the label says which way it goes"
     );
     assert_eq!(
-        rows[9].0, "Stop dumping",
+        rows[10].0, "Stop dumping",
         "the label says which way it goes"
     );
-    assert!(rows[12].1, "always enabled");
+    assert!(rows[13].1, "always enabled");
 
     // A harness that keeps its sessions outside the run directory — grok — can be neither kept
     // nor forked, because Kubiq would be keeping and copying a directory that holds none of it.
     // The other two toggles are Kubiq's own and answer to no harness, so they stay live.
     let rows = lifecycle_menu_rows(&conversation, false, false, false, false, true);
     assert!(
-        !rows[6].1,
+        !rows[7].1,
         "a copy would share one store rather than diverge"
     );
-    assert!(!rows[7].1, "keeping the directory would preserve nothing");
-    assert!(rows[8].1, "Kubiq answers the requests, not the harness");
-    assert!(rows[9].1, "Kubiq writes the file, not the harness");
-    assert!(rows[12].1, "closing is still the user's to press");
+    assert!(!rows[8].1, "keeping the directory would preserve nothing");
+    assert!(rows[9].1, "Kubiq answers the requests, not the harness");
+    assert!(rows[10].1, "Kubiq writes the file, not the harness");
+    assert!(rows[13].1, "closing is still the user's to press");
 }
 
 /// The lifecycle glyph's own rule, pulled out the same way the menu's is: derived from
@@ -3146,6 +3152,198 @@ fn the_resume_tab_lists_history_and_resumes_one(cx: &mut TestAppContext) {
         )
     });
     assert!(sent, "the resume carries the entry's fields");
+}
+
+/// *Update agent settings*: the menu asks the host, the answer raises the dialog on what the agent
+/// runs with, and a save of a running agent asks before it restarts it. Nothing goes out until the
+/// confirm is answered.
+#[gpui::test]
+fn updating_a_running_agents_settings_asks_before_it_restarts(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let id = AgentId::generate();
+    fixture.started(an_agent(id), cx);
+    let _ = fixture.said();
+    open_settings(&fixture, id, true, None, cx);
+
+    fixture.state.update(cx, |state, cx| {
+        state.save_agent_settings(cx);
+        assert!(!confirming(state), "nothing changed, nothing to save");
+        state.toggle_new_agent_mcp("kubiq-ask".to_string(), cx);
+        state.toggle_new_agent_mcp("project-info".to_string(), cx);
+        state.save_agent_settings(cx);
+        assert!(confirming(state), "a running agent is asked about");
+    });
+    draw(&fixture, cx);
+    assert!(!fixture.said().iter().any(is_setup_update));
+
+    // Escape takes the question down and keeps the answers.
+    cancel(&fixture, cx);
+    fixture.state.update(cx, |state, cx| {
+        assert!(!confirming(state));
+        assert!(state.new_agent_form().is_some(), "one layer at a time");
+        state.save_agent_settings(cx);
+        state.apply_agent_settings(cx);
+        assert!(state.new_agent_form().is_none());
+    });
+    let said = fixture.said();
+    let sent: Vec<_> = said.iter().filter(|it| is_setup_update(it)).collect();
+    let [Message::UpdateConversationSetup { agent_id, setup }] = sent.as_slice() else {
+        panic!("one update: {said:?}");
+    };
+    assert_eq!(*agent_id, id);
+    assert_eq!(setup.mcps, vec!["kubiq-ask".to_string()]);
+    assert_eq!(
+        setup.policies,
+        vec!["offline".to_string()],
+        "kept as it was"
+    );
+}
+
+/// Enter and ⌘⏎ save the dialog and answer its question, with the keyboard in the composer when the
+/// dialog opened.
+#[gpui::test]
+fn the_keyboard_saves_the_settings_and_answers_the_restart(cx: &mut TestAppContext) {
+    for keys in ["enter", "cmd-enter"] {
+        let fixture = Fixture::open(cx);
+        cx.update(kubiq::app::install_key_bindings);
+        let id = AgentId::generate();
+        fixture.started(an_agent(id), cx);
+        open_settings(&fixture, id, true, None, cx);
+        draw(&fixture, cx);
+        fixture.state.update(cx, |state, cx| {
+            state.toggle_new_agent_mcp("kubiq-ask".to_string(), cx)
+        });
+        draw(&fixture, cx);
+
+        cx.simulate_keystrokes(fixture.window.into(), keys);
+        assert!(fixture.state.read_with(cx, |state, _| confirming(state)));
+        assert!(!fixture.said().iter().any(is_setup_update));
+        draw(&fixture, cx);
+        cx.simulate_keystrokes(fixture.window.into(), keys);
+        assert!(fixture.said().iter().any(is_setup_update), "{keys}");
+    }
+}
+
+/// An agent that does not run has nothing to restart, so its save asks nothing. A refusal raises
+/// no dialog, and neither does an answer that no menu asked for.
+#[gpui::test]
+fn a_stopped_agent_saves_its_settings_with_no_question(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let id = AgentId::generate();
+    fixture.started(an_agent(id), cx);
+    open_settings(&fixture, id, false, None, cx);
+    draw(&fixture, cx);
+    fixture.state.update(cx, |state, cx| {
+        state.toggle_new_agent_mcp("kubiq-ask".to_string(), cx);
+        state.save_agent_settings(cx);
+        assert!(state.new_agent_form().is_none());
+    });
+    assert_eq!(
+        fixture
+            .said()
+            .iter()
+            .filter(|it| is_setup_update(it))
+            .count(),
+        1
+    );
+
+    fixture
+        .host
+        .send(To::Everyone, a_setup_answer(&fixture, id, false, None));
+    cx.run_until_parked();
+    fixture
+        .state
+        .read_with(cx, |state, _| assert!(state.new_agent_form().is_none()));
+
+    fixture
+        .state
+        .update(cx, |state, cx| state.pick_conversation_menu(id, 6, cx));
+    let why = Some("Not here.".to_string());
+    fixture
+        .host
+        .send(To::Everyone, a_setup_answer(&fixture, id, false, why));
+    cx.run_until_parked();
+    fixture
+        .state
+        .read_with(cx, |state, _| assert!(state.new_agent_form().is_none()));
+}
+
+fn a_setup_answer(
+    fixture: &Fixture,
+    agent_id: AgentId,
+    running: bool,
+    refused: Option<String>,
+) -> Message {
+    Message::ConversationSetup {
+        agent_id,
+        project_id: fixture.project,
+        agent_type: "claude-code".to_string(),
+        account: None,
+        setup: RunSetup {
+            mcps: vec!["project-info".to_string()],
+            policies: vec!["offline".to_string()],
+            ..Default::default()
+        },
+        running,
+        resumes: true,
+        refused,
+    }
+}
+
+/// Pick the menu row, prove the question went out, and answer it.
+fn open_settings(
+    fixture: &Fixture,
+    id: AgentId,
+    running: bool,
+    refused: Option<String>,
+    cx: &mut TestAppContext,
+) {
+    fixture
+        .state
+        .update(cx, |state, cx| state.pick_conversation_menu(id, 6, cx));
+    assert!(
+        fixture
+            .said()
+            .iter()
+            .any(|it| matches!(it, Message::AskConversationSetup { agent_id } if *agent_id == id))
+    );
+    fixture
+        .host
+        .send(To::Everyone, a_setup_answer(fixture, id, running, refused));
+    cx.run_until_parked();
+    fixture.state.read_with(cx, |state, _| {
+        let form = state.new_agent_form().expect("the dialog is up");
+        assert_eq!(form.mcps, vec!["project-info".to_string()]);
+    });
+}
+
+fn confirming(state: &AppState) -> bool {
+    state
+        .new_agent_form()
+        .and_then(|form| form.update.as_ref())
+        .is_some_and(|update| update.confirming)
+}
+
+fn is_setup_update(message: &Message) -> bool {
+    matches!(message, Message::UpdateConversationSetup { .. })
+}
+
+/// Paint the window once: the dialog and its confirm are drawn, not only held.
+fn draw(fixture: &Fixture, cx: &mut TestAppContext) {
+    let mut visual = VisualTestContext::from_window(fixture.window.into(), cx);
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+}
+
+fn cancel(fixture: &Fixture, cx: &mut TestAppContext) {
+    fixture
+        .window
+        .update(cx, |_, window, cx| {
+            fixture.state.update(cx, |state, cx| {
+                state.cancel_dialog(&kubiq::app::DialogCancel, window, cx)
+            })
+        })
+        .expect("the window is open");
+    cx.run_until_parked();
 }
 
 /// The chat of a background agent says who controls it, and its composer is closed until the user

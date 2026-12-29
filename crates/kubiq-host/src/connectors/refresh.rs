@@ -165,7 +165,8 @@ fn keep(store: &Store, connection: &Connection, token: &Token) {
 
 /// Why a refresh gave no token.
 enum Refusal {
-    /// The provider refused the refresh token itself (`invalid_grant`). Only a new sign-in helps.
+    /// The provider refused the refresh token itself (`invalid_grant`, or `bad_refresh_token` at
+    /// GitHub). Only a new sign-in helps.
     Rejected(String),
     /// Anything else: the network, the provider, a missing application.
     Failed(String),
@@ -200,7 +201,8 @@ fn refresh(
     if let Some(error) = answer.get("error").and_then(Value::as_str) {
         let reason = format!("the provider refused the refresh: {error}");
         return Err(match error {
-            "invalid_grant" => Refusal::Rejected(reason),
+            // GitHub has a word of its own for a refresh token that is used, expired or revoked.
+            "invalid_grant" | "bad_refresh_token" => Refusal::Rejected(reason),
             _ => Refusal::Failed(reason),
         });
     }

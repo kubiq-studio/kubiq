@@ -10,7 +10,8 @@ use kubiq_proto::connectors::ProviderId;
 use kubiq_proto::ids::ConnectionId;
 use kubiq_proto::providers::{
     Anchor, Category, CheckState, DraftAt, ItemLink, ItemQuery, ItemWrite, NewItem, NewPull,
-    PullRef, PullState, PullWrite, Refusal, Role, Side, StateLabel, Strategy, Verdict, Whose,
+    PullRef, PullState, PullWrite, Reach, Refusal, Role, Side, StateLabel, Strategy, Verdict,
+    Whose,
 };
 use kubiq_proto::tasksrc::{RemoteContainerId, RemoteItemId, Revision};
 use serde_json::{Value, json};
@@ -1329,4 +1330,197 @@ fn the_next_page_is_followed_on_the_same_server_only() {
     let rows = provider(&script).containers(&who()).expect("a list");
     assert_eq!(rows.len(), 1);
     script.done();
+}
+
+// ── what a sign-in can reach ─────────────────────────────────────────
+
+const INSTALLATIONS: &str = "/user/installations?per_page=100";
+const APPS: &str = "https://github.com/settings/apps";
+const APPLICATIONS: &str = "https://github.com/settings/applications";
+
+/// A script and an identity for a token of another kind.
+fn signed(token: &str) -> (Script, Identity) {
+    let script = Script::new("https://api.github.com", &format!("Bearer {token}"));
+    script.get("/user", json!({ "login": "ada" }));
+    let who = Identity {
+        token: Some(token.into()),
+        ..who()
+    };
+    (script, who)
+}
+
+/// An installation with every permission that Kubiq uses.
+fn installation(login: &str, selection: &str) -> Value {
+    json!({
+        "html_url": format!("https://github.com/organizations/{login}/settings/installations/7"),
+        "account": { "login": login },
+        "repository_selection": selection,
+        "permissions": {
+            "metadata": "read", "contents": "write", "issues": "write", "pull_requests": "write"
+        },
+        "suspended_at": null
+    })
+}
+
+/// The rows after the sign-in, for a GitHub App with these installations.
+fn reached(held: Vec<Value>) -> Vec<Reach> {
+    let (script, who) = signed("ghu_secret");
+    // GitHub can send the header with no scope in it. It says nothing about an App.
+    script.header("x-oauth-scopes", "");
+    script.get(
+        INSTALLATIONS,
+        json!({ "total_count": held.len(), "installations": held }),
+    );
+    let mut rows = provider(&script).reach(&who, None).expect("rows");
+    script.done();
+    assert!(rows[0].ok && rows[0].label == "Signed in as ada");
+    rows.remove(0);
+    rows
+}
+
+#[test]
+fn an_app_that_is_not_installed_reaches_no_private_repository() {
+    let rows = reached(Vec::new());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].label, "Private repositories");
+    assert!(!rows[0].ok);
+    assert!(rows[0].note.contains("public repositories only"));
+    assert_eq!(rows[0].link.as_deref(), Some(APPS));
+}
+
+#[test]
+fn an_app_installed_for_all_repositories_has_nothing_to_add() {
+    let rows = reached(vec![installation("acme", "all")]);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].ok);
+    assert!(rows[0].note.contains("acme (all repositories)"));
+    assert_eq!(rows[0].link, None);
+}
+
+#[test]
+fn a_missing_permission_and_selected_repositories_link_to_the_installation() {
+    let mut acme = installation("acme", "selected");
+    acme["permissions"]
+        .as_object_mut()
+        .unwrap()
+        .remove("issues");
+    let page = acme["html_url"].as_str().map(str::to_string);
+    let rows = reached(vec![acme, installation("ada", "selected")]);
+    let said: Vec<(&str, bool)> = rows
+        .iter()
+        .map(|row| (row.label.as_str(), row.ok))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("Private repositories", true),
+            ("Private repositories of ada", true),
+            ("Issues of acme", false),
+        ]
+    );
+    assert_eq!(rows[0].link, page);
+    assert!(rows[1].link.as_deref().unwrap().contains("/ada/"));
+    assert_eq!(rows[2].link, page);
+}
+
+#[test]
+fn a_suspended_installation_is_no_reach() {
+    let suspended = with(
+        installation("acme", "all"),
+        "suspended_at",
+        json!("2026-12-01T10:00:00Z"),
+    );
+    let page = suspended["html_url"].as_str().map(str::to_string);
+    let rows = reached(vec![suspended.clone()]);
+    assert_eq!(rows.len(), 1);
+    assert!(!rows[0].ok && rows[0].note.contains("acme is suspended"));
+    assert_eq!(rows[0].link, page);
+
+    let rows = reached(vec![suspended, installation("ada", "all")]);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].ok && !rows[0].note.contains("acme"));
+}
+
+#[test]
+fn a_link_to_another_server_is_dropped() {
+    for url in [
+        "https://evil.example.com/settings/installations/7",
+        "https://github.com.evil.example.com/settings/installations/7",
+    ] {
+        let rows = reached(vec![with(
+            installation("acme", "selected"),
+            "html_url",
+            json!(url),
+        )]);
+        assert!(rows[0].ok);
+        assert_eq!(rows[0].link, None);
+    }
+}
+
+#[test]
+fn installations_that_cannot_be_read_do_not_fail_the_sign_in() {
+    let (script, who) = signed("ghu_secret");
+    script.refuse(
+        "GET",
+        INSTALLATIONS,
+        Value::Null,
+        403,
+        json!({ "message": "No" }),
+    );
+    let rows = provider(&script).reach(&who, None).expect("rows");
+    script.done();
+    assert!(rows[0].ok && !rows[1].ok);
+}
+
+#[test]
+fn only_an_oauth_app_is_told_about_the_approval_of_an_organization() {
+    for (token, scopes, ok, link) in [
+        ("gho_secret", "read:org, repo", true, Some(APPLICATIONS)),
+        ("gho_secret", "read:org", false, None),
+        ("ghp_secret", "repo", true, None),
+        ("ghp_secret", "public_repo", false, None),
+    ] {
+        let (script, who) = signed(token);
+        script.header("x-oauth-scopes", scopes);
+        let rows = provider(&script).reach(&who, None).expect("rows");
+        script.done();
+        assert_eq!(rows.len(), 2, "{token} {scopes}");
+        assert_eq!(rows[1].ok, ok, "{token} {scopes}");
+        assert_eq!(rows[1].link.as_deref(), link, "{token} {scopes}");
+        assert_eq!(rows[1].note.is_empty(), ok && link.is_none());
+    }
+}
+
+#[test]
+fn a_repository_that_is_not_found_says_that_it_can_be_private() {
+    let missing = |token: &str, held: Option<Vec<Value>>| {
+        let (script, who) = signed(token);
+        script.refuse(
+            "GET",
+            "/repos/acme/shop",
+            Value::Null,
+            404,
+            json!({ "message": "Not Found" }),
+        );
+        if let Some(held) = held {
+            script.get(INSTALLATIONS, json!({ "installations": held }));
+        }
+        let rows = provider(&script)
+            .reach(&who, Some(&binding()))
+            .expect("rows");
+        script.done();
+        assert_eq!(rows.len(), 2);
+        assert!(!rows[1].ok && rows[1].note.contains("private repository"));
+        rows[1].clone()
+    };
+    let row = missing("ghu_secret", Some(vec![installation("ada", "all")]));
+    assert!(row.note.contains("not installed for acme"));
+    assert_eq!(row.link.as_deref(), Some(APPS));
+
+    let row = missing("ghu_secret", Some(vec![installation("Acme", "selected")]));
+    assert!(row.link.unwrap().contains("/installations/7"));
+
+    let row = missing("gho_secret", None);
+    assert_eq!(row.link.as_deref(), Some(APPLICATIONS));
+    assert_eq!(missing("ghp_secret", None).link, None);
 }

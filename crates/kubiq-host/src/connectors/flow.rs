@@ -549,6 +549,7 @@ pub fn reach(settings: &Settings, store: &Store, id: ConnectionId) -> Vec<Reach>
             label: format!("Signed in as {name}"),
             ok: true,
             note: String::new(),
+            link: None,
         },
         Err(why) => Reach {
             label: "Sign-in".into(),
@@ -567,6 +568,7 @@ pub fn reach(settings: &Settings, store: &Store, id: ConnectionId) -> Vec<Reach>
                 Failure::Connect(ConnectError::Tls(note) | ConnectError::Http(note)) => note,
                 Failure::Connect(_) | Failure::Cancelled => "The sign-in is refused.".into(),
             },
+            link: None,
         },
     }]
 }
@@ -664,6 +666,7 @@ pub fn check_app(
             label: label.into(),
             ok: found.is_ok(),
             note: found.map_or_else(|why| why, str::to_string),
+            link: None,
         });
     }
     if rows.is_empty() {
@@ -671,6 +674,7 @@ pub fn check_app(
             label: "Check".into(),
             ok: false,
             note: "This provider has no sign-in that uses an application.".into(),
+            link: None,
         });
     }
     rows
@@ -752,9 +756,11 @@ fn whoami(job: &Job, token: &str, auth: AuthKind) -> Result<String, Failure> {
     let row = providers::of(job.provider);
     let url = providers::api_url(job.provider, job.instance.as_deref(), row.whoami)?;
     let origin = providers::instance_origin(job.provider, job.instance.as_deref())?;
-    let body = with_trust(job, &origin, |pin| match devops && auth == AuthKind::Token {
-        true => http::get_json_basic(pin, &url, token),
-        false => http::get_json(pin, &url, Some(token)),
+    let body = with_trust(job, &origin, |pin| {
+        match devops && auth == AuthKind::Token {
+            true => http::get_json_basic(pin, &url, token),
+            false => http::get_json(pin, &url, Some(token)),
+        }
     })?;
     providers::account_name(job.provider, &body).ok_or(ConnectError::BadInstance.into())
 }

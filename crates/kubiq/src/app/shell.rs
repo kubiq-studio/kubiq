@@ -1265,6 +1265,13 @@ impl AppState {
                     .or(s.definition_form.as_ref())
                     .is_some_and(|form| form.folders_open),
             ),
+            (
+                Layer::AgentSettingsRestart,
+                w.new_agent
+                    .as_ref()
+                    .and_then(|form| form.update.as_ref())
+                    .is_some_and(|update| update.confirming),
+            ),
             (Layer::SshForm, s.ssh_form.is_some()),
             (Layer::Clone, w.clone_project.is_some()),
             (
@@ -1460,6 +1467,14 @@ impl AppState {
         // the form for the same reason: Escape takes the list down before the form under it.
         if self.new_agent_form().is_some_and(|form| form.folders_open) {
             self.close_new_agent_folders(window, cx);
+            return;
+        }
+        if self
+            .new_agent_form()
+            .and_then(|form| form.update.as_ref())
+            .is_some_and(|update| update.confirming)
+        {
+            self.cancel_agent_settings_restart(cx);
             return;
         }
         if let Some(list) = self.new_agent_form().and_then(|form| form.open) {

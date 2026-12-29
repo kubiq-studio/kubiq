@@ -232,6 +232,11 @@ fn repo_list(
                 .bg(theme::surface())
                 .children(rows),
         ))
+        .children(crate::ui::connect::short_list_line(
+            app,
+            "clone-repos-limit",
+            clone.connection,
+        ))
         .into_any_element();
     Some(list)
 }

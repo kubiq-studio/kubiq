@@ -7546,7 +7546,8 @@ starts.
 **Why:** GitHub Apps have the device flow off by default. A user who registers an application with an id and
 a secret expects the browser to open. `D71` holds: Kubiq ships no secret.
 
-**Cost:** GitHub has two browser flows, and the user must know which one the application supports.
+**Cost:** GitHub has two browser flows, and the user must know which one the application supports. A GitHub App
+also reaches private repositories only where it is installed, so a sign-in alone is not enough.
 
 ### D325 — An agent sees other agents through a reach, and the host keeps a digest of each one
 

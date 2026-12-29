@@ -15,8 +15,7 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, Focusable, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, StatefulInteractiveElement as _, Styled, Window, anchored,
-    deferred, div, px,
+    ParentElement, StatefulInteractiveElement as _, Styled, Window, div, px,
 };
 use gpui_component::input::{InputState, Textarea};
 use kubiq_proto::ids::ProjectId;
@@ -33,11 +32,11 @@ use crate::state::work::format_tokens;
 use crate::state::workbench::HarnessChoice;
 use crate::state::workspace::next_branch_name;
 use crate::theme;
-use crate::ui::kit::menu::{MENU_ANCHOR_UP, MODAL_MENU_LAYER};
+use crate::ui::kit::menu::MENU_ANCHOR_UP;
 use crate::ui::kit::{
-    Picker, PickerStyle, Status, check_box, choice_group, choice_pill, elided, field, ghost_button, hint_row,
-    label_hint, loading, modal, modal_note, primary_button, prompt_modal, removable_tag,
-    section_label, slab, status_line, toggle_pill,
+    Checklist, ChecklistRow, Picker, PickerStyle, Status, check_box, choice_group, choice_pill,
+    confirm_modal, elided, field, ghost_button, hint_row, label_hint, loading, modal, modal_note,
+    primary_button, prompt_modal, removable_tag, section_label, slab, status_line, toggle_pill,
 };
 use crate::ui::project_face::project_face;
 use crate::ui::{eid, handler};
@@ -79,6 +78,9 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     let Some(form) = app.workbench.new_agent.clone() else {
         return div().into_any_element();
     };
+    if form.purpose == Purpose::Update {
+        return render_update(app, &form, window, cx);
+    }
     let view = cx.entity();
     let ready = form.target.is_some();
     // Only a bare harness is worth writing down: a start already pointed at a definition would be
@@ -100,8 +102,8 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             cx.listener(|this, _, window, cx| this.open_new_agent_naming(window, cx)),
         ));
     }
-    // No `Purpose` gate needed: this `render` draws only `workbench.new_agent`, which is never
-    // raised except as `Purpose::Start` (see `open_new_agent`) — the settings page's definition form
+    // No `Purpose` gate needed: `workbench.new_agent` holds a `Purpose::Start` form or a
+    // `Purpose::Update` one, which `render_update` drew above. The settings page's definition form
     // is the same body with its own footer, drawn elsewhere. "Start in terminal" sits beside
     // Start, faded the same way while nothing is chosen yet.
     actions = actions.child(
@@ -189,6 +191,86 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             ))
         })
         .into_any_element()
+}
+
+/// The same modal over a conversation that exists: *Update agent settings*. Save restarts a
+/// running agent, so it asks first.
+fn render_update(
+    app: &AppState,
+    form: &NewAgentForm,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let Some(update) = form.update.as_ref() else {
+        return div().into_any_element();
+    };
+    let view = cx.entity();
+    let changed = form.setup_changed();
+    let actions = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_end()
+        .gap_2()
+        .child(ghost_button(
+            "agent-settings-cancel",
+            None,
+            "Cancel",
+            cx.listener(|this, _, _, cx| this.close_new_agent(cx)),
+        ))
+        .child(
+            primary_button(
+                "agent-settings-save",
+                None,
+                if update.running {
+                    "Save and restart"
+                } else {
+                    "Save"
+                },
+                cx.listener(|this, _, _, cx| this.save_agent_settings(cx)),
+            )
+            .when(!changed, |button| button.opacity(0.5)),
+        );
+    let footer = footer_row(app, actions.into_any_element(), cx);
+    let modal = modal(
+        "agent-settings",
+        theme::accent(),
+        "Update agent settings",
+        body(app, window, cx),
+        footer,
+        crate::ui::dismiss(&view, Layer::NewAgent, |this, _, cx| {
+            this.close_new_agent(cx)
+        }),
+        window,
+    );
+    confirmable(div().child(modal), cx)
+        .when(form.folders_open, |this| {
+            this.child(folders_modal(app, form, window, cx))
+        })
+        .when(update.confirming, |this| {
+            this.child(confirm_modal(
+                "agent-settings-restart",
+                "Restart the agent?",
+                restart_message(update.resumes),
+                "Restart",
+                false,
+                handler(&view, |this, _, cx| this.apply_agent_settings(cx)),
+                handler(&view, |this, _, cx| this.cancel_agent_settings_restart(cx)),
+                window,
+            ))
+        })
+        .into_any_element()
+}
+
+/// What the restart confirm says. A harness that gave no session id cannot continue its session.
+fn restart_message(resumes: bool) -> &'static str {
+    if resumes {
+        "This change requires a restart of the agent. The turn in progress stops. The agent then \
+         continues in the same session, with its history."
+    } else {
+        "This change requires a restart of the agent. The turn in progress stops. This harness gave \
+         no session to continue: the transcript stays, but the agent starts without its memory."
+    }
 }
 
 /// Make Enter and ⌘⏎ mean "do the thing this form is for", wherever they are pressed inside it.
@@ -499,7 +581,7 @@ fn skill_panel(
     view: &Entity<AppState>,
 ) -> AnyElement {
     let form = app.new_agent_form();
-    let rows: Vec<AnyElement> = skills
+    let rows: Vec<ChecklistRow> = skills
         .iter()
         .map(|skill| {
             let named = McpInfo {
@@ -526,16 +608,16 @@ fn skill_panel(
 /// The checklist itself: one row per server Kubiq can inject, ticked where this form asks for it.
 ///
 /// **Not a [`Picker`].** A picker answers one question with one row, and this answers "which of
-/// these", which is a set — so it is the `deferred` + `anchored` panel a picker is built on, with
-/// check boxes in it instead of a column of ticks. It opens *upward*, because the button that
+/// these", which is a set. It is not a `MultiPicker` either, because a row takes three lines: it is
+/// the kit's [`Checklist`], which has the same mouse and keys. It opens *upward*, because the button that
 /// raises it sits on the form's footer and a list dropping from there would drop off the window.
 ///
-/// Painted at [`MODAL_MENU_LAYER`]: both surfaces that draw this footer are modals, so the layer
+/// Raised above a modal: both surfaces that draw this footer are modals, so the layer
 /// that clears a modal is the layer either of them needs — the settings page's definition form is a
 /// modal over the page, not a page of its own.
 fn mcp_panel(app: &AppState, view: &Entity<AppState>, cx: &App) -> AnyElement {
     let form = app.new_agent_form();
-    let mut rows: Vec<AnyElement> = app
+    let mut rows: Vec<ChecklistRow> = app
         .workbench
         .mcps
         .iter()
@@ -553,14 +635,14 @@ fn mcp_panel(app: &AppState, view: &Entity<AppState>, cx: &App) -> AnyElement {
     // under a sub-heading of their own: they are the user's, and the built-ins above are Kubiq's.
     let catalog = app.form_catalog_mcps(cx);
     if !catalog.is_empty() {
-        rows.push(
+        rows.push(ChecklistRow::inert(
             div()
+                .id("new-agent-mcp-catalog")
                 .px_2()
                 .pt_2()
                 .pb_1()
-                .child(section_label("From the catalog"))
-                .into_any_element(),
-        );
+                .child(section_label("From the catalog")),
+        ));
         rows.extend(catalog.iter().map(|mcp| {
             let named = McpInfo {
                 name: mcp.id.clone(),
@@ -578,41 +660,23 @@ fn mcp_panel(app: &AppState, view: &Entity<AppState>, cx: &App) -> AnyElement {
     checklist_panel("new-agent-mcps-panel", rows, view)
 }
 
-/// The anchored panel both checklists hang off their button: opens upward, scrolls, and dismisses
-/// on an outside click.
-fn checklist_panel(id: &'static str, rows: Vec<AnyElement>, view: &Entity<AppState>) -> AnyElement {
-    deferred(
-        anchored()
-            .anchor(MENU_ANCHOR_UP)
-            .snap_to_window_with_margin(px(8.))
-            .child(crate::ui::kit::scroll_area(
-                div()
-                    .id(id)
-                    .w(px(MCP_PANEL_WIDTH))
-                    .max_h(px(MCP_PANEL_MAX_HEIGHT))
-                    .p_1()
-                    .flex()
-                    .flex_col()
-                    .overflow_y_scroll()
-                    .bg(theme::surface_raised())
-                    .border_l(px(theme::accent_edge()))
-                    .border_color(theme::accent())
-                    .shadow_lg()
-                    .occlude()
-                    .children(rows)
-                    // Painted above the modal that raised it, so a click on a row sits at the same
-                    // screen point as a control underneath — the rule `kit::menu`'s own panel
-                    // states, for the same reason.
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_down_out({
-                        let view = view.clone();
-                        move |_, window, cx| {
-                            view.update(cx, |this, cx| this.dismiss_new_agent_list(window, cx));
-                        }
-                    }),
-            )),
+/// The panel every checklist hangs off its button. It opens upward, because the button sits on the
+/// form's footer.
+fn checklist_panel(
+    id: &'static str,
+    rows: Vec<ChecklistRow>,
+    view: &Entity<AppState>,
+) -> AnyElement {
+    Checklist::new(
+        id,
+        rows,
+        handler(view, |this, window, cx| {
+            this.dismiss_new_agent_list(window, cx)
+        }),
     )
-    .priority(MODAL_MENU_LAYER)
+    .anchor(MENU_ANCHOR_UP)
+    .size(MCP_PANEL_WIDTH, MCP_PANEL_MAX_HEIGHT)
+    .above_modal()
     .into_any_element()
 }
 
@@ -621,7 +685,12 @@ fn checklist_panel(id: &'static str, rows: Vec<AnyElement>, view: &Entity<AppSta
 /// Three lines rather than one, which is the exception the rest of the window's rows are not: a
 /// server is picked on what its tools are, and a name alone — `test`, `project-info` — says
 /// nothing about that. Each line is still one line, elided with the whole of itself on hover.
-fn mcp_row(server: &McpInfo, checked: bool, implied: bool, view: &Entity<AppState>) -> AnyElement {
+fn mcp_row(
+    server: &McpInfo,
+    checked: bool,
+    implied: bool,
+    view: &Entity<AppState>,
+) -> ChecklistRow {
     check_row(
         "new-agent-mcp",
         server,
@@ -643,7 +712,7 @@ fn check_row(
     implied_note: &'static str,
     view: &Entity<AppState>,
     toggle: fn(&mut AppState, String, &mut Context<AppState>),
-) -> AnyElement {
+) -> ChecklistRow {
     let name = server.name.clone();
     let tools = server
         .tools
@@ -690,30 +759,28 @@ fn check_row(
         ));
     }
 
-    div()
+    let row = div()
         .id(eid(prefix, &server.name))
         .px_2()
         .py_1p5()
         .flex()
         .items_start()
         .gap_2()
-        .when(!implied, |this| this.cursor_pointer())
-        .hover(|this| this.bg(theme::hover()))
-        // **The row owns the click, not the box.** An 18px tick is a small target for a row three
-        // lines tall, and wiring both would toggle twice and land back where it started.
-        .on_click({
-            let view = view.clone();
-            move |_, _, cx| {
-                view.update(cx, |this, cx| toggle(this, name.clone(), cx));
-            }
-        })
         .child(div().pt_0p5().child(check_box(
             eid(&format!("{prefix}-box"), &server.name),
             checked,
             |_, _, _| {},
         )))
-        .child(lines)
-        .into_any_element()
+        .child(lines);
+    if implied {
+        return ChecklistRow::inert(row);
+    }
+    // **The row owns the click, not the box.** An 18px tick is a small target for a row three
+    // lines tall, and wiring both would toggle twice and land back where it started.
+    ChecklistRow::new(
+        row,
+        handler(view, move |this, _, cx| toggle(this, name.clone(), cx)),
+    )
 }
 
 /// What an MCP row says when a role flag ticked it.
@@ -761,7 +828,7 @@ fn policy_panel(app: &AppState, view: &Entity<AppState>) -> AnyElement {
     let mut policies: Vec<&kubiq_proto::policy::PolicyInfo> =
         app.workbench.policy.policies.iter().collect();
     policies.sort_by_key(|policy| !policy.default);
-    let rows: Vec<AnyElement> = policies
+    let rows: Vec<ChecklistRow> = policies
         .into_iter()
         .map(|policy| {
             let named = McpInfo {
@@ -906,6 +973,28 @@ pub fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
         return rows.child(resume_list(app, window, cx)).into_any_element();
     }
 
+    // An agent that exists keeps its harness and its account, because its session lives under them.
+    let updating = form.purpose == Purpose::Update;
+    if updating {
+        rows = rows.child(hint_row(
+            "agent-settings-harness-hint",
+            "Harness",
+            "The session belongs to this harness and account, so they cannot change.",
+            div()
+                .flex()
+                .flex_none()
+                .justify_end()
+                .w(px(CONTROL_WIDTH))
+                .child(elided(
+                    "agent-settings-harness",
+                    held_harness_label(app, &form).unwrap_or_else(|| form.agent_type.clone()),
+                    theme::text_muted(),
+                    theme::font(theme::Family::Chrome, theme::Role::Body),
+                ))
+                .into_any_element(),
+        ));
+    }
+
     // 1 ─ what is being started. The one row that is always live, and the one the rest of the
     // form is downstream of — so it is drawn as a question of its own rather than as the first of
     // a column: its label above it, the control the full width of the body, and a gap under it
@@ -968,7 +1057,7 @@ pub fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
                 .into_any_element(),
         )
     };
-    rows = rows.child(
+    let lead_row = (!updating).then(|| {
         div()
             .flex()
             .flex_col()
@@ -998,8 +1087,9 @@ pub fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
                         // question and only one of the three has a fix behind it.
                         false => app.no_harness_reason().to_string(),
                     })
-            })),
-    );
+            }))
+    });
+    rows = rows.children(lead_row);
 
     // 1a ─ where it runs (D252): the window's active workspace, another one, or a new one the host
     // makes first. Drawn only for a project that can have workspaces.
@@ -1117,7 +1207,11 @@ pub fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
         &form,
         "new-agent-mode",
         "Mode",
-        "What it may do without asking. A new agent starts on the harness's unattended mode.",
+        if updating {
+            "What it may do without asking."
+        } else {
+            "What it may do without asking. A new agent starts on the harness's unattended mode."
+        },
         "The harness's own",
         mode_rows,
         Some(form.mode.clone()),
@@ -1129,6 +1223,11 @@ pub fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
     ));
     if engine_shown {
         rows = rows.child(engine);
+    }
+
+    // The rows below are about a new start or about a definition.
+    if updating {
+        return rows.into_any_element();
     }
 
     // 5 ─ whether the conversation outlives a restart: the three-dots *Make persistent*, asked up
@@ -1504,7 +1603,7 @@ pub fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
              directive. Sent as the harness system prompt where the harness supports it, else \
              folded in front of the first turn. Neither is shown in the transcript.",
         ),
-        Purpose::Start => (
+        Purpose::Start | Purpose::Update => (
             &app.new_agent_initial_prompt,
             "new-agent-initial-prompt-hint",
             "Initial prompt",

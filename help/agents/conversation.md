@@ -85,7 +85,9 @@ The three-dots menu has three groups. Each item is dimmed, never removed, when i
 - **Stop** interrupts the turn and leaves the harness up. **Abort** kills a harness that stopped answering and
   keeps the conversation. **Unload** shuts it down and keeps the conversation. **Resume** starts it again.
 - **Info** opens a panel with the harness, model, permission mode, account, token spend, context and the
-  conversation's id, with buttons that reveal its folders. **Fork** copies the conversation and launches a second
+  conversation's id, with buttons that reveal its folders. **Update agent settings** changes the model, effort, mode, extra
+  folders, policies, MCP servers and skills of this agent. A running agent restarts, after a confirm, and
+  continues with its history. **Fork** copies the conversation and launches a second
   agent from this point. **Make persistent** keeps it across restarts, where the harness allows.
   **Accept all** answers every permission for you. **Dump messages** writes its traffic to a file and copies the
   path.

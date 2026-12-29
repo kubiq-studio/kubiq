@@ -259,9 +259,17 @@ must always offer a way out — the onboarding dialog is the one caller.
   comma-separated through `kit::elided` (truncation and tooltip are one string). `.selected(ixs)`
   is the preselection *and* the value — it holds nothing — `.dots(colours)` puts a status dot on
   each row, and `multi_order(len, selected, query)` draws the ticked rows first under an empty
-  query, nothing pinned under a typed one, and never reorders a list with no search field.
+  query, nothing pinned under a typed one, and never reorders a list with no search field. The
+  order holds while the list is open, so a tick does not move its row.
   `.captions(pairs)` groups the rows under headings, and then the groups are the order. First
   caller: the Teams toolbar's states filter.
+- **An open picker owns the mouse and the list keys**, with nothing for the caller to add. A clear
+  layer under the list takes the click that closes it. Up and Down move the cursor, Enter picks (or
+  toggles in a `MultiPicker`), ⌘⏎ closes a `MultiPicker`. The list takes the focus and gives it back
+  when it closes. `MenuKeys` in `ui/kit/menu.rs` holds the state.
+- **`Checklist` is the open `MultiPicker` list with rows the caller draws**, for rows of more than one
+  line. `ChecklistRow::new(row, on_toggle)` can be picked, `ChecklistRow::inert(row)` is a heading or a
+  locked tick. Never hand-build a `deferred` panel of ticks. Callers: `ui/new_agent.rs`.
 - **Row detail**: `Picker::details(opts)`, `ContextItem::detail(text)` and `MenuEntry::detail(text)`
   draw faint secondary text after a row's own, same line, truncated first (`label_cell` in
   `ui/kit/menu.rs`). Specimen: the `context_menu` one on the style reference.

@@ -88,6 +88,8 @@ human; Codex asks at all only under a mode other than the unattended `danger-ful
 | `UnloadConversation { agent_id }` | Kills the harness, keeps the conversation: the transcript stays, the run directory stays, and the same id restarts |
 | `AbortConversation { agent_id }` | The same unload, for a harness that does not act on the ask: kills the process (`IoBridge::killer`) and reaps it rather than asking it to shut down and waiting. Answered by the same `ConversationUnloaded` |
 | `ResumeConversation { agent_id }` | Starts an unloaded conversation's harness again under the same id, with no prompt |
+| `AskConversationSetup { agent_id }` | Asks what the conversation runs with. Answered by `ConversationSetup` |
+| `UpdateConversationSetup { agent_id, setup }` | Replaces the model, mode, effort, servers, skills, folders and policies (`RunSetup`, exact lists). A running agent restarts in the same harness session |
 | `EndConversation { agent_id }` | Stops the agent and cleans up after it |
 
 Adjacent families: `SpawnWorkspace` / `WorkspaceSpawned` / `CloseWorkspace` (the *terminal* face of
