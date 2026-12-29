@@ -9,7 +9,6 @@
 //! `location` cannot be replaced by a page, and the check uses no function of the page. A script of
 //! an earlier command can change its own document only, and that one is on an allowed site.
 
-
 use gpui::Context;
 use kubiq_proto::browser::{
     BrowserCmd, BrowserContentFormat, NEEDS_SITE, NEEDS_TAB, SPACE_TABS_MAX, SpaceReach,
