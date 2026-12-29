@@ -476,7 +476,7 @@ pub fn current_task(conversation: &Conversation) -> Option<String> {
         .rev()
         .find_map(|block| match block {
             ConvBlock::Tool { call, .. } if !call.title.trim().is_empty() => {
-                Some(plain_title(&call.title))
+                Some(plain_title(call.kind, &call.title))
             }
             _ => None,
         })
@@ -526,19 +526,20 @@ pub fn short_tokens(tokens: u64) -> String {
 /// the call already in the transcript.
 pub fn pending_title(conversation: &Conversation) -> Option<String> {
     let pending = conversation.pending.last()?;
+    let block = conversation.tool_block_index(&pending.tool_call.id);
+    let call = match block.and_then(|index| conversation.blocks.get(index)) {
+        Some(ConvBlock::Tool { call, .. }) => Some(call),
+        _ => None,
+    };
+    let kind = pending.tool_call.kind.or(call.map(|call| call.kind));
+    let kind = kind.unwrap_or_default();
     pending
         .tool_call
         .title
         .clone()
-        .or_else(|| {
-            let index = conversation.tool_block_index(&pending.tool_call.id)?;
-            match conversation.blocks.get(index)? {
-                ConvBlock::Tool { call, .. } => Some(call.title.clone()),
-                _ => None,
-            }
-        })
+        .or_else(|| call.map(|call| call.title.clone()))
         .filter(|title| !title.trim().is_empty())
-        .map(|title| plain_title(&title))
+        .map(|title| plain_title(kind, &title))
 }
 
 #[cfg(test)]

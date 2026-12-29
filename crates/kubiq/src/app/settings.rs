@@ -338,6 +338,10 @@ impl AppState {
             // Asked on every open rather than once at startup, for the same reason the
             // harness list is: an account logged in from elsewhere should appear without a
             // restart, and the answer is cheap.
+            // The Kubiq agent is of this machine, so its page asks no other host.
+            if self.on_kubiq_settings() {
+                self.bus.set_active(HostRef::Local);
+            }
             self.bus.send(Message::ListAccounts);
             self.bus.send(Message::ListAgentDefinitions);
             self.bus.send(Message::ListAgentTypes);

@@ -27,6 +27,7 @@ use kubiq_proto::spaces::{
     Event, Listed, Look, Request, SpacesEvent, SpacesRequest, WorkOp, WorkReply,
 };
 use kubiq_proto::work::{Activity, AgentId, WorkAgent, WorkSession};
+use kubiq_proto::workspace::{WorkspaceOrigin, WorkspaceRecord};
 use kubiq_spaces::manifest::{Manifest, Pane};
 use kubiq_spaces::permissions::{PermissionRow, Risk};
 use kubiq_spaces::proto::Source;
@@ -1660,6 +1661,25 @@ fn a_link_of_a_space_opens_in_the_browser_that_the_user_selects(cx: &mut TestApp
         let tabs = &app.open_project(cx).unwrap().browser.tabs;
         assert!(tabs.iter().any(|tab| tab.url == "https://a.com/3"));
     });
+
+    // An answer that is kept for the other links of Kubiq opens no link of a space. One that is kept in
+    // this dialog holds for this space and this site alone.
+    f.act(cx, |app, _, cx| {
+        app.follow_link("", "https://b.com/", cx);
+        app.toggle_url_remember(cx);
+        app.answer_open_url(UrlTarget::Kubiq, cx);
+    });
+    f.engine(link("https://a.com/4"), cx);
+    assert_eq!(asked(cx).as_deref(), Some("https://a.com/4"));
+    f.act(cx, |app, _, cx| {
+        app.toggle_url_remember(cx);
+        app.answer_open_url(UrlTarget::System, cx);
+    });
+    f.engine(link("https://A.com?q=5"), cx);
+    assert_eq!(asked(cx), None);
+    assert_eq!(cx.opened_url().as_deref(), Some("https://A.com?q=5"));
+    f.engine(link("https://a.com.evil.com/6"), cx);
+    assert_eq!(asked(cx).as_deref(), Some("https://a.com.evil.com/6"));
 }
 
 /// The browser of the system opens with the yes of the user, and not before it.
@@ -2107,6 +2127,55 @@ fn the_running_spaces_are_of_every_project(cx: &mut TestAppContext) {
     // One of the application is there too, so the project stays.
     assert_eq!(go(app, cx), Some(f.other));
     assert_eq!(go(one, cx), Some(f.front));
+}
+
+/// The window shows the main folder of a project, and a space of it runs under a linked workspace.
+#[gpui::test]
+fn a_space_of_a_linked_workspace_comes_to_the_front(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let linked = ProjectId::generate();
+    cx.update(|cx| {
+        let registry = cx.global_mut::<WindowRegistry>();
+        let mut front = registry.project(f.front).unwrap().clone();
+        front.record.workspaces.push(WorkspaceRecord {
+            id: linked,
+            name: "tree".into(),
+            path: "/tmp/front-tree".into(),
+            branch: Some("tree".into()),
+            base: Some("main".into()),
+            origin: WorkspaceOrigin::Created,
+            binding: None,
+            item: None,
+        });
+        registry.apply(front);
+    });
+    take(&f, f.front, cx);
+    f.code(cx, |code, window, cx| {
+        code.open("/tmp/front-tree/spaces/b".into(), Some(linked), window, cx)
+    });
+    let space = f.newest(cx);
+    take(&f, f.other, cx);
+    f.act(cx, |app, window, cx| app.go_to_space(space, window, cx));
+    assert_eq!(f.active(cx), space);
+    f.state
+        .read_with(cx, |app, cx| assert_eq!(app.project(cx), Some(f.front)));
+}
+
+/// The space after the closed one comes to the front, also when the closed one was the first.
+#[gpui::test]
+fn the_next_space_follows_the_first_one(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let one = a_board(&f, f.front, cx);
+    f.code(cx, |code, window, cx| {
+        code.open("/tmp/front/spaces/two".into(), Some(f.front), window, cx)
+    });
+    let two = f.newest(cx);
+    let hub = f.state.read_with(cx, |app, _| app.spaces.hub().unwrap().clone());
+    hub.update(cx, |hub, cx| {
+        hub.show(one, cx);
+        hub.close(one, cx);
+    });
+    assert_eq!(f.active(cx), two);
 }
 
 /// The scope can change at a reload, and the space in front is always one that shows.

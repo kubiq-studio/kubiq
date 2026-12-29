@@ -739,7 +739,13 @@ pub enum FileDialog {
     Move { path: String, into: String },
     /// A followed web link, asking which browser opens it. `remember` is the dialog's own tick
     /// box: the answer given with it ticked is kept in `WorkbenchState::url_choice`.
-    OpenUrl { url: String, remember: bool },
+    /// `space` is the instance and the site of a link that a space gave. Its kept answer holds for the
+    /// two together, in `WorkbenchState::space_url_choices`.
+    OpenUrl {
+        url: String,
+        remember: bool,
+        space: Option<(u64, String)>,
+    },
     /// The HTTP publish dialog for the folder `rel_path`. Its fields live in
     /// `AppState::publishes.form`.
     Publish { rel_path: String },
@@ -1100,6 +1106,9 @@ pub struct WorkbenchState {
     /// given to `FileDialog::OpenUrl` with its box ticked. In memory and per window, like
     /// `move_unasked_until`.
     pub url_choice: Option<(UrlTarget, web_time::Instant)>,
+    /// The same for the links of a space: by its instance and the site. A space is code that is not
+    /// trusted, so an answer for another link never opens one of its addresses.
+    pub space_url_choices: std::collections::HashMap<(u64, String), (UrlTarget, web_time::Instant)>,
     /// The rename and delete questions' own checkbox — carry `FileDialog::Rename`'s or
     /// `FileDialog::Remove`'s `related` files along, default checked. Reset to `true` every time
     /// one of those two dialogs opens, which is what "default checked" means for a value that
@@ -1356,6 +1365,7 @@ impl Default for WorkbenchState {
             file_dialog: None,
             move_unasked_until: None,
             url_choice: None,
+            space_url_choices: Default::default(),
             carry_related: true,
             help_target: None,
             new_pane_menu: None,

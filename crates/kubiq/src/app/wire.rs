@@ -3524,6 +3524,11 @@ impl AppState {
             // Split by scope on arrival rather than at every read: `settings.definitions` is the
             // global list every surface without a project already draws, and the project-scoped
             // ones are only ever reached through `definitions_in`.
+            // A late answer of another host must not fill the page of the Kubiq agent, which saves here.
+            Message::AgentDefinitions { .. }
+                if host != HostRef::Local
+                    && self.workbench.settings.open
+                    && self.on_kubiq_settings() => {}
             Message::AgentDefinitions { definitions } => {
                 let (scoped, global): (Vec<_>, Vec<_>) =
                     definitions.into_iter().partition(|it| it.project.is_some());

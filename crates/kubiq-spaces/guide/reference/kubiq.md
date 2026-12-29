@@ -365,12 +365,13 @@ panel.render(() => (
 ## Web pages
 
 A link opens a web page in a browser. It needs no permission. Kubiq shows the address, and the user selects
-the browser of the system or the one of Kubiq, for this time or for one hour.
+the browser of the system or the one of Kubiq, for this time or for one hour. The hour is for the links of your
+space to that site alone.
 
 * A link in the Markdown of a `Text`, as `[Pull request 12](https://github.com/a/b/pull/12)`, and an
   `<a href="https://…">` in an HTML page open on a click, with each version of the API.
 * `links.open(url)`, from `api = "0.9"`, is for a button, a row or a command. It works only in the handler of
-  an action of the user, as `ui.clipboard.write`.
+  an action of the user, as `ui.clipboard.write`, and opens one page for each action.
 
 ```ts check
 import { links, ui } from "kubiq";

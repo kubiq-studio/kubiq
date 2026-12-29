@@ -94,7 +94,9 @@ fn now(it: &AgentInspection) -> AnyElement {
     let mut section = group("Now").child(row("info-state", "State", state));
     for (at, tool) in it.open_tools.iter().enumerate() {
         let who = if tool.by_subagent { ", subagent" } else { "" };
-        let title = plain_title(tool.title.lines().next().unwrap_or_default());
+        let title = tool.title.lines().next().unwrap_or_default();
+        // The host does not say the kind of the call.
+        let title = plain_title(Default::default(), title);
         section = section.child(row(
             ("info-tool", at),
             "Runs",

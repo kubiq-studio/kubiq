@@ -159,6 +159,8 @@ fn one(root: &Path, worker: &WorkerMode, file: &str, text: &str) -> anyhow::Resu
             let at = (e.line() as u32, e.column() as u32);
             out.add(Severity::Error, &name, at, e.to_string());
         }
+    } else if is_script(&name) && loader::too_deep(text) {
+        out.add(Severity::Error, &name, (0, 0), loader::deep_fault(&name));
     } else if lint::only_types(&name) {
         out.scanned(&name, text, None, Severity::Error);
     } else if is_script(&name) {

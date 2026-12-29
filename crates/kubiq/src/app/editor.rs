@@ -779,21 +779,56 @@ impl AppState {
                 self.workbench.file_dialog = Some(FileDialog::OpenUrl {
                     url,
                     remember: false,
+                    space: None,
                 });
                 cx.notify();
             }
         }
     }
 
+    /// The same for a link of a space. The dialog shows each site one time in the hour that an answer
+    /// holds, so an address with data in it does not leave without a look of the user (`D346`).
+    pub(crate) fn open_space_link(&mut self, instance: u64, url: String, cx: &mut Context<Self>) {
+        // The scheme, the host and the port: what stands before the third `/`, or `?` and `#`.
+        let host = url.find("://").map_or(0, |at| at + 3);
+        let end = url[host..].find(['/', '?', '#']);
+        let site = url[..end.map_or(url.len(), |end| host + end)].to_ascii_lowercase();
+        let key = (instance, site);
+        let now = web_time::Instant::now();
+        let choices = &mut self.workbench.space_url_choices;
+        choices.retain(|_, (_, until)| *until > now);
+        if let Some((target, _)) = choices.get(&key).copied() {
+            self.open_url_in(&url, target, cx);
+            return;
+        }
+        self.workbench.file_dialog = Some(FileDialog::OpenUrl {
+            url,
+            remember: false,
+            space: Some(key),
+        });
+        cx.notify();
+    }
+
     /// The browser question's answer: `FileDialog::OpenUrl`'s two buttons. A ticked box keeps the
     /// answer for [`BROWSER_REMEMBER`].
     pub fn answer_open_url(&mut self, target: UrlTarget, cx: &mut Context<Self>) {
-        let Some(FileDialog::OpenUrl { url, remember }) = self.workbench.file_dialog.clone() else {
+        let Some(FileDialog::OpenUrl {
+            url,
+            remember,
+            space,
+        }) = self.workbench.file_dialog.clone()
+        else {
             return;
         };
         self.close_file_dialog(cx);
         if remember {
-            self.workbench.url_choice = Some((target, web_time::Instant::now() + BROWSER_REMEMBER));
+            let kept = (target, web_time::Instant::now() + BROWSER_REMEMBER);
+            match space {
+                Some(key) => {
+                    self.workbench.space_url_choices.insert(key, kept);
+                }
+                None => self.workbench.url_choice = Some(kept),
+            }
         }
         self.open_url_in(&url, target, cx);
     }

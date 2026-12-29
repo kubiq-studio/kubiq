@@ -109,12 +109,12 @@ impl AppState {
             done.unwrap_or(true)
         });
         let app = cx.weak_entity();
-        let links: OpenLink = Rc::new(move |url, cx| {
+        let links: OpenLink = Rc::new(move |instance, url, cx| {
             let done = app.update(cx, |app, cx| {
                 // The dialog of the user stays.
                 let free = app.workbench.file_dialog.is_none();
                 if free {
-                    app.open_web_link(url, cx);
+                    app.open_space_link(instance, url, cx);
                 }
                 free
             });
@@ -361,8 +361,11 @@ impl AppState {
             return;
         };
         if !hub.read(cx).here(view.read(cx), cx) {
-            let held = view.read(cx).project.and_then(|id| self.holder_of(id, cx));
-            let Some(project) = held else {
+            // The window can show another workspace of the project than the one it runs under.
+            let of = view.read(cx).project;
+            let registry = WindowRegistry::read(cx);
+            let shown = of.and_then(|of| registry.shown_root(self.window_id, of));
+            let Some(project) = shown else {
                 return;
             };
             self.activate_project(project, cx);
@@ -388,10 +391,16 @@ impl AppState {
         true
     }
 
-    /// The project of this window that holds this one: itself, or the project that owns it.
+    /// The project of this window that holds this one: itself, the project that owns it, or else a
+    /// workspace of the same project.
     fn holder_of(&self, project: ProjectId, cx: &App) -> Option<ProjectId> {
-        let held = [project, WindowRegistry::read(cx).project_of(project)];
-        held.into_iter().find(|id| self.projects.contains_key(id))
+        let registry = WindowRegistry::read(cx);
+        let owner = registry.project_of(project);
+        let held = [project, owner].into_iter();
+        let mut other = self.projects.keys().copied().collect::<Vec<_>>();
+        other.retain(|id| registry.project_of(*id) == owner);
+        other.sort();
+        held.chain(other).find(|id| self.projects.contains_key(id))
     }
 
     /// The open spaces that run under this project. One of a linked workspace counts for the project

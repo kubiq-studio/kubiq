@@ -23,7 +23,9 @@ use crate::html::{self, HtmlHost, HtmlMessage, HtmlSink};
 use crate::manifest::{Bound, Manifest};
 use crate::powers::{self, CallError, Env};
 pub use crate::process::WorkerMode;
-use crate::proto::{ConsoleLine, Event, Held, InstanceId, Level, Request, Source, Stats};
+use crate::proto::{
+    ConsoleLine, Event, Held, HtmlInput, InstanceId, Level, Request, Source, Stats,
+};
 use crate::remote::{Lost, Remote, RemoteOptions};
 use crate::runtime::{Entry, StateStore};
 use crate::scopes::Effective;
@@ -161,6 +163,8 @@ pub struct Client {
 
 enum Msg {
     Ui(Request),
+    /// The user pressed or typed on this page, which the host draws.
+    Pressed(String),
     Html(HtmlMessage),
     Answer(u64, Result<Value, CallError>),
     /// A program of the space has output, or a list of Kubiq changed (`Remote::output`).
@@ -286,6 +290,12 @@ pub fn spawn(options: HostOptions) -> Client {
     Client { tx, rx }
 }
 
+fn tell(table: &Table, instance: InstanceId, msg: Msg) {
+    if let Some(handle) = table.lock().unwrap().get(&instance) {
+        let _ = handle.inbox.send(msg);
+    }
+}
+
 fn route(common: &Arc<Common>, table: &Table, request: Request) {
     match &request {
         Request::Theme { dark, tokens } => {
@@ -317,6 +327,9 @@ fn route(common: &Arc<Common>, table: &Table, request: Request) {
             surface,
             input,
         } => {
+            if matches!(input, HtmlInput::Up { .. } | HtmlInput::Key { .. }) {
+                tell(table, *instance, Msg::Pressed(surface.clone()));
+            }
             return common.html.input(*instance, surface, input);
         }
         Request::Work {
@@ -588,6 +601,8 @@ struct Instance {
     slow_said: Option<Instant>,
     /// When a page last opened a file of the project.
     link_at: Option<Instant>,
+    /// The last press of the user on a page, until it opens a link.
+    pressed: Option<(String, Instant)>,
     /// The runtime in use has until then to run `space.onClose`. Then the new one takes over.
     swap_by: Option<Instant>,
     /// The inspector waits for the answer of the worker.
@@ -658,6 +673,7 @@ impl Instance {
             tokens_at: now,
             slow_said: None,
             link_at: None,
+            pressed: None,
             swap_by: None,
             inspecting: false,
             looking: Vec::new(),
@@ -1464,9 +1480,15 @@ impl Instance {
                     }
                 }
             }
-            Msg::Html(HtmlMessage::Emit { name, data, .. }) if name == PAGE_LINK => {
-                self.page_link(data.as_str().unwrap_or_default());
+            Msg::Html(HtmlMessage::Emit {
+                surface,
+                name,
+                data,
+                ..
+            }) if name == PAGE_LINK => {
+                self.page_link(&surface, data.as_str().unwrap_or_default());
             }
+            Msg::Pressed(surface) => self.pressed = Some((surface, Instant::now())),
             Msg::Html(message) => {
                 let payload = match message {
                     HtmlMessage::Emit {
@@ -1494,8 +1516,9 @@ impl Instance {
     }
 
     /// A click on a link to a file or to a web page (`page.js`). A script of the page can send it too,
-    /// so there is one in a second at most.
-    fn page_link(&mut self, link: &str) {
+    /// so there is one in a second at most, and a web address needs a press of the user on the page. The
+    /// host sees no press on a live page. There the dialog of the window is what asks the user.
+    fn page_link(&mut self, surface: &str, link: &str) {
         let instance = self.id;
         let event = match crate::editor::parse(link) {
             Some((path, line)) => Event::OpenFile {
@@ -1504,10 +1527,20 @@ impl Instance {
                 line,
             },
             None => match crate::links::clean(link) {
-                Some(url) => Event::OpenLink {
-                    instance,
-                    url: url.into(),
-                },
+                Some(url) => {
+                    let slot = self.current.as_ref();
+                    let live = slot.is_some_and(|s| s.remote.is_live(surface));
+                    // A press opens one page.
+                    let pressed =
+                        |(on, at): (String, Instant)| on == surface && at.elapsed() <= PRESS_HOLDS;
+                    if !live && !self.pressed.take().is_some_and(pressed) {
+                        return;
+                    }
+                    Event::OpenLink {
+                        instance,
+                        url: url.into(),
+                    }
+                }
                 None => {
                     return self.say(
                         Level::Warn,
@@ -1973,6 +2006,8 @@ impl Instance {
 /// The event of `page.js` for a click on a link to a file. The script of the space does not get it.
 const PAGE_LINK: &str = "kubiq:open";
 const LINK_EVERY: Duration = Duration::from_secs(1);
+/// A link that comes later than this after a press is not the answer to it.
+const PRESS_HOLDS: Duration = Duration::from_secs(2);
 
 /// A message that the limit of the inbox counts.
 fn counted(msg: &Msg) -> bool {

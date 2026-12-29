@@ -620,6 +620,14 @@ fn a_deep_source_does_not_end_the_host() {
     );
     let path = with(&shop, &[("src/main.tsx", &deep)]);
     shop.check(&path);
+    // Each of these fills the stack of the check too.
+    for open in ["(", "[", "!", "a?(", "`${"] {
+        let deep = format!("export const a = {}", open.repeat(2_000_000));
+        let path = with(&shop, &[("src/main.tsx", &deep), ("src/other.ts", &deep)]);
+        let found = shop.check(&path).problems;
+        let says = |p: &Problem| p.text.contains("levels of brackets");
+        assert!(found.iter().any(says), "{open}: {found:?}");
+    }
 }
 
 #[test]

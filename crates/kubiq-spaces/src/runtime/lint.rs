@@ -15,6 +15,7 @@ use oxc::semantic::{Semantic, SemanticBuilder, SymbolFlags, SymbolId};
 use oxc::span::{GetSpan, Span};
 use oxc::syntax::reference::ReferenceFlags;
 
+use super::loader::{deep_fault, too_deep};
 use super::transpile::{describe, place, source_type};
 use crate::work::Severity;
 
@@ -75,6 +76,14 @@ pub struct Found {
 ///
 /// The parser goes on after an error where it can. The other rules need a file that parses.
 pub fn scan(name: &str, source: &str, logic: Option<&HashSet<String>>) -> Vec<Found> {
+    if too_deep(source) {
+        return vec![Found {
+            level: Severity::Error,
+            line: 0,
+            col: 0,
+            text: deep_fault(name),
+        }];
+    }
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, source_type(name)).parse();
     let errors = |list: &[oxc::diagnostics::OxcDiagnostic]| -> Vec<Found> {
@@ -115,6 +124,9 @@ pub fn scan(name: &str, source: &str, logic: Option<&HashSet<String>>) -> Vec<Fo
 
 /// The names that a `.d.ts` file declares for each file of the space.
 pub fn ambient(name: &str, source: &str) -> Vec<String> {
+    if too_deep(source) {
+        return Vec::new();
+    }
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, source_type(name)).parse();
     let built = SemanticBuilder::new()
@@ -160,7 +172,11 @@ impl Look<'_, '_> {
         self.symbols();
         self.unreachable();
         let source = self.source;
-        let all = self.found.into_iter();
+        // A place costs a walk through the file, so the rest is cut first.
+        let mut all: Vec<_> = self.found.into_iter().collect();
+        all.sort_by_key(|(at, (level, _))| (*level == Severity::Warning, *at));
+        all.truncate(MOST);
+        let all = all.into_iter();
         all.map(|(at, (level, text))| {
             let (line, col) = place(source, at as usize);
             Found {
@@ -181,6 +197,13 @@ impl Look<'_, '_> {
     fn undeclared(&mut self, ambient: &HashSet<String>) {
         let (scoping, nodes) = (self.semantic.scoping(), self.semantic.nodes());
         let own: HashSet<String> = declared_global(self.semantic).into_iter().collect();
+        let through = self.source.split("globalThis.").skip(1);
+        let through: HashSet<&str> = through
+            .map(|rest| {
+                let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'));
+                &rest[..end.unwrap_or(rest.len())]
+            })
+            .collect();
         let mut new = Vec::new();
         for (name, uses) in scoping.root_unresolved_references() {
             let name = name.as_str();
@@ -189,7 +212,7 @@ impl Look<'_, '_> {
                 || GLOBALS.contains(&name)
                 || ambient.contains(name)
                 || own.contains(name)
-                || self.source.contains(&format!("globalThis.{name}"))
+                || through.contains(name)
             {
                 continue;
             }

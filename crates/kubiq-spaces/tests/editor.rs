@@ -5,7 +5,7 @@ mod common;
 use common::{Harness, manifest, space};
 use kubiq_spaces::host::Policy;
 use kubiq_spaces::html::HtmlMessage;
-use kubiq_spaces::proto::{Event, Request};
+use kubiq_spaces::proto::{Event, HtmlInput, Request};
 use serde_json::json;
 
 const SCRIPT: &str = r##"
@@ -125,6 +125,10 @@ const go = (id: string, url: any) => commands.add({ id, title: id, run: () => {
 go("good", "https://a.com/x?y=1");
 go("bad", "file:///etc/passwd");
 go("name", "https://a.com@b.com");
+commands.add({ id: "two", title: "two", run: () => {
+  links.open("https://a.com/1");
+  try { links.open("https://a.com/2"); } catch (e: any) { console.log("two:", e.message); }
+} });
 try { links.open("https://a.com/early"); } catch (e: any) { console.log("early:", e.message); }
 "##;
     let toml = manifest("").replace("api = \"0.1\"", "api = \"0.9\"");
@@ -146,15 +150,40 @@ try { links.open("https://a.com/early"); } catch (e: any) { console.log("early:"
     };
     command(&h, "good");
     assert_eq!(went(&mut h), "https://a.com/x?y=1");
+    // One action opens one page.
+    command(&h, "two");
+    assert_eq!(went(&mut h), "https://a.com/1");
+    h.line("two: links.open opens one page for each action");
+
     // A page sends the address of the link, and the host checks it again.
-    for link in ["javascript:alert(1)", "https://b.com/"] {
+    let link = |h: &Harness, link: &str| {
         h.html.from_page(HtmlMessage::Emit {
             instance: 1,
             surface: "page".into(),
             name: "kubiq:open".into(),
             data: json!(link),
         });
-    }
+    };
+    link(&h, "javascript:alert(1)");
     h.line("names no web address and no file");
+    // Nobody pressed.
+    link(&h, "https://b.com/?no=press");
+    let press = |h: &Harness| {
+        h.send(Request::HtmlInput {
+            instance: 1,
+            surface: "page".into(),
+            input: HtmlInput::Up { x: 1.0, y: 1.0 },
+        });
+    };
+    press(&h);
+    // The page hears of a press after the host.
+    h.eval(1, "1");
+    link(&h, "https://b.com/");
     assert_eq!(went(&mut h), "https://b.com/");
+    // One press opens one page, also when the second has gone by.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    link(&h, "https://b.com/?no=second");
+    h.eval(1, "1");
+    let no_press = |e: &Event| matches!(e, Event::OpenLink { url, .. } if url.contains("no="));
+    assert!(!h.seen.iter().any(no_press));
 }

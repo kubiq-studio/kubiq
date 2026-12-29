@@ -7997,6 +7997,10 @@ This changes the mark of `D323`.
 
 - **A press on a web link of a space opens it** through the dialog of each other link of Kubiq: the browser of the
   system or the one of Kubiq. Before, such a link did nothing, and only the tool `browser_open` opened a page.
+- **A kept answer holds for the site and the instance of the space that gave the link.** The answer for the other
+  links of Kubiq (`WorkbenchState::url_choice`) opens no link of a space, because the code of a space is not trusted.
+- **One action opens one page.** The host counts `links.open` in each step. For a page that the host draws, it also
+  needs a press or a key of the user on that page in the last two seconds.
 - **No permission is necessary.** The space gets nothing back, and nothing opens without a press of the user. The
   dialog shows the address. The answer can hold for one hour.
 - **The script cannot select the browser.** The dialog is what shows the address, so nothing goes around it.
@@ -8007,7 +8011,8 @@ This changes the mark of `D323`.
 mark stood on a page that the user opened and said nothing that helps.
 
 **Cost:** an address can carry data of the space to its site, after a press. In the hour of a kept answer no dialog
-shows the address. A user does not see any more which tab a space drives.
+shows an address of that site. The host sees no press on a page with `render: "live"`, so a script there can send
+one link a second (`G701`). A user does not see any more which tab a space drives.
 
 ### D347 — The check of a space finds errors of logic, and its compile in QuickJS runs in a locked worker
 

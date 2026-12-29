@@ -241,6 +241,7 @@ impl Hub {
         };
         let own = |id: Option<ProjectId>| id.map(|id| owner(id, cx));
         same(&|v| v.is_app() || v.project == project)
+            .or_else(|| same(&|v| v.project == own(project)))
             .or_else(|| same(&|v| own(v.project) == own(project)))
     }
 
@@ -376,7 +377,7 @@ impl Hub {
         if self.active == Some(instance) {
             // The tab after it, or else the one before it.
             let at = tabs.iter().position(|id| *id == instance);
-            let next = at.and_then(|at| tabs.get(at + 1).or(tabs.get(at.checked_sub(1)?)));
+            let next = at.and_then(|at| tabs.get(at + 1).or_else(|| tabs.get(at.checked_sub(1)?)));
             self.active = next.copied();
         }
         cx.notify();

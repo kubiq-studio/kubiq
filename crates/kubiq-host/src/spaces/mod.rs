@@ -311,10 +311,17 @@ impl Live {
         self.of_app || project.is_some_and(|p: ProjectId| p == place.root || p == place.owner)
     }
 
+    /// Does it run in the root of the agent itself, and not in the project that owns this workspace? The
+    /// same path can run in both.
+    fn is_own(&self, place: &Place) -> bool {
+        let project = self.project.as_ref().and_then(|p| p.parse().ok());
+        self.of_app || project == Some(place.root)
+    }
+
     /// Do what an agent asks for, and let the window of the user show it.
     pub fn act(&mut self, client: &flume::Sender<Request>, request: Request) {
         self.mirror.typed(&request);
-        self.trace.sent(&request);
+        self.trace.sent(&request, false);
         if let (
             Some((_, window)),
             Request::Input {
@@ -769,7 +776,7 @@ impl Spaces {
                 source,
                 ask: Some(ask),
             };
-            live.trace.sent(&request);
+            live.trace.sent(&request, false);
             let _ = client.send(request);
             Ok(())
         });
@@ -809,7 +816,7 @@ impl Spaces {
         let (run, starts, line) = self.with_live(place, path, |id, live, client| {
             live.mirror.crashed = None;
             let request = Request::Reload { instance: id };
-            live.trace.sent(&request);
+            live.trace.sent(&request, false);
             let _ = client.send(request);
             (live.run, live.starts, live.lines())
         })?;
@@ -880,11 +887,14 @@ impl Spaces {
         path: &str,
         read: impl FnOnce(&Live) -> T,
     ) -> Option<T> {
-        for (lives, _) in self.windows(place) {
-            let all = lives.lock();
-            let mut ended = all.ended.iter().rev();
-            if let Some((_, live)) = ended.find(|(_, l)| l.path == path && l.is_of(place)) {
-                return Some(read(live));
+        for own in [true, false] {
+            for (lives, _) in self.windows(place) {
+                let all = lives.lock();
+                let mut ended = all.ended.iter().rev();
+                let fits = |l: &Live| l.path == path && l.is_of(place) && (!own || l.is_own(place));
+                if let Some((_, live)) = ended.find(|(_, l)| fits(l)) {
+                    return Some(read(live));
+                }
             }
         }
         None
@@ -909,11 +919,14 @@ impl Spaces {
         path: &str,
         read: impl FnOnce(InstanceId, &mut Live, &flume::Sender<Request>) -> T,
     ) -> Option<T> {
-        for (lives, client) in self.windows(place) {
-            let mut all = lives.lock();
-            let mut here = all.open.iter_mut();
-            if let Some((id, live)) = here.find(|(_, l)| l.path == path && l.is_of(place)) {
-                return Some(read(*id, live, &client));
+        for own in [true, false] {
+            for (lives, client) in self.windows(place) {
+                let mut all = lives.lock();
+                let mut here = all.open.iter_mut();
+                let fits = |l: &Live| l.path == path && l.is_of(place) && (!own || l.is_own(place));
+                if let Some((id, live)) = here.find(|(_, l)| fits(l)) {
+                    return Some(read(*id, live, &client));
+                }
             }
         }
         None
@@ -922,11 +935,14 @@ impl Spaces {
     /// Read each space that runs in this project now, and one of the application in one window.
     pub fn each_live<T>(&self, place: &Place, read: impl Fn(&Live) -> T) -> Vec<T> {
         let (mut out, mut seen) = (Vec::new(), HashSet::new());
-        for (lives, _) in self.windows(place) {
-            let all = lives.lock();
-            for live in all.open.values().filter(|l| l.is_of(place)) {
-                if seen.insert(live.path.clone()) {
-                    out.push(read(live));
+        for own in [true, false] {
+            for (lives, _) in self.windows(place) {
+                let all = lives.lock();
+                let fits = |l: &&Live| l.is_of(place) && (!own || l.is_own(place));
+                for live in all.open.values().filter(fits) {
+                    if seen.insert(live.path.clone()) {
+                        out.push(read(live));
+                    }
                 }
             }
         }
@@ -950,7 +966,7 @@ fn note_down(lives: &Lives, note: Note) {
             let Some(live) = all.open.get_mut(&id) else {
                 return;
             };
-            live.trace.sent(&request);
+            live.trace.sent(&request, true);
             live.mirror.typed(&request);
             // The user closed the card that shows the answers of before.
             if matches!(*request, Request::Permissions { open: false, .. }) {

@@ -56,7 +56,7 @@ use crate::state::conversation::{
 use crate::state::figures::Home;
 use crate::state::file_picker::{SizeReading, size_label, size_reading};
 use crate::state::settings::snapshot_from_rate_limit;
-use crate::state::tool_names::{alias, plain_title};
+use crate::state::tool_names::alias;
 use crate::state::transcript_find::user_source;
 use crate::state::work::format_tokens;
 use crate::state::{AttachmentPreview, MenuId};
@@ -2536,10 +2536,9 @@ fn status_label(status: ToolStatus) -> &'static str {
 /// for the coloured edge every other surface here is identified by.
 ///
 /// A tool that Kubiq knows is drawn by its plain name, with the exact name as the tooltip
-/// ([`crate::state::tool_names`]). A delegation's title is the text of the caller, so it stays.
+/// ([`crate::state::tool_names`]).
 fn tool_title(id: ElementId, kind: ToolKind, title: &str) -> gpui::Stateful<gpui::Div> {
-    let alias = (kind != ToolKind::Delegate).then(|| alias(title)).flatten();
-    let (shown, exact) = match alias {
+    let (shown, exact) = match alias(kind, title) {
         Some(alias) => (alias.text, Some(alias.exact)),
         None => (title.to_string(), None),
     };
@@ -2784,7 +2783,8 @@ fn permission(
     let request_id = pending.request_id.clone();
     let what = prompt_what(pending, call);
     // The dialog shows the exact text, so an answer never rests on the plain name alone.
-    let (what, exact) = match alias(&what) {
+    let kind = pending.tool_call.kind.or(call.map(|call| call.kind));
+    let (what, exact) = match alias(kind.unwrap_or_default(), &what) {
         Some(alias) => (alias.text, Some(alias.exact)),
         None => (what, None),
     };
@@ -2826,8 +2826,9 @@ fn permission(
                     mono("NEEDS YOU", theme::warning())
                         .text_size(theme::font(theme::Family::Conversation, theme::Role::Micro)),
                 )
-                // Only when something was cut: the way to the rest, with the same answers.
-                .when(clamped, |this| {
+                // Only when something was cut or has a plain name: the way to the exact request, with
+                // the same answers.
+                .when(clamped || exact.is_some(), |this| {
                     let request_id = request_id.clone();
                     this.child(icon_button_if(
                         view.eid(&format!("permission-expand-{request_id}")),
@@ -2953,7 +2954,10 @@ fn prompt_lines(what: &str, items: &[ToolContent]) -> (usize, usize) {
 /// re-measure rather than a stale height.
 fn prompt_shape(pending: &Pending) -> u64 {
     let items: &[ToolContent] = pending.tool_call.content.as_deref().unwrap_or_default();
-    let title = plain_title(pending.tool_call.title.as_deref().unwrap_or(""));
+    let title = pending.tool_call.title.as_deref().unwrap_or("");
+    let plain = alias(pending.tool_call.kind.unwrap_or_default(), title);
+    let named = plain.is_some();
+    let title = plain.map_or_else(|| title.to_string(), |alias| alias.text);
     let (title, detail) = prompt_lines(&title, items);
     hashed((
         &pending.request_id,
@@ -2961,6 +2965,7 @@ fn prompt_shape(pending: &Pending) -> u64 {
         detail.min(PROMPT_CLAMP_LINES + 1),
         items.len(),
         pending.options.len(),
+        named,
     ))
 }
 
@@ -3169,21 +3174,23 @@ fn needs_you_strip(
 ) -> AnyElement {
     // The same join the prompt itself does: the patch names the operation only sometimes, and the
     // call in the transcript names it always.
+    let call = match conversation
+        .tool_block_index(&oldest.tool_call.id)
+        .and_then(|ix| conversation.blocks.get(ix))
+    {
+        Some(ConvBlock::Tool { call, .. }) => Some(call),
+        _ => None,
+    };
+    let kind = oldest.tool_call.kind.or(call.map(|call| call.kind));
     let what = oldest
         .tool_call
         .title
         .clone()
-        .or_else(|| {
-            match conversation
-                .tool_block_index(&oldest.tool_call.id)
-                .and_then(|ix| conversation.blocks.get(ix))
-            {
-                Some(ConvBlock::Tool { call, .. }) => Some(call.title.clone()),
-                _ => None,
-            }
-        })
+        .or_else(|| call.map(|call| call.title.clone()))
         .unwrap_or_else(|| "an operation".to_string());
-    let (what, tip) = match alias(&what) {
+    let plain = alias(kind.unwrap_or_default(), &what);
+    let named = plain.is_some();
+    let (what, tip) = match plain {
         Some(alias) => (
             alias.text,
             format!("{}. Go to what is waiting", alias.exact),
@@ -3276,7 +3283,7 @@ fn needs_you_strip(
     // command, and drawn whole it wrapped into a column hundreds of pixels tall with the answers
     // centred out of reach. Cut to `STRIP_CLAMP_LINES` with an ellipsis; when it may have been cut
     // (estimated, like the inline prompt's clamp), the dialog holds the rest.
-    let cut = wrapped_lines_at(&what, STRIP_COLS) > STRIP_CLAMP_LINES;
+    let cut = named || wrapped_lines_at(&what, STRIP_COLS) > STRIP_CLAMP_LINES;
     let full = oldest.request_id.clone();
 
     strip

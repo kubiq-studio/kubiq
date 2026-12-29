@@ -3117,7 +3117,8 @@ host only ever holds paths it handed out; `split_line_suffix()` reads a `:line[:
 `file_link()` an absolute path or `file://` URL. `AppState::follow_link` (`app/editor.rs`) is the
 one link policy: a file link goes through `project_relative` to `navigate()`, or to
 `open_guest_file` plus `reveal_ide` for its line; a web link raises `FileDialog::OpenUrl` unless
-`WorkbenchState::url_choice` holds an unexpired answer (`BROWSER_REMEMBER`, an hour). `app/nav.rs` is the router. `current_destination()` matches
+`WorkbenchState::url_choice` holds an unexpired answer (`BROWSER_REMEMBER`, an hour). A link of a space goes
+through `open_space_link()`, which keeps its answers by instance and site (`D346`). `app/nav.rs` is the router. `current_destination()` matches
 the rail mode, reads the screen's own selection and asks `where_locus()`; `navigate()` resolves the
 project — handing the whole destination to another window's `AppState` and raising that window when
 it is the one holding the project — sets the rail mode, calls one `reveal_*`, and keeps the

@@ -71,9 +71,9 @@ const BODY: usize = 4000;
 /// Opens a file of a project in the editor: the project, the path in it, and the line. `None` is the
 /// project in front. `false` when there is no such project.
 pub type OpenFile = Rc<dyn Fn(Option<ProjectId>, String, Option<u32>, &mut App) -> bool>;
-/// Opens a web address in the browser that the user selects. `false` while another dialog of the window
+/// Opens a web address of this instance in the browser that the user selects. `false` while another dialog of the window
 /// is open.
-pub type OpenLink = Rc<dyn Fn(String, &mut App) -> bool>;
+pub type OpenLink = Rc<dyn Fn(InstanceId, String, &mut App) -> bool>;
 pub type Send = Rc<dyn Fn(Request)>;
 
 /// The start of a message as JSON, and its whole size. The rest is counted and not kept.
@@ -1495,10 +1495,10 @@ impl SpaceView {
         let Some(links) = self.links.clone() else {
             return;
         };
-        let this = cx.weak_entity();
+        let (this, instance) = (cx.weak_entity(), self.instance);
         // The window is in the middle of its own change.
         cx.defer(move |cx| {
-            if !links(url, cx) {
+            if !links(instance, url, cx) {
                 let text = "A link was not opened, because a dialog of Kubiq is open.".to_string();
                 let _ = this.update(cx, |this, cx| this.log(Level::Warn, text, cx));
             }

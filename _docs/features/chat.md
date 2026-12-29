@@ -252,10 +252,13 @@ block.
 exact name is the tooltip of the title. `crates/kubiq/src/state/tool_names.rs` holds the names: one table for the
 tools of Kubiq's servers and one for the harness tools whose own name is not plain (`Bash cargo test` reads
 *Run cargo test*). `alias()` reads the spelling of each harness (`mcp__server__tool`, `server: tool`,
-`server_tool`, `tool (server MCP Server)`). The target after the name stays. A tool of an edition's `kubiq-*`
-server that has no entry is its own name in words, and any other unknown tool keeps its title. The tool card, the
+`server_tool`, `tool (server MCP Server)`). The target after the name stays. **The table
+is by server**, so a server of another vendor cannot take a plain name of Kubiq, and each unknown tool keeps its
+title. A catalogue server cannot have a name that starts with `kubiq-` or `kubiq_`. The title of a command is read
+as `Bash` alone. The tool card, the
 permission prompt, the *needs you* strip, the agent's current activity and the information dialog use it. The
-full-request dialog keeps the exact text, because an answer rests on it. A test in `kubiq-app` fails when a tool
+full-request dialog keeps the exact text, because an answer rests on it, and a prompt with a plain name always
+has the button **Show full request**. A test in `kubiq-app` fails when a tool
 of the catalogue has no plain name.
 
 **Two things fold, with different rules.** Both judge runs over the blocks *on screen*, so another

@@ -318,8 +318,9 @@
       return () => void set.delete(fn);
     },
     emit(name, data) {
-      if (String(name) === "kubiq:open") throw new TypeError("`kubiq:open` is a name of Kubiq.");
-      push({ k: "emit", name: String(name), data: data === undefined ? null : data });
+      name = String(name);
+      if (name === "kubiq:open") throw new TypeError("`kubiq:open` is a name of Kubiq.");
+      push({ k: "emit", name, data: data === undefined ? null : data });
     },
     call(name, ...args) {
       return new Promise((resolve, reject) => {

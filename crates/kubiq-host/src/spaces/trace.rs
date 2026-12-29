@@ -115,7 +115,17 @@ pub fn request(request: &Request) -> Option<Request> {
 }
 
 impl Trace {
-    pub fn sent(&mut self, request: &Request) {
+    /// `by_user` is for what a person did in the window. Its body stays out, because it can hold what the
+    /// person typed or selected.
+    pub fn sent(&mut self, request: &Request, by_user: bool) {
+        let typed = by_user
+            && matches!(
+                request,
+                Request::Input { .. }
+                    | Request::Action { .. }
+                    | Request::Nsh { .. }
+                    | Request::Canvas { .. }
+            );
         let hidden = matches!(
             request,
             Request::Consent { .. }
@@ -124,7 +134,7 @@ impl Trace {
                 | Request::Unpick { .. }
                 | Request::HtmlInput { .. }
         );
-        self.add(true, request, hidden);
+        self.add(true, request, hidden, typed);
     }
 
     pub fn came(&mut self, event: &Event) {
@@ -151,10 +161,10 @@ impl Trace {
                 | Event::Clipboard { .. }
                 | Event::Nsh { .. }
         );
-        self.add(false, event, hidden);
+        self.add(false, event, hidden, false);
     }
 
-    fn add(&mut self, out: bool, message: &impl Serialize, hidden: bool) {
+    fn add(&mut self, out: bool, message: &impl Serialize, hidden: bool, typed: bool) {
         let mut written = Written::default();
         // A write into memory does not fail, and what does not serialize has no size.
         let _ = serde_json::to_writer(&mut written, message);
@@ -186,7 +196,7 @@ impl Trace {
             kind,
             subject,
             size: written.size,
-            body: match hidden {
+            body: match hidden || typed {
                 true => String::new(),
                 false => kubiq_spaces::runtime::cut(&text, BODY),
             },
@@ -294,7 +304,7 @@ mod tests {
             json!({"t": "unpick", "instance": 1, "key": "pass word"}),
         ] {
             let read: Request = serde_json::from_value(one).unwrap();
-            trace.sent(&request(&read).unwrap());
+            trace.sent(&request(&read).unwrap(), true);
         }
         trace.came(&Event::Clipboard {
             instance: 1,
@@ -305,12 +315,29 @@ mod tests {
         assert!(!json!(rows).to_string().contains("pass word"), "{rows:?}");
     }
 
+    /// What an agent does itself has its body, and what the user does has the place alone.
+    #[test]
+    fn what_the_user_typed_stays_out() {
+        let mut trace = Trace::default();
+        let input: Request = serde_json::from_value(json!({
+            "t": "input", "instance": 1, "surface": "form", "pointer": "/key", "value": "pass word",
+        }))
+        .unwrap();
+        trace.sent(&input, true);
+        let (rows, ..) = trace.since(None, 10, 60_000);
+        assert_eq!(rows[0]["subject"], "form");
+        assert!(!json!(rows).to_string().contains("pass word"), "{rows:?}");
+        trace.sent(&input, false);
+        let (rows, ..) = trace.since(None, 10, 60_000);
+        assert!(json!(rows).to_string().contains("pass word"), "{rows:?}");
+    }
+
     #[test]
     fn a_pan_is_one_message() {
         let mut trace = Trace::default();
         for x in 0..5 {
             let pan = json!({"t": "canvas", "instance": 1, "surface": "c", "event": {"type": "view", "x": x, "y": 0, "zoom": 1, "w": 1, "h": 1}});
-            trace.sent(&serde_json::from_value(pan).unwrap());
+            trace.sent(&serde_json::from_value(pan).unwrap(), true);
         }
         assert_eq!(trace.since(None, 10, 60_000).0.len(), 1);
     }

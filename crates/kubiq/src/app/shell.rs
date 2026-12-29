@@ -1001,6 +1001,8 @@ impl AppState {
         if mode == self.workbench.rail_mode {
             return;
         }
+        // A menu that is not on screen must not take the next Escape.
+        self.close_space_menu(cx);
         // The window is leaving one mode and entering another, so the outgoing mode's arrangement
         // is written down first — the rest of this function is about the incoming one.
         self.remember_view(cx);

@@ -442,7 +442,7 @@ wrong verb.
 
 **The menu of the Kubiq agent has three more rows** (`D342`), above the last section. **Agent tasks** and **Agent
 wiki** open the board and the wiki that it writes for itself. **Agent settings…** opens its page in
-Settings (`D345`). A change applies to the next conversation.
+Settings (`D345`), always for the host of this machine. A change applies to the next conversation.
 
 **Hide and Close are the two ends of the last section, and only one of them ends anything.** Hide
 closes the chat tab attached to this agent and nothing else — the conversation is the host's, keeps

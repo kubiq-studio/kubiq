@@ -225,7 +225,12 @@ pub fn read(bundle: &Bundle, manifest: &Manifest, name: &str) -> Result<String, 
             }
         }
     }
-    String::from_utf8(bytes).map_err(|_| format!("`{name}` is not UTF-8 text."))
+    let text = String::from_utf8(bytes).map_err(|_| format!("`{name}` is not UTF-8 text."))?;
+    // The parser of JSON has a limit of its own.
+    if !name.ends_with(".json") && too_deep(&text) {
+        return Err(deep_fault(name));
+    }
+    Ok(text)
 }
 
 /// What is wrong with one file of a space, and where.
@@ -431,6 +436,30 @@ pub fn examine(
         }
     }
     deps
+}
+
+/// More levels than a program has, and far fewer than fill [`DEEP_STACK`].
+const DEPTH: usize = 10_000;
+
+/// Is this source too deep for the parser? It counts brackets, also those in a text, and the signs that
+/// stand before a value. A full stack ends the process, so this comes before each parse.
+pub fn too_deep(source: &str) -> bool {
+    let (mut open, mut signs) = (0usize, 0usize);
+    source.bytes().any(|b| {
+        match b {
+            b'(' | b'[' | b'{' => open += 1,
+            b')' | b']' | b'}' => open = open.saturating_sub(1),
+            b'!' | b'~' | b'+' | b'-' => signs += 1,
+            b if b.is_ascii_whitespace() => {}
+            _ => signs = 0,
+        }
+        open > DEPTH || signs > DEPTH
+    })
+}
+
+/// What a check says about such a file.
+pub fn deep_fault(name: &str) -> String {
+    format!("`{name}` has more than {DEPTH} levels of brackets.")
 }
 
 /// The stack for work on the sources of a space in the host.

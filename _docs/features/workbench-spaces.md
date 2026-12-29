@@ -243,8 +243,8 @@ and API 0.6 adds `oidc`.
   an action of the user. A space of the application opens the file in the project in front, or none without a project.
 - **A space opens a web page in a browser** with no permission (`D346`). A press on an `http` or `https` link in the
   Markdown of a `Text` or on an `<a>` of an HTML page does it, and `links.open` (API 0.9) in an action of the user.
-  In the dialog **Open link** the user selects **Default browser** or **Kubiq browser**, for this time or for one hour.
-  The space cannot read the page. A page of a space opens one link a second at most, and none under another dialog.
+  In the dialog **Open link** the user selects **Default browser** or **Kubiq browser**, for this time, or for one hour
+  for that instance and site. One action opens one page. The space cannot read the page.
 - **An HTML page draws with WebGL on the graphics card** with `[web] webgl = true` (API 0.9) and the permission
   `web:webgl` (`D348`). Without a card the processor draws.
 - **An agent of a space** runs on the same conversation code as a chat of the user. Its title is the name of
@@ -318,7 +318,7 @@ loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `
 - **`space_restart` starts a running space again** and gives the console lines since then. When the new version
   does not load, the one of before still runs. The saved state stays.
 - **`space_devtools` gives the messages, the numbers, the runtime and the errors.** No tab of the window
-  changes. What the user selected, answered, copied or typed into a page has its kind and its size alone.
+  changes. What the user selected, answered, copied, typed or did in a control has its kind and its size alone.
 - **`space_screenshot` gives a picture of the space, or of one panel or surface.** The space and the view come to the
   front first. The picture holds the space alone, because the rest of the window can show another project. There is no
   picture while a card, a dialog or a menu covers the window, while the user looks at another project, or while the

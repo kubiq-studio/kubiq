@@ -211,8 +211,14 @@ impl Catalog {
                 mcp.id
             );
         }
-        if crate::mcp::knows(&mcp.id) {
-            bail!("'{}' is the name of a built-in Kubiq server", mcp.id);
+        // Some harnesses write `_` for `-`, so the two spellings are one name. The chat gives a tool
+        // of a built-in server a plain name, and no other server can take one.
+        let name = mcp.id.to_ascii_lowercase().replace('_', "-");
+        if crate::mcp::knows(&name) || name == "kubiq" || name.starts_with("kubiq-") {
+            bail!(
+                "'{}' is a name that Kubiq keeps for its built-in servers",
+                mcp.id
+            );
         }
         let layer = self.layer(scope);
         if previous_id.is_some_and(|previous| previous != mcp.id) && layer.mcp(&mcp.id)?.is_some() {
@@ -591,7 +597,10 @@ mod tests {
             .next()
             .expect("the build offers a built-in server")
             .name;
-        for id in [built_in.as_str(), "", "has space", "../up"] {
+        // A name that reads as one of ours is refused too.
+        let other = built_in.replace('-', "_");
+        let names = ["", "has space", "../up", "kubiq", "Kubiq-x", "kubiq_doc"];
+        for id in names.into_iter().chain([&*built_in, &*other]) {
             assert!(
                 catalog.save_mcp(None, &server(id), None).is_err(),
                 "'{id}' should be refused"

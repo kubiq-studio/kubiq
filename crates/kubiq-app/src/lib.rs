@@ -1249,9 +1249,12 @@ mod tool_names {
     fn every_tool_of_the_catalogue_has_a_plain_name() {
         let missing: Vec<_> = kubiq_host::mcp::catalogue::catalogue()
             .into_iter()
-            .flat_map(|server| server.tools)
-            .map(|tool| tool.name)
-            .filter(|name| kubiq::state::tool_names::known(name).is_none())
+            .flat_map(|server| {
+                let slug = server.name;
+                let tools = server.tools.into_iter();
+                tools.map(move |tool| (slug.clone(), tool.name))
+            })
+            .filter(|(server, tool)| kubiq::state::tool_names::known(server, tool).is_none())
             .collect();
         assert!(
             missing.is_empty(),

@@ -102,7 +102,8 @@ Use it to look at a value or to try one call. Write what must stay in the files.
 | `stats` | Memory, processor, the times of the steps, timers, programs, powers and pages: [metrics.md](metrics.md). The numbers of the pages come with the second call |
 | `inspector` | The modules, the timers, the surfaces, the permissions and the keys of the state |
 
-What the user selected, answered, copied or typed into a page has no body.
+What the user selected, answered, copied, typed or did in a control has no body. What you send with
+`space_act` has one.
 
 ## Look at the screen
 
