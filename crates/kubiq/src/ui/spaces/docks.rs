@@ -2,8 +2,8 @@
 //! of the side regions of a space, and the developer tools.
 //!
 //! All of them are extension panels of the window, so the user moves and closes them as any other
-//! panel. The tab of a space stands in the mode of spaces for every space of the window, and in the
-//! IDE for the spaces of the project in front and those of the application. A space says in its
+//! panel. Only the spaces of the project in front and those of the application have a tab
+//! ([`Hub::here`]). The others go on without one. A space says in its
 //! manifest on which side its tab opens. The panels of the layout of a script and the tools are those
 //! of the space in front. The panels that a script opens itself (`layout.dock`) stand beside the tab of
 //! their space in each mode.
@@ -28,9 +28,10 @@ use gpui::{
 };
 use gpui_component::IconName;
 use kubiq_spaces::manifest::Pane;
-use kubiq_spaces::proto::{DockedPanel, InstanceId, Layout, LayoutChange, Panel, Region, Request};
+use kubiq_spaces::proto::{DockedPanel, InstanceId, Layout, LayoutChange, Panel, Region};
 
-use crate::ui::spaces::dev::{self, TOOLS, Tool};
+use crate::ui::spaces::checks::Checks;
+use crate::ui::spaces::dev::{self, Tool};
 use crate::ui::spaces::hub::Hub;
 use crate::ui::spaces::surface::{Chain, note, placed};
 use crate::ui::spaces::view::{Phase, SpaceView};
@@ -39,6 +40,12 @@ use crate::ui::spaces::{code, tone};
 /// The panels of one space in the docks. The rest stands in the space.
 const MOST: usize = 8;
 
+/// The key of the developer tools. It is one for all spaces, so the panel keeps its place when another
+/// space comes to the front.
+fn tools_key() -> String {
+    format!("{}/all", SPACE_TOOL.0)
+}
+
 /// What one panel shows.
 #[derive(Clone, PartialEq)]
 enum Body {
@@ -46,7 +53,8 @@ enum Body {
     Area,
     /// A panel of its script.
     Script(Panel),
-    Tool(Tool),
+    /// The developer tools.
+    Tools,
 }
 
 /// One panel in a dock. The window has them by key in `SpacesState`, because an extension panel is
@@ -61,8 +69,19 @@ pub struct Docked {
 impl Docked {
     /// The space whose tests and problems this panel shows.
     pub fn checks(&self, cx: &App) -> Option<Entity<SpaceView>> {
-        let of = self.view.read(cx).body == Body::Tool(Tool::Checks);
+        let of = self.view.read(cx).body == Body::Tools;
+        let of = of && self.space.read(cx).tool() == Tool::Checks;
         of.then(|| self.space.clone())
+    }
+
+    /// Give the panel what its Checks tab shows.
+    pub fn take_checks(&self, checks: &Entity<Checks>, cx: &mut App) {
+        self.view.update(cx, |view, cx| {
+            if view.checks.as_ref() != Some(checks) {
+                view.checks = Some(checks.clone());
+                cx.notify();
+            }
+        });
     }
 
     /// Does this panel show the panel `id` of the script of this space?
@@ -146,11 +165,6 @@ fn render(app: &AppState, key: &str, _: &mut Window, cx: &mut Context<AppState>)
                 .child(div().flex_1().min_h(px(0.)).child(docked.space.clone()))
                 .into_any_element()
         }
-        Body::Tool(Tool::Checks) => {
-            let id = docked.space.read(cx).instance;
-            let checks = app.spaces.checks.get(&id).cloned();
-            div().size_full().children(checks).into_any_element()
-        }
         _ => div()
             .size_full()
             .child(docked.view.clone())
@@ -168,16 +182,6 @@ fn dot(phase: &Phase) -> Rgba {
     }
 }
 
-/// The name of the project of a space, when it is not the one in front.
-fn elsewhere(app: &AppState, space: &SpaceView, cx: &App) -> Option<String> {
-    let project = space.project?;
-    let registry = cx.try_global::<WindowRegistry>()?;
-    let owner = registry.project_of(project);
-    let front = app.project(cx).map(|id| registry.project_of(id));
-    let known = registry.project(owner).filter(|_| Some(owner) != front)?;
-    Some(known.record.name.clone())
-}
-
 /// The tab of a panel of a space.
 pub fn tab(app: &AppState, key: &str, cx: &App) -> TabInfo {
     let Some(docked) = app.spaces.docked.get(key) else {
@@ -188,20 +192,13 @@ pub fn tab(app: &AppState, key: &str, cx: &App) -> TabInfo {
     };
     let space = docked.space.read(cx);
     match &docked.view.read(cx).body {
-        Body::Area => {
-            let name = space.name();
-            let project = elsewhere(app, space, cx);
-            TabInfo {
-                label: match &project {
-                    Some(project) => format!("{name} \u{b7} {project}").into(),
-                    None => name.into(),
-                },
-                icon: Some(space.icon()),
-                dot_colour: Some(dot(&space.phase)),
-                tooltip: Some(format!("{}: {}", space.phase.word().1, space.path).into()),
-                ..TabInfo::default()
-            }
-        }
+        Body::Area => TabInfo {
+            label: space.name().into(),
+            icon: Some(space.icon()),
+            dot_colour: Some(dot(&space.phase)),
+            tooltip: Some(format!("{}: {}", space.phase.word().1, space.path).into()),
+            ..TabInfo::default()
+        },
         Body::Script(panel) => {
             let title = match panel.title.is_empty() {
                 true => &panel.id,
@@ -218,10 +215,10 @@ pub fn tab(app: &AppState, key: &str, cx: &App) -> TabInfo {
                 ..TabInfo::default()
             }
         }
-        Body::Tool(tool) => TabInfo {
-            label: tool.name().into(),
-            dot_colour: (*tool == Tool::Console && space.errors > 0).then(theme::danger),
-            tooltip: Some(format!("{} of {}", tool.name(), space.name()).into()),
+        Body::Tools => TabInfo {
+            label: dev::TITLE.into(),
+            dot_colour: (space.errors > 0).then(theme::danger),
+            tooltip: Some(format!("{} of {}", dev::TITLE, space.name()).into()),
             ..TabInfo::default()
         },
     }
@@ -243,22 +240,17 @@ pub fn displayed(app: &mut AppState, key: &str, cx: &mut Context<AppState>) {
     let body = docked.view.read(cx).body.clone();
     match body {
         Body::Area => {
+            // The window can put a tab in front for a moment while it adds another one, and this
+            // comes later.
+            if !app.kind_displayed(&PanelKind::Extension(key.into()), cx) {
+                return;
+            }
             let id = docked.space.read(cx).instance;
             if let Some(hub) = app.spaces.hub() {
-                hub.update(cx, |hub, cx| {
-                    if hub.active.replace(id) != Some(id) {
-                        cx.notify();
-                    }
-                });
+                hub.update(cx, |hub, cx| hub.look_at(id, cx));
             }
         }
-        Body::Tool(tool) => docked.space.update(cx, |space, cx| {
-            space.dev.tool = tool;
-            if tool == Tool::Inspector {
-                let instance = space.instance;
-                space.request(Request::Inspect { instance }, cx);
-            }
-        }),
+        Body::Tools => docked.space.update(cx, |space, cx| space.look_at_tool(cx)),
         Body::Script(_) => {}
     }
 }
@@ -284,10 +276,12 @@ fn closed(app: &mut AppState, key: &str, cx: &mut Context<AppState>) {
     });
 }
 
-/// The body of a panel of a script, or of a tool.
+/// The body of a panel of a script, or of the tools.
 struct DockPanel {
     space: WeakEntity<SpaceView>,
     body: Body,
+    /// What the Checks tab of the tools shows.
+    checks: Option<Entity<Checks>>,
     _heard: Subscription,
 }
 
@@ -299,9 +293,9 @@ impl Render for DockPanel {
         let ground = div().size_full().bg(theme::pane_bg());
         match &self.body {
             Body::Area => ground.child(space).into_any_element(),
-            Body::Tool(tool) => {
-                let tool = *tool;
-                let body = space.update(cx, |space, cx| dev::tool(space, tool, window, cx));
+            Body::Tools => {
+                let checks = self.checks.clone();
+                let body = space.update(cx, |space, cx| dev::panel(space, checks, window, cx));
                 ground.child(body).into_any_element()
             }
             Body::Script(Panel { surface, flush, .. }) => {
@@ -372,8 +366,8 @@ impl Docks {
             Body::Script(panel) => space.update(cx, |space, cx| {
                 space.change_layout(LayoutChange::Close { panel: panel.id }, cx)
             }),
-            Body::Tool(tool) => space.update(cx, |space, cx| {
-                space.dev.hide(tool, space.source);
+            Body::Tools => space.update(cx, |space, cx| {
+                space.dev.open = false;
                 cx.notify();
             }),
         }
@@ -391,8 +385,9 @@ impl Docks {
             let view = view.read(cx);
             view.manifest.is_some() || matches!(view.phase, Phase::Crashed(_) | Phase::Closed)
         };
+        let here = open.filter(|view| hub.here(view.read(cx), cx));
         match app.workbench.rail_mode {
-            RailMode::SPACES => open
+            RailMode::SPACES => here
                 .filter(known)
                 .map(|view| {
                     let pane = declared(&view);
@@ -400,15 +395,10 @@ impl Docks {
                 })
                 .collect(),
             RailMode::IDE | RailMode::EXPLORER => {
-                let front = hub.project();
-                let registry = WindowRegistry::read(cx);
                 let of_app = |view: &Entity<SpaceView>| view.read(cx).is_app();
-                let here: Vec<_> = open
-                    .filter(|view| {
-                        let project = view.read(cx).project;
-                        let owner = project.map(|id| registry.project_of(id));
-                        of_app(view) || (owner.is_some() && owner == front)
-                    })
+                // The IDE is about a project, so one that runs under none has no place in it.
+                let here: Vec<_> = here
+                    .filter(|view| of_app(view) || view.read(cx).project.is_some())
                     .collect();
                 // The one space of the project that is written here is what the user works on.
                 let mut own = here.iter().filter(|view| !of_app(view));
@@ -486,15 +476,15 @@ impl Docks {
                     }),
             );
         }
-        let tools = TOOLS.iter();
-        let tools = tools.filter(|tool| s.dev.shows(**tool) && tool.fits(s.source));
-        out.extend(tools.map(|tool| Want {
-            key: format!("{}/{}", SPACE_TOOL.0, tool.name()),
-            space: space.clone(),
-            body: Body::Tool(*tool),
-            front: false,
-            raise: None,
-        }));
+        if s.dev.open {
+            out.push(Want {
+                key: tools_key(),
+                space: space.clone(),
+                body: Body::Tools,
+                front: false,
+                raise: None,
+            });
+        }
         out
     }
 
@@ -502,6 +492,13 @@ impl Docks {
         let Some(app) = self.app.upgrade() else {
             return;
         };
+        // After a switch the window tells the hub its new project before the next frame, and the hub
+        // tells us. Until then the spaces of the old project would come into the new one.
+        let front = app.read(cx).project(cx);
+        let front = front.map(|id| WindowRegistry::read(cx).project_of(id));
+        if front != self.hub.read(cx).project() {
+            return;
+        }
         let open = self.hub.read(cx).open.clone();
         let runs = |id: InstanceId| open.iter().any(|(o, _)| *o == id);
         self.watched.retain(|(id, _)| runs(*id));
@@ -550,7 +547,6 @@ impl Docks {
             .collect();
 
         let raise = self.hub.read(cx).raise;
-        let mut asked = None;
         for Want {
             key,
             space,
@@ -574,6 +570,7 @@ impl Docks {
                     let view = cx.new(|cx| DockPanel {
                         space: space.downgrade(),
                         body: body.clone(),
+                        checks: None,
                         _heard: cx.observe(space, |_, _, cx| cx.notify()),
                     });
                     let docked = Docked {
@@ -609,23 +606,21 @@ impl Docks {
                 Body::Area => raise == Some(id),
                 Body::Script(_) => comes || again,
                 // The bottom dock of a mode can be closed when the tools come to it.
-                Body::Tool(tool) => {
-                    let dev = &space.read(cx).dev;
-                    dev.asked == Some(*tool) || (!here && dev.tool == *tool)
-                }
+                Body::Tools => !here || space.read(cx).dev.asked,
             };
-            if reveal && matches!(body, Body::Tool(_)) {
-                asked = Some((space.clone(), key.clone()));
-            } else if reveal {
+            if reveal && *body == Body::Tools {
+                space.update(cx, |space, cx| {
+                    // The tab of the panel can be in front already, and then it says nothing.
+                    if std::mem::take(&mut space.dev.asked) && here {
+                        space.look_at_tool(cx);
+                    }
+                });
+            }
+            if reveal {
                 app.update(cx, |app, cx| app.open_ext_panel(key.clone(), cx));
             } else if !here {
                 app.update(cx, |app, cx| app.add_ext_panel(key.clone(), cx));
             }
-        }
-        // The tools stand in one row, so the one that the user asked for comes last.
-        if let Some((space, key)) = asked {
-            space.update(cx, |space, _| space.dev.asked = None);
-            app.update(cx, |app, cx| app.open_ext_panel(key, cx));
         }
         // A space that says no manifest yet has no side to stand on, so its raise waits.
         let shown = |id| {

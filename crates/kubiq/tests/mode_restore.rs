@@ -1655,11 +1655,14 @@ fn a_saved_layout_opens_no_extension_panel(cx: &mut TestAppContext) {
     fixture.switch_to(RailMode::IDE, cx);
     fixture.open_ext(CENTRE_EXT, cx);
     fixture.open_ext(BOTTOM_EXT, cx);
+    // Before D344 each developer tool of a space had a panel of its own.
+    fixture.open_ext("kubiq.space-tool/Console", cx);
     fixture.switch_to(RailMode::GIT, cx);
     let infected = fixture
         .saved(RailMode::IDE)
         .expect("the IDE wrote its layout");
     assert!(format!("{infected:?}").contains("kubiq.ext"));
+    assert!(format!("{infected:?}").contains("space-tool/Console"));
 
     let second = fixture.also_holding(cx);
     let mut view = prefs::ViewPrefs {

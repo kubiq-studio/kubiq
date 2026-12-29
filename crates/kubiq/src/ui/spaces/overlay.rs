@@ -8,17 +8,19 @@ use crate::ui::kit::{self, ghost_button, icon_button, mono, primary_button, slab
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyTooltip, AppContext as _, Bounds, Context, EmptyView, Focusable as _,
-    InteractiveElement, IntoElement, ParentElement, Point, SharedString,
+    InteractiveElement, IntoElement, ParentElement, Point, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Window, canvas, deferred, div, px,
 };
 use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _};
 use kubiq_spaces::grants;
 use kubiq_spaces::permissions::{PermissionRow, Risk};
-use kubiq_spaces::proto::Dialog;
+use kubiq_spaces::proto::{Dialog, Source};
 use serde_json::Value;
 use std::rc::Rc;
 
+use crate::ui::spaces::dev;
+use crate::ui::spaces::panels;
 use crate::ui::spaces::pick;
 use crate::ui::spaces::tone;
 use crate::ui::spaces::view::{Phase, SpaceView, Wish};
@@ -586,77 +588,140 @@ pub fn message_title(name: &str) -> String {
     format!("Message from {name}")
 }
 
-/// The commands of the space, under their button.
+/// A row of the menu.
+fn menu_row(id: String, icon: Option<Icon>, title: impl Into<SharedString>) -> Stateful<gpui::Div> {
+    let icon = icon.map(|i| {
+        i.with_size(theme::icon_md())
+            .text_color(theme::text_muted())
+    });
+    div()
+        .id(SharedString::from(id))
+        .h(px(theme::scaled(28.)))
+        .px_3()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .cursor_pointer()
+        .hover(|this| this.bg(theme::hover()))
+        .child(div().size(theme::icon_md()).flex_none().children(icon))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .truncate()
+                .text_size(theme::font(Family::Chrome, Role::Body))
+                .text_color(theme::text())
+                .child(title.into()),
+        )
+}
+
+/// What the user can do with the space, under the button of its row: with the space itself first, then
+/// the commands of its script, and last what the one who writes it does.
 fn menu(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
-    let row = |id: String, icon: Option<&str>, title: String| {
-        div()
-            .id(SharedString::from(id))
-            .h(px(28.))
-            .px_3()
-            .flex()
-            .items_center()
-            .gap_2()
-            .cursor_pointer()
-            .hover(|this| this.bg(theme::hover()))
-            .child(div().size(theme::icon_md()).flex_none().children(
-                icon.and_then(tone::icon).map(|i| {
-                    i.with_size(theme::icon_md())
-                        .text_color(theme::text_muted())
-                }),
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .truncate()
-                    .text_size(theme::font(Family::Chrome, Role::Body))
-                    .text_color(theme::text())
-                    .child(title),
-            )
+    let source = match s.source {
+        Source::Folder => "folder",
+        Source::Package => "package",
     };
-    // What the user can do with the space itself, under the commands of its script.
+    let version = s.manifest.as_ref().map(|m| m.space.version.as_str());
+    let about = match version.filter(|v| !v.is_empty()) {
+        Some(version) => format!("{version} \u{b7} {source}"),
+        None => source.to_string(),
+    };
+    let head = mono(about, theme::text_faint())
+        .px_3()
+        .py_1()
+        .flex_none()
+        .truncate()
+        .text_size(theme::font(Family::Chrome, Role::Micro));
+
+    let mut own = Vec::new();
+    if s.asks {
+        let icon = Icon::new(kit::KubiqIcon::SettingsPolicies);
+        own.push(
+            menu_row("menu-permissions".into(), Some(icon), "Permissions")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.menu = false;
+                    this.review_permissions(cx);
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+    }
+    let icon = Icon::new(IconName::RotateCw);
+    own.push(
+        menu_row("menu-reload".into(), Some(icon), "Reload")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.menu = false;
+                this.reload(cx);
+                cx.notify();
+            }))
+            .into_any_element(),
+    );
+    let icon = Icon::new(IconName::PanelBottom);
+    own.push(
+        menu_row("menu-dev".into(), Some(icon), dev::TITLE)
+            .when(s.dev.open, |this| {
+                this.child(
+                    Icon::new(IconName::Check)
+                        .with_size(theme::icon_md())
+                        .text_color(theme::accent()),
+                )
+            })
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.menu = false;
+                this.dev.toggle();
+                cx.notify();
+            }))
+            .into_any_element(),
+    );
+
+    let commands = s.menu_commands().into_iter().map(|c| {
+        let id = c.id.clone();
+        let icon = c.icon.as_deref().and_then(tone::icon);
+        let key = c.key.as_deref().map(|k| {
+            mono(k.to_string(), theme::text_faint())
+                .flex_none()
+                .text_size(theme::font(Family::Chrome, Role::Micro))
+        });
+        menu_row(format!("command-{}", c.id), icon, c.title.clone())
+            .children(key)
+            .on_click(cx.listener(move |this, _, _, cx| this.run_command(id.clone(), cx)))
+            .into_any_element()
+    });
+    let commands: Vec<AnyElement> = commands.collect();
+
     let wishes = [
         (Wish::Edit, "code", "Edit code"),
         (Wish::Publish, "package", "Publish\u{2026}"),
         (Wish::Agent, "bot", "Ask an agent\u{2026}"),
     ];
-    let own: Vec<AnyElement> = wishes
-        .into_iter()
-        .filter(|_| s.editable)
-        .map(|(wish, icon, title)| {
-            row(format!("wish-{icon}"), Some(icon), title.into())
-                .on_click(cx.listener(move |this, _, _, cx| this.wish(wish, cx)))
-                .into_any_element()
-        })
-        .collect();
-    let split = !own.is_empty() && !s.commands.is_empty();
-    let rows: Vec<AnyElement> = s
-        .commands
-        .iter()
-        .map(|c| {
-            let id = c.id.clone();
-            row(
-                format!("command-{}", c.id),
-                c.icon.as_deref(),
-                c.title.clone(),
-            )
-            .children(c.key.as_deref().map(|k| {
-                mono(k.to_string(), theme::text_faint())
-                    .flex_none()
-                    .text_size(theme::font(Family::Chrome, Role::Micro))
-            }))
-            .on_click(cx.listener(move |this, _, _, cx| this.run_command(id.clone(), cx)))
+    let wishes = wishes.into_iter().filter(|_| s.editable);
+    let wishes = wishes.map(|(wish, icon, title)| {
+        menu_row(format!("wish-{icon}"), tone::icon(icon), title)
+            .on_click(cx.listener(move |this, _, _, cx| this.wish(wish, cx)))
             .into_any_element()
-        })
-        .collect();
-    deferred(crate::ui::kit::scroll_area(
+    });
+    let wishes: Vec<AnyElement> = wishes.collect();
+
+    let groups = [own, commands, wishes].into_iter();
+    let groups = groups.filter(|rows| !rows.is_empty()).flat_map(|rows| {
+        let rule = div()
+            .h(px(1.))
+            .flex_none()
+            .my_1()
+            .bg(theme::border())
+            .into_any_element();
+        std::iter::once(rule).chain(rows)
+    });
+    let list = crate::ui::kit::scroll_area(
         div()
             .id("command-menu")
             .absolute()
-            .top(px(40.))
-            .right(px(8.))
-            .w(px(280.))
-            .max_h(px(420.))
+            .top(panels::row_height())
+            .right(px(0.))
+            .w(px(theme::scaled(280.)))
+            .max_h(px(theme::scaled(420.)))
             .overflow_y_scroll()
             .occlude()
             .py_1()
@@ -664,16 +729,15 @@ fn menu(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
             .border_1()
             .border_color(theme::border())
             .shadow_lg()
-            .children(rows)
-            .when(split, |this| {
-                this.child(div().h(px(1.)).my_1().bg(theme::border()))
-            })
-            .children(own)
+            .child(head)
+            .children(groups)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.menu = false;
                 cx.notify();
             })),
-    ))
-    .priority(MENU_LAYER)
-    .into_any_element()
+    );
+    // As under each list of Kubiq, a click outside only closes. On its button it would open it again.
+    deferred(div().absolute().inset_0().occlude().child(list))
+        .priority(MENU_LAYER)
+        .into_any_element()
 }

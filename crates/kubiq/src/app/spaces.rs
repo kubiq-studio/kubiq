@@ -27,7 +27,7 @@ use crate::ui::spaces::docks::Docked;
 use crate::ui::spaces::hub::Hub;
 use crate::ui::spaces::setup::Probe;
 use crate::ui::spaces::shell::Shell;
-use crate::ui::spaces::view::{OpenFile, OpenLink};
+use crate::ui::spaces::view::{OpenFile, OpenLink, SpaceView};
 
 /// What one window holds of spaces. Empty until the window first needs them.
 #[derive(Default)]
@@ -67,6 +67,11 @@ impl SpacesState {
 
     pub fn shell(&self) -> Option<&Entity<Shell>> {
         self.shell.as_ref()
+    }
+
+    /// Did the Checks tab of this space show already?
+    pub fn has_checks(&self, instance: InstanceId) -> bool {
+        self.checks.contains_key(&instance)
     }
 }
 
@@ -306,32 +311,32 @@ impl AppState {
     ) {
         let hub = self.spaces_hub(window, cx);
         self.spaces_shell(window, cx);
-        let front = hub.read(cx).project();
         let owner = WindowRegistry::read(cx).project_of(project);
-        // The window may have opened it under the project that owns this workspace.
-        let known = [project, owner]
-            .into_iter()
-            .find(|id| hub.read(cx).find(&path, Some(*id), cx).is_some());
-        let under = Some(known.unwrap_or(project));
-        let open = hub.read(cx).find(&path, under, cx);
-        let of_app = open.is_some_and(|(_, view)| view.read(cx).is_app());
-        if front == Some(owner) || of_app {
-            hub.update(cx, |hub, cx| hub.open(path, under, window, cx));
+        // The window may have opened it under the project that owns this workspace. One of another
+        // workspace is not the agent's: the host lets it reach only these two.
+        let of_agent = |view: &SpaceView| {
+            view.is_app() || view.project.is_some_and(|id| id == project || id == owner)
+        };
+        let known = hub.read(cx).find(&path, Some(project), cx);
+        let known = known.filter(|(_, view)| of_agent(view.read(cx)));
+        let (here, name) = hub.update(cx, |hub, cx| {
+            let view = match known {
+                Some((id, view)) => {
+                    hub.show(id, cx);
+                    view
+                }
+                None => hub.start(path, Some(project), window, cx),
+            };
+            let view = view.read(cx);
+            (hub.here(view, cx), view.name())
+        });
+        if here {
             // The user may have hidden the mode.
             if self.mode_enabled(RailMode::SPACES, cx) {
                 self.set_rail_mode(RailMode::SPACES, cx);
             }
             return;
         }
-        let before = hub.read(cx).active;
-        let name = hub.update(cx, |hub, cx| {
-            let view = hub.open(path, under, window, cx);
-            // The user looks at another project, so the space in front stays.
-            hub.active = before.or(hub.active);
-            hub.raise = None;
-            hub.behind.insert(view.read(cx).instance);
-            view.read(cx).name()
-        });
         let of = WindowRegistry::read(cx)
             .project(owner)
             .map(|p| p.record.name.clone())
@@ -343,6 +348,52 @@ impl AppState {
         );
     }
 
+    /// Show a space that runs, whichever project it runs under. That project comes to the front.
+    pub fn go_to_space(
+        &mut self,
+        instance: InstanceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let hub = self.spaces_hub(window, cx);
+        let open = hub.read(cx).open.iter().find(|(id, _)| *id == instance);
+        let Some(view) = open.map(|(_, view)| view.clone()) else {
+            return;
+        };
+        if !hub.read(cx).here(view.read(cx), cx) {
+            let held = view.read(cx).project.and_then(|id| self.holder_of(id, cx));
+            let Some(project) = held else {
+                return;
+            };
+            self.activate_project(project, cx);
+            // The hub hears of the new project here, and not with the next frame.
+            self.tell_spaces(cx);
+            self.set_rail_mode(RailMode::SPACES, cx);
+        }
+        hub.update(cx, |hub, cx| hub.show(instance, cx));
+    }
+
+    /// Escape, or a click elsewhere: put the menu of a space away. `false` when none is open.
+    pub(super) fn close_space_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        let front = self.spaces.hub.as_ref().map(|hub| hub.read(cx));
+        let open = front.into_iter().flat_map(|hub| &hub.open);
+        let open = open.map(|(_, view)| view).find(|view| view.read(cx).menu);
+        let Some(view) = open.cloned() else {
+            return false;
+        };
+        view.update(cx, |view, cx| {
+            view.menu = false;
+            cx.notify();
+        });
+        true
+    }
+
+    /// The project of this window that holds this one: itself, or the project that owns it.
+    fn holder_of(&self, project: ProjectId, cx: &App) -> Option<ProjectId> {
+        let held = [project, WindowRegistry::read(cx).project_of(project)];
+        held.into_iter().find(|id| self.projects.contains_key(id))
+    }
+
     /// The open spaces that run under this project. One of a linked workspace counts for the project
     /// that owns it, unless the window holds the workspace too. `None` is for the spaces that run under
     /// no project of this window, as those of the application do.
@@ -350,11 +401,7 @@ impl AppState {
         let Some(hub) = &self.spaces.hub else {
             return Vec::new();
         };
-        let registry = WindowRegistry::read(cx);
-        let holder = |id: ProjectId| {
-            let held = [id, registry.project_of(id)];
-            held.into_iter().find(|id| self.projects.contains_key(id))
-        };
+        let holder = |id| self.holder_of(id, cx);
         let open = hub.read(cx).open.iter();
         open.filter(|(_, view)| view.read(cx).project.and_then(holder) == project)
             .map(|(id, _)| *id)
@@ -447,7 +494,7 @@ impl AppState {
         self.tell_spaces(cx);
     }
 
-    /// Make what a Checks tab shows, and let it go with its space.
+    /// Make what the Checks tab of the developer tools shows, and let it go with its space.
     fn settle_checks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(hub) = self.spaces.hub.clone() else {
             return;
@@ -455,10 +502,11 @@ impl AppState {
         let open: Vec<InstanceId> = hub.read(cx).open.iter().map(|(id, _)| *id).collect();
         self.spaces.checks.retain(|id, _| open.contains(id));
         let shown = self.spaces.docked.values();
-        let wanted: Vec<_> = shown.filter_map(|docked| docked.checks(cx)).collect();
-        for space in wanted {
+        let wanted = shown.filter_map(|docked| Some((docked.clone(), docked.checks(cx)?)));
+        for (docked, space) in wanted.collect::<Vec<_>>() {
             let id = space.read(cx).instance;
-            if self.spaces.checks.contains_key(&id) {
+            if let Some(checks) = self.spaces.checks.get(&id) {
+                docked.take_checks(checks, cx);
                 continue;
             }
             let checks = cx.new(|cx| Checks::new(hub.clone(), space, window, cx));
@@ -468,6 +516,7 @@ impl AppState {
                 app.open_path_at(&Path::new(&folder).join(&go.path), Some(line), cx);
             })
             .detach();
+            docked.take_checks(&checks, cx);
             self.spaces.checks.insert(id, checks);
         }
     }

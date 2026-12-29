@@ -1580,6 +1580,7 @@ the documents in its row.
 | `crates/kubiq-spaces/src/host.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/instances.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/lib.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
+| `crates/kubiq-spaces/src/links.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/manifest_edit.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/nsh.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
 | `crates/kubiq-spaces/src/oidc.rs` | [`features/workbench-spaces.md`](../features/workbench-spaces.md) |
@@ -1835,6 +1836,7 @@ the documents in its row.
 | `crates/kubiq/src/state/teams.rs` | [`features/workbench-teams.md`](../features/workbench-teams.md), [`inbox/completed/subagent-status-dictionaries-and-hexagon.md`](../inbox/completed/subagent-status-dictionaries-and-hexagon.md), [`inbox/completed/teams-cross-project.md`](../inbox/completed/teams-cross-project.md) |
 | `crates/kubiq/src/state/teamsim.rs` | [`features/workbench-sink.md`](../features/workbench-sink.md), [`features/workbench-teams.md`](../features/workbench-teams.md), [`inbox/completed/teams-layout-spike.md`](../inbox/completed/teams-layout-spike.md) |
 | `crates/kubiq/src/state/token_usage.rs` | [`features/stats.md`](../features/stats.md) |
+| `crates/kubiq/src/state/tool_names.rs` | [`features/chat.md`](../features/chat.md) |
 | `crates/kubiq/src/state/transcript_find.rs` | [`features/chat.md`](../features/chat.md) |
 | `crates/kubiq/src/state/tree.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
 | `crates/kubiq/src/state/ui_id.rs` | [`help/coverage.md`](../help/coverage.md), [`wip/in-place-help.md`](../wip/in-place-help.md) |

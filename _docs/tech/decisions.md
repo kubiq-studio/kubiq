@@ -7950,6 +7950,29 @@ project.
 **Cost:** each check starts a process. The list of the globals is in Rust, and a test compares it with the
 runtime.
 
+### D344 — Spaces follow the project in front, and a project space has one instance for each project
+
+This changes `D317` and `D338`.
+
+- **The tabs of the Spaces mode are those of the project in front** and of the application. A space of a project
+  runs once in each open project. One path can have an instance in each of them at the same time.
+- **The list of running spaces has every instance of the window**, with its scope. It is the way to a space of
+  another project, and the place to stop it.
+- **The developer tools are one dock panel** with five tabs. Its key is the same for all spaces.
+- **The row of a space has only its menu.** The tab has the name and the icon.
+
+**Why:** the Spaces mode was the only one that showed work of another project. The same package is useful in two
+projects, with the folder and the permissions of each. The tools were three tabs of the dock, and one of them had
+three tabs of its own.
+
+**Rejected:** one process for all the instances of a space. Each worker process has its own lock, memory limit,
+pause and end, and the answers to the consent card differ for each project. With one process, the permissions of
+one project would reach the code that runs for another one, and one bad instance would stop them all. The
+instances share the saved state and the browser of the pages.
+
+**Cost:** each instance uses the memory of a process (`G695`). A pinned command of a script is no longer a button,
+so it takes two clicks or its key. A space that runs in another project shows only in the list.
+
 ### D345 — The Kubiq agent opens in every mode from the rail, and has its own settings page
 
 This changes `D342`.

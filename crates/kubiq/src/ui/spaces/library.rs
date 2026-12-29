@@ -1,4 +1,4 @@
-//! The home page: the spaces of the open projects, the packages of the registry and the examples.
+//! The home page: the spaces of the project in front, the packages of the registry and the examples.
 
 use std::path::Path;
 
@@ -8,7 +8,8 @@ use crate::ui::kit::{self, card, ghost_button, icon_button, mono};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, InteractiveElement, IntoElement, ParentElement,
-    PathPromptOptions, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    PathPromptOptions, Render, Rgba, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    px,
 };
 use gpui_component::{Icon, IconName, Sizable as _};
 use kubiq_proto::ids::ProjectId;
@@ -44,12 +45,14 @@ fn holder(path: &str, projects: &Projects) -> Option<ProjectId> {
     all.min_by_key(|(_, depth)| *depth).map(|(id, _)| id)
 }
 
-/// The groups of the page, in their order: the spaces of the projects that are open, the packages,
-/// and the built-in examples when `examples` says so. A space of a project that is not open is not
-/// on the page.
+/// The groups of the page, in their order: the spaces of the project in front with those of the
+/// application that the other open projects hold, the packages, and the built-in examples when
+/// `examples` says so. `front` says which of the open projects are the one in front: itself and its
+/// linked workspaces. A space of a project that is not open is not on the page.
 fn groups<'a>(
     spaces: &[&'a Listed],
     projects: &Projects,
+    front: impl Fn(ProjectId) -> bool,
     examples: bool,
 ) -> [(&'static str, Vec<&'a Listed>); 3] {
     let of = |kind: Kind| {
@@ -57,9 +60,12 @@ fn groups<'a>(
         spaces.filter(|s| s.kind == kind).collect::<Vec<_>>()
     };
     let current = spaces.iter().copied();
-    let current = current.filter(|s| is_dev(s.kind) && holder(&s.path, projects).is_some());
+    let current = current.filter(|s| {
+        let holder = holder(&s.path, projects);
+        is_dev(s.kind) && holder.is_some_and(|id| s.is_app() || front(id))
+    });
     [
-        ("Current projects", current.collect()),
+        ("Current project", current.collect()),
         ("Registry", of(Kind::Package)),
         (
             "Examples",
@@ -185,14 +191,18 @@ impl Render for Library {
         let hub = self.code.read(cx).hub.clone();
         let examples = hub.read(cx).examples();
         let runs = !hub.read(cx).open.is_empty();
-        let groups = groups(&self.spaces(), &self.projects, examples).map(|(title, spaces)| {
+        let front = |id| hub.read(cx).in_front(id, cx);
+        let groups = groups(&self.spaces(), &self.projects, front, examples);
+        let groups = groups.map(|(title, spaces)| {
             let cards = spaces.iter().map(|s| {
                 // The rules of a project do not count for a space of the application.
                 let front = hub.read(cx).project().filter(|_| !s.is_app());
                 let off = !hub.read(cx).effective(front, &s.id).enabled;
                 // A space of an open project runs under it, and any other one under the one in front.
-                let project = holder(&s.path, &self.projects);
-                space_card(&self.code, s, off, project.or(hub.read(cx).project()))
+                let project = holder(&s.path, &self.projects).or(hub.read(cx).project());
+                let runs = hub.read(cx).find(&s.path, project, cx);
+                let runs = runs.map(|(_, view)| view.read(cx).phase.word());
+                space_card(&self.code, s, off, project, runs)
             });
             let cards: Vec<AnyElement> = cards.collect();
             (title, cards)
@@ -311,6 +321,7 @@ fn space_card(
     s: &Listed,
     off: bool,
     project: Option<ProjectId>,
+    runs: Option<(Rgba, &'static str)>,
 ) -> AnyElement {
     let id = |what: &str| SharedString::from(format!("space-{what}-{}", s.path));
     let icon = s.icon.as_deref().and_then(tone::icon);
@@ -396,6 +407,13 @@ fn space_card(
             div()
                 .flex()
                 .items_center()
+                // It runs in the project in front, and Open brings it forward.
+                .children(runs.map(|(ink, word)| {
+                    div()
+                        .flex_none()
+                        .pr_2()
+                        .child(kit::state_chip(word, ink, 1.0))
+                }))
                 .child(
                     mono(
                         if off { OFF.into() } else { s.version.clone() },
@@ -529,37 +547,51 @@ mod tests {
     }
 
     #[test]
-    fn the_page_has_the_spaces_of_the_open_projects_and_no_other() {
+    fn the_page_has_the_spaces_of_the_project_in_front_and_no_other() {
         let at = |path: &str, kind| Listed {
             path: path.into(),
             ..listed(kind)
+        };
+        let of_app = |space: Listed| {
+            let text = "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1\"\nscope = \"app\"\n";
+            let manifest = kubiq_spaces::manifest::Manifest::parse(text).ok();
+            Listed {
+                manifest: manifest.map(Box::new),
+                ..space
+            }
         };
         let project = |path: &str| (ProjectId::generate(), path.to_string());
         let (site, own) = (project("/work/site"), project("/work/pong"));
         let all = [
             at("/work/site/spaces/board", Kind::Project),
             at("/work/pong", Kind::Added),
-            at("/work/closed", Kind::Added),
+            of_app(at("/work/pong/spaces/clock", Kind::Project)),
+            of_app(at("/work/closed", Kind::Added)),
             at("/library/old", Kind::Mine),
             at("/registry/a", Kind::Package),
             at("/examples/b", Kind::Example),
         ];
         let all: Vec<&Listed> = all.iter().collect();
-        let paths = |projects: &Projects, examples| {
-            groups(&all, projects, examples).map(|(_, spaces)| {
+        let paths = |projects: &Projects, front: ProjectId, examples| {
+            groups(&all, projects, |id| id == front, examples).map(|(_, spaces)| {
                 let paths = spaces.iter().map(|s| s.path.as_str());
                 paths.collect::<Vec<_>>().join(" ")
             })
         };
-        assert_eq!(paths(&vec![], false), ["", "/registry/a", ""]);
+        assert_eq!(paths(&vec![], site.0, false), ["", "/registry/a", ""]);
         let both = vec![site.clone(), own.clone()];
+        // The space of the application is of the other project.
         assert_eq!(
-            paths(&both, true),
+            paths(&both, site.0, true),
             [
-                "/work/site/spaces/board /work/pong",
+                "/work/site/spaces/board /work/pong/spaces/clock",
                 "/registry/a",
                 "/examples/b"
             ]
+        );
+        assert_eq!(
+            paths(&both, own.0, false)[0],
+            "/work/pong /work/pong/spaces/clock"
         );
         assert_eq!(holder("/work/pong", &both), Some(own.0));
         assert_eq!(holder("/work/site/spaces/board", &both), Some(site.0));

@@ -1,18 +1,19 @@
-//! The developer tools of a space: Console, Inspector and Checks. Each one is a tab in the bottom dock of
-//! the window (`docks.rs`). The Inspector has three views, as tabs of its own.
+//! The developer tools of a space: one panel in the bottom dock of the window (`docks.rs`), with a tab
+//! for each tool.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{self, Tab, Width, icon_button, mono, tab_strip};
+use crate::ui::spaces::checks::Checks;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement, Rgba, ScrollHandle, SharedString, StatefulInteractiveElement,
     Styled, Window, div, px,
 };
-use gpui_component::IconName;
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::{IconName, Sizable as _};
 use kubiq_spaces::canvas::{Doc, Edge, Group, Node};
 use kubiq_spaces::proto::{ConsoleLine, Level, Request, Source};
 use serde_json::Value;
@@ -28,35 +29,33 @@ const HISTORY: usize = 100;
 pub enum Tool {
     #[default]
     Console,
+    /// The surfaces with their data.
     Inspector,
+    Messages,
+    Stats,
     /// The problems of the source and its tests.
     Checks,
 }
 
-/// What the Inspector shows.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Aspect {
-    /// The surfaces with their data.
-    #[default]
-    Surfaces,
-    Messages,
-    Stats,
-}
-
-const ASPECTS: [(Aspect, &str); 3] = [
-    (Aspect::Surfaces, "Inspector"),
-    (Aspect::Messages, "Messages"),
-    (Aspect::Stats, "Stats"),
-];
+/// The name of the panel.
+pub const TITLE: &str = "Developer tools";
 
 /// In the order of their tabs.
-pub const TOOLS: [Tool; 3] = [Tool::Console, Tool::Inspector, Tool::Checks];
+const TOOLS: [Tool; 5] = [
+    Tool::Console,
+    Tool::Inspector,
+    Tool::Messages,
+    Tool::Stats,
+    Tool::Checks,
+];
 
 impl Tool {
     pub fn name(self) -> &'static str {
         match self {
             Tool::Console => "Console",
             Tool::Inspector => "Inspector",
+            Tool::Messages => "Messages",
+            Tool::Stats => "Stats",
             Tool::Checks => "Checks",
         }
     }
@@ -103,13 +102,10 @@ pub struct Message {
 
 pub struct Dev {
     pub open: bool,
-    /// The tool that the user looked at last.
+    /// The tool that the user looked at last. [`SpaceView::tool`] is the one that shows.
     pub tool: Tool,
-    pub aspect: Aspect,
-    /// The tools whose tab the user closed.
-    shut: HashSet<Tool>,
-    /// The tool to bring forward. The docks take it.
-    pub asked: Option<Tool>,
+    /// The panel comes forward. The docks take it.
+    pub asked: bool,
     pub filter: Filter,
     pub search: Entity<InputState>,
     pub prompt: Entity<InputState>,
@@ -149,9 +145,7 @@ impl Dev {
         Dev {
             open: false,
             tool: Tool::Console,
-            aspect: Aspect::default(),
-            shut: HashSet::new(),
-            asked: None,
+            asked: false,
             filter: Filter::All,
             search,
             prompt,
@@ -168,30 +162,15 @@ impl Dev {
     }
 
     pub fn show(&mut self, tool: Tool) {
-        (self.open, self.tool, self.asked) = (true, tool, Some(tool));
-        self.shut.remove(&tool);
+        (self.open, self.tool, self.asked) = (true, tool, true);
         self.scroll.scroll_to_bottom();
     }
 
-    /// Open every tool, or close them all.
     pub fn toggle(&mut self) {
-        self.shut.clear();
         match self.open {
             true => self.open = false,
             false => self.show(self.tool),
         }
-    }
-
-    /// The user closed the tab of a tool.
-    pub fn hide(&mut self, tool: Tool, source: Source) {
-        self.shut.insert(tool);
-        let left = |tool: &Tool| tool.fits(source) && !self.shut.contains(tool);
-        self.open = TOOLS.iter().any(left);
-    }
-
-    /// Does this tool have a tab?
-    pub fn shows(&self, tool: Tool) -> bool {
-        self.open && !self.shut.contains(&tool)
     }
 
     /// Stay with the newest line, unless the reader has scrolled up to an older one.
@@ -261,63 +240,96 @@ fn micro() -> gpui::Pixels {
     theme::font(Family::Chrome, Role::Micro)
 }
 
-/// What the tab of a tool shows. [`Tool::Checks`] is a view of its own (`checks.rs`).
-pub fn tool(
-    s: &SpaceView,
-    tool: Tool,
-    window: &mut Window,
-    cx: &mut Context<SpaceView>,
-) -> AnyElement {
-    match tool {
-        Tool::Console => console(s, window, cx),
-        Tool::Inspector => aspects(s, cx),
-        Tool::Checks => div().into_any_element(),
+impl SpaceView {
+    /// The tools of this space, in the order of their tabs.
+    pub fn tools(&self) -> Vec<Tool> {
+        let all = TOOLS.into_iter();
+        all.filter(|tool| tool.fits(self.source)).collect()
+    }
+
+    /// The tool that the panel shows.
+    pub fn tool(&self) -> Tool {
+        match self.dev.tool.fits(self.source) {
+            true => self.dev.tool,
+            false => Tool::default(),
+        }
+    }
+
+    /// The user looks at the tool in front now.
+    pub fn look_at_tool(&mut self, cx: &mut Context<Self>) {
+        if self.tool() == Tool::Inspector {
+            let instance = self.instance;
+            self.request(Request::Inspect { instance }, cx);
+        }
     }
 }
 
-/// The Inspector: its views as tabs, over the one in front.
-fn aspects(s: &SpaceView, cx: &mut Context<SpaceView>) -> AnyElement {
-    let now = s.dev.aspect;
-    let active = ASPECTS.iter().position(|(aspect, _)| *aspect == now);
-    let tabs = ASPECTS.iter().map(|(_, name)| Tab::new(*name)).collect();
+/// The panel: the tabs, and under them the tool in front. `checks` is the view of [`Tool::Checks`],
+/// which the window makes.
+pub fn panel(
+    s: &SpaceView,
+    checks: Option<Entity<Checks>>,
+    window: &mut Window,
+    cx: &mut Context<SpaceView>,
+) -> AnyElement {
+    let (tools, now) = (s.tools(), s.tool());
+    let tabs = tools.iter().map(|tool| {
+        let tab = Tab::new(tool.name());
+        match *tool == Tool::Console && s.errors > 0 {
+            true => tab.dot(theme::danger()),
+            false => tab,
+        }
+    });
+    let tabs = tabs.collect();
+    let active = tools.iter().position(|tool| *tool == now).unwrap_or(0);
     let space = cx.entity();
     let pick = move |ix: usize, _: &mut Window, cx: &mut App| {
         space.update(cx, |s, cx| {
-            s.dev.aspect = ASPECTS[ix].0;
-            if s.dev.aspect == Aspect::Surfaces {
-                let instance = s.instance;
-                s.request(Request::Inspect { instance }, cx);
-            }
+            s.dev.tool = tools[ix];
+            s.look_at_tool(cx);
             cx.notify();
         })
     };
-    let copy = (now == Aspect::Stats).then(|| {
-        icon_button(
-            "stats-copy",
-            IconName::Copy,
-            "Copy the numbers as JSON",
-            false,
-            cx.listener(|this, _, _, cx| {
-                let text = this.metrics.read(cx).json();
-                this.copy(text, cx);
-            }),
+    // Each space has tools of its own, so the row has the name of the one that they show.
+    let side = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .when(now == Tool::Stats, |this| {
+            this.child(icon_button(
+                "stats-copy",
+                IconName::Copy,
+                "Copy the numbers as JSON",
+                false,
+                cx.listener(|this, _, _, cx| {
+                    let text = this.metrics.read(cx).json();
+                    this.copy(text, cx);
+                }),
+            ))
+        })
+        .child(
+            s.icon()
+                .with_size(theme::icon_sm())
+                .text_color(theme::text_faint()),
         )
-        .into_any_element()
-    });
+        .child(
+            div()
+                .max_w(px(theme::scaled(200.)))
+                .truncate()
+                .text_size(meta())
+                .text_color(theme::text_muted())
+                .child(s.name()),
+        );
     let body = match now {
-        Aspect::Surfaces => inspector(s, cx),
-        Aspect::Messages => messages(s, cx),
+        Tool::Console => console(s, window, cx),
+        Tool::Inspector => inspector(s, cx),
+        Tool::Messages => messages(s, cx),
         // It draws again with each reading. The space does not have to.
-        Aspect::Stats => s.metrics.clone().into_any_element(),
+        Tool::Stats => s.metrics.clone().into_any_element(),
+        Tool::Checks => div().size_full().children(checks).into_any_element(),
     };
-    let strip = tab_strip(
-        "space-inspector",
-        tabs,
-        active.unwrap_or(0),
-        pick,
-        None,
-        copy,
-    );
+    let side = Some(side.into_any_element());
+    let strip = tab_strip("space-tools", tabs, active, pick, None, side);
     div()
         .size_full()
         .flex()

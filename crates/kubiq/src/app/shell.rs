@@ -1586,6 +1586,10 @@ impl AppState {
             self.close_notifications(cx);
             return;
         }
+        // The menu of a space, unless a dialog of the window is over it.
+        if self.top_layer().is_none() && self.close_space_menu(cx) {
+            return;
+        }
         let settings = &self.workbench.settings;
         if self.workbench.drone_modes.open {
             // The form is peeled before the list it was opened from.
