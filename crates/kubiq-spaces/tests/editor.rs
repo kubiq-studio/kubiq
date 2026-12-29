@@ -164,12 +164,15 @@ try { links.open("https://a.com/early"); } catch (e: any) { console.log("early:"
             data: json!(link),
         });
     };
-    link(&h, "javascript:alert(1)");
-    h.line("names no web address and no file");
+    // The host answers this one with a line, so all links before it are done then.
+    let bad = |h: &mut Harness| {
+        link(h, "javascript:alert(1)");
+        h.line("names no web address and no file");
+    };
+    bad(&mut h);
     // Nobody pressed.
     link(&h, "https://b.com/?no=press");
-    // It can wait in the queue, and must not use the press below.
-    h.eval(1, "1");
+    bad(&mut h);
     let press = |h: &Harness| {
         h.send(Request::HtmlInput {
             instance: 1,
@@ -185,7 +188,7 @@ try { links.open("https://a.com/early"); } catch (e: any) { console.log("early:"
     // One press opens one page, also when the second has gone by.
     std::thread::sleep(std::time::Duration::from_millis(1100));
     link(&h, "https://b.com/?no=second");
-    h.eval(1, "1");
+    bad(&mut h);
     let no_press = |e: &Event| matches!(e, Event::OpenLink { url, .. } if url.contains("no="));
     assert!(!h.seen.iter().any(no_press));
 }
