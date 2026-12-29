@@ -5,6 +5,17 @@ The tests are the files `tests/*.json` beside `space.toml`. `space_test {path}` 
 `space_test {path, file}` runs one. A space with no test gets one case that only starts it, with each
 permission allowed.
 
+The check runs first. With an error in it no test runs, and the answer has its problems in `check`. `check: false`
+runs the tests without it. A case that fails has:
+
+| Field | Means |
+|---|---|
+| `step` | The number of the step that failed, from 1 |
+| `failures` | The reason of each failure |
+| `errors` | The error lines of the console, with their places |
+| `shown` | The first texts that the surfaces had when the step failed |
+| `console` | The console of the run |
+
 ## The file
 
 ```json run=counter/tests/count.json

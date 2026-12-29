@@ -96,8 +96,13 @@ pub struct SyntaxError {
     pub col: u32,
 }
 
-fn describe(source: &str, error: &OxcDiagnostic) -> SyntaxError {
-    let offset = error.labels.first().map(|l| l.offset() as usize);
+pub(super) fn describe(source: &str, error: &OxcDiagnostic) -> SyntaxError {
+    let mut labels = error.labels.iter().map(|l| l.offset() as usize);
+    // With two labels, the first is the declaration that is right, and the second the one after it.
+    let offset = match error.message.ends_with("already been declared") {
+        true => labels.max(),
+        false => labels.next(),
+    };
     let (line, col) = place(source, offset.unwrap_or(0));
     SyntaxError {
         message: error.message.to_string(),

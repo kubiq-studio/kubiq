@@ -10,6 +10,7 @@ use kubiq_spaces::api;
 use kubiq_spaces::bundle::Bundle;
 use kubiq_spaces::grants;
 use kubiq_spaces::host::{self, HostOptions, HtmlMode, Policy};
+use kubiq_spaces::manifest;
 use kubiq_spaces::mirror::Mirror;
 use kubiq_spaces::package;
 use kubiq_spaces::proto::{Event, Level, Request, Stats};
@@ -17,6 +18,7 @@ use kubiq_spaces::services::Services;
 use kubiq_spaces::signing::{self, SecretKey, Signer};
 use kubiq_spaces::template;
 use kubiq_spaces::testing::{self, step_request};
+use kubiq_spaces::work::{Problem, Severity};
 use kubiq_spaces::workbench::{self, Fake, Workbench};
 use kubiq_spaces::workshop;
 use serde_json::{Value, json};
@@ -661,6 +663,17 @@ fn imports(text: &str, name: &str) -> bool {
     })
 }
 
+fn problem_line(p: &Problem) -> String {
+    let level = match p.level {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+    };
+    match p.line {
+        0 => format!("{level}: {}: {}", p.file, p.text),
+        line => format!("{level}: {}:{line}:{}: {}", p.file, p.col, p.text),
+    }
+}
+
 fn check(raw: &[String]) -> Result<bool, String> {
     let args = Args::parse(raw, &[])?;
     args.known(&[])?;
@@ -674,6 +687,10 @@ fn check(raw: &[String]) -> Result<bool, String> {
         Ok(x) => x,
         Err(e) => {
             println!("FAILED  {e:#}");
+            let report = kubiq_spaces::check::space(&path, &host::WorkerMode::Process);
+            for p in report.problems {
+                println!("  {}", problem_line(&p));
+            }
             return Ok(false);
         }
     };
@@ -741,8 +758,20 @@ fn check(raw: &[String]) -> Result<bool, String> {
         "limits  {} MiB, {} ms a step",
         manifest.limits.memory_mb, manifest.limits.step_ms
     );
+    let report = kubiq_spaces::check::space(&path, &host::WorkerMode::Process);
+    // The warnings of the manifest and of a deprecated name are above.
+    let new = |p: &&Problem| p.file != manifest::FILE || p.line == 0;
+    for p in report.problems.iter().filter(new) {
+        if !graph.deprecated.contains(&p.text) {
+            println!("  {}", problem_line(p));
+        }
+    }
+    if report.errors() > 0 {
+        println!("FAILED  {} errors", report.errors());
+        return Ok(false);
+    }
     println!(
-        "OK. This checks syntax and imports, not types. For types run `npx tsc --noEmit -p <folder>`."
+        "OK. This checks syntax, imports and a part of the logic, not types. For types run `npx tsc --noEmit -p <folder>`."
     );
     Ok(true)
 }

@@ -1,7 +1,7 @@
 // Sprint board: wires the model, the canvas, the toolbar, the panel and the commands.
 
 import { ui, layout, state, commands, bind, batch } from "kubiq";
-import { Column, Toolbar, TextField, Select, Segmented, IconButton, Button, Spacer, Text, Surface } from "kubiq/a2ui";
+import { Column, Toolbar, TextField, Select, Segmented, IconButton, Button, Spacer, Surface } from "kubiq/a2ui";
 import * as model from "./board";
 import { seed, PEOPLE, EPICS } from "./data";
 import { surface, draw, cellOf, epicOf, PRIORITY } from "./canvas";

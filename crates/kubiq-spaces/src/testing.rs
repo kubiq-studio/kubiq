@@ -37,6 +37,9 @@ pub const TEST_LIMIT: Duration = Duration::from_secs(60);
 const QUIET: Duration = Duration::from_millis(40);
 /// An expectation is tried again for this long, because a timer or a call may still run.
 const PATIENCE: Duration = Duration::from_secs(3);
+/// How many texts a failed step gives, and the size of one.
+const SHOWN: usize = 40;
+const SHOWN_BYTES: usize = 200;
 
 /// Which rows of the consent card a test allows.
 #[derive(Deserialize, Clone, Debug)]
@@ -360,6 +363,12 @@ fn one(path: &Path, file: &str, test: Test, setup: &Setup, cancel: &Arc<AtomicBo
             for (i, step) in test.steps.iter().enumerate() {
                 if let Err(why) = run.step(step, fake.as_deref()) {
                     out.failures.push(format!("Step {}: {why}", i + 1));
+                    out.step = Some(i + 1);
+                    let texts = texts(&run.mirror, None).into_iter();
+                    let texts = texts.filter(|t| !t.trim().is_empty()).take(SHOWN);
+                    out.shown = texts
+                        .map(|t| crate::runtime::cut(&t, SHOWN_BYTES))
+                        .collect();
                     break;
                 }
                 if run.mirror.crashed.is_some() || run.cancelled() {
@@ -386,6 +395,9 @@ fn one(path: &Path, file: &str, test: Test, setup: &Setup, cancel: &Arc<AtomicBo
         let at = line.origin.as_deref();
         let at = at.map(|o| format!(" ({o})")).unwrap_or_default();
         out.console.push(format!("{}{at}", line.text));
+        if line.level == Level::Error {
+            out.errors.push(format!("{}{at}", line.text));
+        }
         // The reason of a crash is there already.
         if line.level == Level::Error && !test.errors && run.mirror.crashed.is_none() {
             out.failures.push(format!("Error line: {}{at}", line.text));
@@ -734,16 +746,115 @@ pub fn texts(mirror: &Mirror, surface: Option<&str>) -> Vec<String> {
     out
 }
 
-/// Does the space hold what an `expect` step wants?
-pub fn met(mirror: &Mirror, want: &Value) -> Result<(), String> {
-    let surface = want["surface"].as_str();
+/// The object of an `expect` step. Its keys are known.
+fn expectation(want: &Value) -> Result<&serde_json::Map<String, Value>, String> {
     let known = [
         "surface", "text", "noText", "at", "equals", "toast", "console", "dialog",
     ];
     let map = want.as_object().ok_or("`expect` needs an object")?;
-    if let Some(key) = map.keys().find(|k| !known.contains(&k.as_str())) {
-        return Err(format!("`expect` has no key `{key}`"));
+    match map.keys().find(|k| !known.contains(&k.as_str())) {
+        Some(key) => Err(format!("`expect` has no key `{key}`")),
+        None => Ok(map),
     }
+}
+
+/// Is this path the one of a test file?
+pub fn is_test(file: &str) -> bool {
+    let name = file.strip_prefix(FOLDER).and_then(|n| n.strip_prefix('/'));
+    name.is_some_and(|n| n.ends_with(".json") && !n.contains('/'))
+}
+
+/// What is wrong with the text of a test file, each with its line and column. It runs nothing, so it
+/// finds a step that no space can do, and not one that this space does not do.
+pub fn faults(text: &str) -> Vec<((u32, u32), String)> {
+    let test = match serde_json::from_str::<Test>(text) {
+        Ok(test) => test,
+        Err(e) => return vec![((e.line() as u32, e.column() as u32), e.to_string())],
+    };
+    let mut out = Vec::new();
+    if let Some(value) = &test.kubiq
+        && let Err(why) = Fake::parse(&value.to_string())
+    {
+        out.push(((0, 0), format!("`kubiq` is not readable: {why}")));
+    }
+    let starts = steps_at(text);
+    for (i, step) in test.steps.iter().enumerate() {
+        if let Err(why) = readable(step) {
+            let at = starts.get(i).map(|at| crate::paths::place(text, *at));
+            out.push((at.unwrap_or_default(), format!("Step {}: {why}", i + 1)));
+        }
+    }
+    out
+}
+
+fn readable(step: &Value) -> Result<(), String> {
+    let (kind, body) = parts(step)?;
+    match kind {
+        "wait" if !body.is_u64() => Err("`wait` takes milliseconds".into()),
+        "start" | "confirm" if !body.is_boolean() => {
+            Err(format!("`{kind}` takes `true` or `false`"))
+        }
+        "expect" => expectation(body).map(drop),
+        "call" => serde_json::from_value::<Calling>(body.clone())
+            .map(drop)
+            .map_err(|e| format!("`call` takes `function`, `args` and `agent`: {e}")),
+        "wait" | "start" | "confirm" | "click" | "fill" | "answer" | "kubiq" | "pick"
+        | "signIn" => Ok(()),
+        _ if STEPS.contains(&kind) => step_request(step).map(drop),
+        _ => Err(format!("there is no step `{kind}`")),
+    }
+}
+
+/// Where each step of a test starts in its text, which is good JSON.
+fn steps_at(text: &str) -> Vec<usize> {
+    let (mut out, mut depth, mut inside) = (Vec::new(), 0, false);
+    let (mut key, mut next) = ("", false);
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = chars.next() {
+        let blank = c.is_whitespace() || c == ',';
+        if inside && depth == 2 && next && !blank && c != ']' {
+            out.push(at);
+            next = false;
+        }
+        match c {
+            '"' => {
+                let mut end = at;
+                while let Some((i, c)) = chars.next() {
+                    match c {
+                        '\\' => drop(chars.next()),
+                        '"' => {
+                            end = i;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                if depth == 1 {
+                    key = text.get(at + 1..end).unwrap_or_default();
+                }
+            }
+            '{' | '[' => {
+                depth += 1;
+                if depth == 2 {
+                    inside = c == '[' && key == "steps";
+                    next = true;
+                }
+            }
+            '}' | ']' => {
+                depth -= 1;
+                inside &= depth >= 2;
+            }
+            ',' if depth == 2 => next = true,
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Does the space hold what an `expect` step wants?
+pub fn met(mirror: &Mirror, want: &Value) -> Result<(), String> {
+    let surface = want["surface"].as_str();
+    let map = expectation(want)?;
     if map.keys().all(|k| k == "surface") {
         return match mirror.surfaces.contains_key(surface.unwrap_or_default()) {
             true => Ok(()),

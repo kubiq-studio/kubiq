@@ -3,16 +3,35 @@
 Do this loop after each panel.
 
 1. Write the code.
-2. `space_check {path}`. It reports problems with file and line, the modules and the sizes.
+2. `space_check {path}`. It reports each problem with file and line. Fix the errors, then read the warnings.
 3. `space_test {path}`. It runs `tests/*.json` with no window: [testing.md](testing.md).
 4. `space_run {path}`. It opens the space in the user's window, next to its source.
 5. `space_screenshot {path}`. Look at the picture.
 6. `space_state {path}` and `space_logs {path}` to read what it holds and what it wrote.
    `space_act {path, steps}` to use it.
-7. Fix, and save. A save reloads the running space by itself.
+7. `space_devtools {path}` when something is wrong or slow.
+8. Fix, and save. A save reloads the running space by itself. `space_restart {path}` starts it again.
 
 `space_validate {text}` checks the text of a `space.toml` before you write it. It reports each problem
 with line, key and message, and what the consent card would ask.
+
+## Check
+
+`space_check {path}` answers `ok`, the numbers of errors and warnings, and `problems`, the errors first.
+
+| Level | What |
+|---|---|
+| Error | The syntax of a script or of `space.toml`, a name declared twice, a `break` outside a loop, an import that leads nowhere, a name that the API does not have, a module that the script engine does not compile, an assignment to a constant or an import, a library with another hash, a test file with an unknown step |
+| Warning | A name that is not declared, an import or a variable that nothing uses, code that never runs, a deprecated name, a syntax error in a script that no module imports |
+
+* An error stops the space, a test or a publish. A warning does not.
+* `space_check {path, file, text}` checks a text as if `file` had it, before you write it.
+* A name that starts with `_` can stay unused. `declare const name: string;` declares a name that comes from
+  elsewhere, and so does a `.d.ts` file in the space.
+* The check does not check types.
+
+`space_test` does the check first. With an error in it, no test runs, `ran` is `false`, and `check` has the
+problems.
 
 **A check and a test without errors do not mean that the screen is right.** Look at the picture.
 
@@ -21,6 +40,11 @@ with line, key and message, and what the consent card would ask.
 `space_run` answers when the space is ready, when it stopped, or when it waits for the user on the
 consent card. In the last case, tell the user what the card asks and why. A call to `space_run` for an
 open space starts it again. `space_stop {path}` closes it, with its programs and its tab.
+
+`space_restart {path}` starts a running space again from its files, also one that stopped. It answers the
+status, the reason and the console lines since then. `not restarted` says that the new version does not load,
+and that the version of before still runs. The saved state stays. To start with no state, call
+`space_eval` with `state.clear()` first.
 
 ## Read and use the running space
 
@@ -66,6 +90,20 @@ stopped. After a stop, the last console stays until the window closes.
 
 Use it to look at a value or to try one call. Write what must stay in the files.
 
+## Look inside
+
+`space_devtools {path, part}` gives what the developer tools of the window show. No tab of the user changes.
+
+| `part` | What it gives |
+|---|---|
+| `summary` | The status, the last errors, the surfaces and the main numbers |
+| `errors` | The reason of a stop, and the last error lines with their stacks |
+| `messages` | The last messages between the interface and the script: `kind`, `subject`, `size`, `at` in milliseconds, and the start of the `body`. `cursor` and `after` work as in `space_logs`. Kubiq keeps 200 |
+| `stats` | Memory, processor, the times of the steps, timers, programs, powers and pages: [metrics.md](metrics.md). The numbers of the pages come with the second call |
+| `inspector` | The modules, the timers, the surfaces, the permissions and the keys of the state |
+
+What the user selected, answered, copied or typed into a page has no body.
+
 ## Look at the screen
 
 `space_screenshot {path, view}` gives a picture of the running space. `view` is the id of a panel or of a
@@ -105,8 +143,8 @@ narrow window. Then ask these questions:
 | An input loses its text or its focus | The key or the `id` changes on each render |
 | An empty panel | `space_state`: is the surface in the layout, and is its data there? |
 | Data that is not what you expect | `space_eval`: read the value in the script |
-| "Stopped" after some seconds | A step ran longer than `step_ms`. Stats shows the longest step |
-| Slow, with no error | Stats: the first handler of the table, then [metrics.md](metrics.md). Messages: a large message each second means that you send everything and not the change |
+| "Stopped" after some seconds | A step ran longer than `step_ms`. `space_devtools` with `stats` shows the longest step |
+| Slow, with no error | `space_devtools` with `stats`: the first handler of the table, then [metrics.md](metrics.md). With `messages`: a large message each second means that you send everything and not the change |
 | A page stays grey | A blocked address in `space_logs` |
 | A call fails only for some users | The `message` of the error, then [permissions.md](permissions.md) and [scopes.md](scopes.md) |
 

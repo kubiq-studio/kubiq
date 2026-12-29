@@ -19,14 +19,16 @@ This guide is for an agent that writes spaces. Read this page, then only the pag
    `canvas` or `html`. It goes into `spaces/` of the project. When the project has a `space.toml` of its
    own, the project is the space: its path is `.`, and you make no other.
 2. Write the code.
-3. `space_check {path}`: problems with file and line.
+3. `space_check {path}`: every error with file and line, and warnings about the logic. Fix each error.
 4. `space_test {path}`: the tests in `tests/`, with no window.
 5. `space_run {path}`: the space opens in the user's window.
 6. `space_screenshot {path}`: look at it. Give `view` for one panel. Look again after each change of how
    it looks.
 7. `space_state {path}` and `space_logs {path}` read it. `space_act {path, steps}` and
    `space_eval {path, code}` use it.
-8. Fix. A save reloads the running space by itself. `space_stop {path}` ends it.
+8. `space_devtools {path}` when something is wrong or slow: the errors, the messages and the numbers.
+9. Fix. A save reloads the running space by itself. `space_restart {path}` starts it again and says how it
+   went. `space_stop {path}` ends it.
 
 ## A complete space
 
