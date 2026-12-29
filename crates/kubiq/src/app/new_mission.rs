@@ -348,8 +348,8 @@ impl AppState {
         let name = crate::ui::project_face::project_face(owner, cx)
             .map(|face| face.name.to_string())
             .unwrap_or_else(|| "a project".to_string());
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let now_ms = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as i64);
         self.stats.log(
             now_ms,

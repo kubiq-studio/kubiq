@@ -18,7 +18,7 @@
 //! dropped and the viewport's own value, the one on screen, becomes the manual state.
 
 use std::collections::HashMap;
-use std::time::Instant;
+use web_time::Instant;
 
 use crate::app::AppState;
 use crate::state::viewport::Viewport;

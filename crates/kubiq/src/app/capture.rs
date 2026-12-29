@@ -33,7 +33,7 @@
 
 #[cfg(not(feature = "gpui-fast"))]
 use std::rc::Rc;
-use std::time::Instant;
+use web_time::Instant;
 
 use image::RgbaImage;
 
@@ -56,7 +56,7 @@ impl AppState {
     /// button, the tooltip and the keystroke together — the handler below is a no-op where this
     /// is false. The render route needs nothing of the platform, so nothing else is asked.
     pub fn capture_offered(&self, _cx: &App) -> bool {
-        AVAILABLE && self.workbench.settings.ui.capture_enabled
+        AVAILABLE && !crate::IN_PAGE && self.workbench.settings.ui.capture_enabled
     }
 
     /// Photograph this window into a dirty untitled tab.
@@ -382,6 +382,12 @@ fn frame_rgba(frame: &zed_scap::frame::Frame) -> Option<(Vec<u8>, u32, u32)> {
     scap_rgba(frame)
 }
 
+/// A page is offered no display, so no frame arrives.
+#[cfg(target_family = "wasm")]
+fn frame_rgba<T>(_: &T) -> Option<(Vec<u8>, u32, u32)> {
+    None
+}
+
 /// A `CVImageBuffer` (a `CVPixelBuffer`, the same type) as RGBA. ScreenCaptureKit is
 /// configured for `BGRA` by gpui, so that is the one format read; a planar or short buffer
 /// is refused rather than read wrong.
@@ -532,6 +538,7 @@ fn packed_rgba(
 
 /// The same reorder, honouring a row stride — a padded row reads correctly, and a short
 /// buffer is refused rather than read past its end.
+#[cfg_attr(target_family = "wasm", expect(dead_code))]
 fn packed_rgba_rows(
     data: &[u8],
     stride: usize,

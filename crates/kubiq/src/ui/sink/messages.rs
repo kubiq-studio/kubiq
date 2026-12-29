@@ -437,7 +437,5 @@ fn pretty(body: &str) -> String {
 
 /// When it went, to the millisecond, the way the log console prints one.
 fn time(entry: &TapeEntry) -> String {
-    chrono::DateTime::<chrono::Local>::from(entry.at)
-        .format("%H:%M:%S%.3f")
-        .to_string()
+    kubiq_proto::log::clock_time(entry.at)
 }

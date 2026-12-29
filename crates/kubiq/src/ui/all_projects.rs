@@ -200,15 +200,17 @@ fn row(
                     gpui_component::tooltip::Tooltip::new(tooltip_name.clone()).build(window, cx)
                 }),
         )
-        .child(action(
-            format!("all-projects-open-window-{project}"),
-            IconName::ExternalLink,
-            "Open in a new window",
-            cx.listener(move |this, _, _, cx| {
-                open_project_window(Some(project), cx);
-                this.close_all_projects(cx);
-            }),
-        ))
+        .children((!crate::IN_PAGE).then(|| {
+            action(
+                format!("all-projects-open-window-{project}"),
+                IconName::ExternalLink,
+                "Open in a new window",
+                cx.listener(move |this, _, _, cx| {
+                    open_project_window(Some(project), cx);
+                    this.close_all_projects(cx);
+                }),
+            )
+        }))
         .child(action(
             format!("all-projects-forget-{project}"),
             IconName::Delete,

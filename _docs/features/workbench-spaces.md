@@ -307,7 +307,7 @@ loop: `space_new`, `space_validate`, `space_check`, `space_test`, `space_run`, `
 `space_screenshot`, `space_state`, `space_logs`, `space_devtools`, `space_act`, `space_eval`, `space_stop`,
 `space_pin_libs`, `space_pack`, `space_list`. The agent and the user look at the same running space.
 
-- **`space_check` finds the errors without a run** (`D343`): every syntax error, an import that leads nowhere, a
+- **`space_check` finds the errors without a run** (`D347`): every syntax error, an import that leads nowhere, a
   module that the script engine does not compile, an assignment to a constant or an import, and a test file with
   an unknown step. It warns about a name that is not declared, about what nothing uses and about code that never
   runs. An error stops a publish, and a warning does not. A script that no module imports gives warnings alone,
@@ -490,7 +490,7 @@ four tools of `kubiq-spaces` (`D339`):
 ## Related docs
 
 - [Transport contract](../tech/transport-contract.md) — the message rows
-- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314`, `D317` to `D323`, `D337` to `D339`, `D341`, `D343`, `D344`, `D346`
+- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314`, `D317` to `D323`, `D337` to `D339`, `D341`, `D344`, `D346`, `D347`
 - [Workbench](./workbench.md) — the modes and the panels
 
 ## Next steps

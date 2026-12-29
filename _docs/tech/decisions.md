@@ -7928,27 +7928,20 @@ was one more place to look for an agent.
 **Cost:** the system project has no other view, so the explorer cannot say before the first click whether an
 agent of an earlier run comes back.
 
-### D343 — The check of a space finds errors of logic, and its compile in QuickJS runs in a locked worker
+### D343 — The interface compiles for a browser, behind `cfg` alone
 
-- **One check for all.** `kubiq_spaces::check` serves the Checks tool, `spaces-cli check`, a publish and
-  `space_check`.
-- **The rules over the logic are few**, and read the semantic model of oxc. A rule stays out when a good space
-  can break it. So a promise that nobody waits for is no finding, because many calls are made that way.
-- **What fails for certain is an error.** The rest is a warning, and never stops a publish.
-- **QuickJS compiles each module in a worker** with the lock of a space, and runs none. The host reads the answer
-  as data from an attacker.
-- **An agent reads the developer tools from the host.** A ring of messages and `Request::Look` give them. No
-  question goes to the window, so no tab of the user changes.
+`crates/kubiq` and its dependencies compile for `wasm32-unknown-unknown`. The differences are `cfg`
+attributes and target tables in the manifests. There is no feature flag and no second interface. A native
+build has the same dependencies and runs the same code. One constant, `kubiq::IN_PAGE`, hides the controls
+that a page cannot serve.
 
-**Why:** an agent fixes what it can read. One error for each call costs one turn for each error.
+**Why:** the bus separates the interface from the host, so a page needs only another carrier. One
+interface for both targets is less work than a second one in a web framework.
 
-**Rejected:** `oxc_linter`, because it is large and most of its rules are about style. The compile in the host,
-because a fault of QuickJS would then be in the host (`D312`). A `clear_state` for `space_restart`, because the
-state belongs to all that run from one source, and `space_eval` with `state.clear()` does it in a space of the
-project.
-
-**Cost:** each check starts a process. The list of the globals is in Rust, and a test compares it with the
-runtime.
+**Cost:** each new dependency of the interface can break the target, and `just verify` does not check it. A
+browser build has no syntax colours in the editor, no TLS dialer, no `ssh`, no window capture and no help
+panel. A new control that needs the machine of the interface must read `IN_PAGE`, and no check finds one that
+does not.
 
 ### D344 — Spaces follow the project in front, and a project space has one instance for each project
 
@@ -8015,6 +8008,28 @@ mark stood on a page that the user opened and said nothing that helps.
 
 **Cost:** an address can carry data of the space to its site, after a press. In the hour of a kept answer no dialog
 shows the address. A user does not see any more which tab a space drives.
+
+### D347 — The check of a space finds errors of logic, and its compile in QuickJS runs in a locked worker
+
+- **One check for all.** `kubiq_spaces::check` serves the Checks tool, `spaces-cli check`, a publish and
+  `space_check`.
+- **The rules over the logic are few**, and read the semantic model of oxc. A rule stays out when a good space
+  can break it. So a promise that nobody waits for is no finding, because many calls are made that way.
+- **What fails for certain is an error.** The rest is a warning, and never stops a publish.
+- **QuickJS compiles each module in a worker** with the lock of a space, and runs none. The host reads the answer
+  as data from an attacker.
+- **An agent reads the developer tools from the host.** A ring of messages and `Request::Look` give them. No
+  question goes to the window, so no tab of the user changes.
+
+**Why:** an agent fixes what it can read. One error for each call costs one turn for each error.
+
+**Rejected:** `oxc_linter`, because it is large and most of its rules are about style. The compile in the host,
+because a fault of QuickJS would then be in the host (`D312`). A `clear_state` for `space_restart`, because the
+state belongs to all that run from one source, and `space_eval` with `state.clear()` does it in a space of the
+project.
+
+**Cost:** each check starts a process. The list of the globals is in Rust, and a test compares it with the
+runtime.
 
 ## Related docs
 

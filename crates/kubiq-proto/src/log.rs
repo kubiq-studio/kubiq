@@ -14,7 +14,7 @@
 use std::collections::VecDeque;
 use std::fmt::{self, Write as _};
 use std::sync::{Arc, OnceLock};
-use std::time::SystemTime;
+use web_time::SystemTime;
 
 use parking_lot::Mutex;
 use tracing::field::{Field, Visit};
@@ -189,10 +189,16 @@ pub struct LogRecord {
 impl LogRecord {
     /// The wall-clock time the console prints, in the reader's own zone.
     pub fn time(&self) -> String {
-        chrono::DateTime::<chrono::Local>::from(self.at)
-            .format("%H:%M:%S%.3f")
-            .to_string()
+        clock_time(self.at)
     }
+}
+
+/// A moment as the consoles print it: to the millisecond, in the reader's own zone.
+pub fn clock_time(at: SystemTime) -> String {
+    let since = at.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    chrono::DateTime::<chrono::Local>::from(chrono::DateTime::UNIX_EPOCH + since)
+        .format("%H:%M:%S%.3f")
+        .to_string()
 }
 
 /// What a console is asking for: one subsystem or all of them, from a level upward.

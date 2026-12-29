@@ -507,30 +507,33 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
             )
         },
     );
-    add(
-        ids::SETTINGS_PROJECT_CORE,
-        SettingsSectionSpec {
-            gate: SectionGate::WithRecord,
-            // Which machine the folder is on: a drone origin, so experimental with the drones.
-            tier: Tier::Experimental,
-            ..section(
-                ids::PROJECT_REMOTE,
-                "Remote",
-                &[
-                    "remote",
-                    "drone",
-                    "where this folder is",
-                    "reached through",
-                    "machine",
-                    "lifetime",
-                    "ssh",
-                ],
-                // The application's Remote mark: the question this panel asks is *which machine*.
-                || Icon::new(KubiqIcon::HostRemote),
-                |ctx, window, cx| remote(ctx.app, window, cx, ctx.form),
-            )
-        },
-    );
+    // A project on another machine is one that the interface dials, and a page cannot.
+    if !crate::IN_PAGE {
+        add(
+            ids::SETTINGS_PROJECT_CORE,
+            SettingsSectionSpec {
+                gate: SectionGate::WithRecord,
+                // Which machine the folder is on: a drone origin, so experimental with the drones.
+                tier: Tier::Experimental,
+                ..section(
+                    ids::PROJECT_REMOTE,
+                    "Remote",
+                    &[
+                        "remote",
+                        "drone",
+                        "where this folder is",
+                        "reached through",
+                        "machine",
+                        "lifetime",
+                        "ssh",
+                    ],
+                    // The application's Remote mark: the question this panel asks is *which machine*.
+                    || Icon::new(KubiqIcon::HostRemote),
+                    |ctx, window, cx| remote(ctx.app, window, cx, ctx.form),
+                )
+            },
+        );
+    }
 
     add(
         ids::SETTINGS_PROJECT_CONTENT,
@@ -1191,13 +1194,15 @@ fn search_excludes_row(
                             this.add_project_search_exclude_from_field(window, cx)
                         }),
                     ))
-                    .child(ghost_button(
-                        "project-exclude-add-folder",
-                        Some(IconName::FolderOpen),
-                        // Opens the system folder dialog, a step outside the page.
-                        "Add folder\u{2026}", // settings-lint: allow
-                        cx.listener(|this, _, _, cx| this.choose_project_search_exclude(cx)),
-                    )),
+                    .children((!crate::IN_PAGE).then(|| {
+                        ghost_button(
+                            "project-exclude-add-folder",
+                            Some(IconName::FolderOpen),
+                            // Opens the system folder dialog, a step outside the page.
+                            "Add folder\u{2026}", // settings-lint: allow
+                            cx.listener(|this, _, _, cx| this.choose_project_search_exclude(cx)),
+                        )
+                    })),
             )
             .into_any_element(),
     ))

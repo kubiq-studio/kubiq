@@ -447,17 +447,19 @@ fn smart(
         window,
         cx,
     ));
-    items.push(row(vec![
-        ghost_button(
-            "devtools-smart-load",
-            Some(IconName::FolderOpen),
-            "Load file…",
-            cx.listener(|this, _, window, cx| {
-                this.pick_devtools_file(FileTarget::Smart, window, cx)
-            }),
-        )
-        .into_any_element(),
-    ]));
+    if !crate::IN_PAGE {
+        items.push(row(vec![
+            ghost_button(
+                "devtools-smart-load",
+                Some(IconName::FolderOpen),
+                "Load file…",
+                cx.listener(|this, _, window, cx| {
+                    this.pick_devtools_file(FileTarget::Smart, window, cx)
+                }),
+            )
+            .into_any_element(),
+        ]));
+    }
     items.extend(note(tools));
 
     if !tools.smart_found.is_empty() {
@@ -998,14 +1000,16 @@ fn diff_section(tools: &DevtoolsState, window: &Window, cx: &mut Context<AppStat
                     .items_center()
                     .justify_between()
                     .child(section_label(label))
-                    .child(ghost_button(
-                        load,
-                        Some(IconName::FolderOpen),
-                        "Load file…",
-                        cx.listener(move |this, _, window, cx| {
-                            this.pick_devtools_file(target, window, cx)
-                        }),
-                    )),
+                    .children((!crate::IN_PAGE).then(|| {
+                        ghost_button(
+                            load,
+                            Some(IconName::FolderOpen),
+                            "Load file…",
+                            cx.listener(move |this, _, window, cx| {
+                                this.pick_devtools_file(target, window, cx)
+                            }),
+                        )
+                    })),
             )
             .child(area(id, entity, Some(target), Some(110.), window, cx))
             .into_any_element()

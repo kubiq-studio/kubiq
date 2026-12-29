@@ -393,6 +393,16 @@ impl ExplorerAction {
         ExplorerAction::Rename,
     ];
 
+    /// Whether this interface can do the action. Both of these start a program of the interface's
+    /// own machine, and a page has none.
+    pub fn available(self) -> bool {
+        !(crate::IN_PAGE
+            && matches!(
+                self,
+                ExplorerAction::OpenInSystem | ExplorerAction::OpenInWeb
+            ))
+    }
+
     /// What the row says. A separator says nothing: it is drawn as a hairline.
     pub fn label(self) -> &'static str {
         match self {
@@ -624,6 +634,7 @@ impl ExplorerMenu {
                 }),
             );
         }
+        items.retain(|item| item.action.available());
         items
     }
 }

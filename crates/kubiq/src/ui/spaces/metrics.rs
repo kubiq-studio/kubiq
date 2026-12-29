@@ -5,7 +5,8 @@
 //! [`Metrics::look`], and the watch ends when nobody has drawn them for [`AWAY`].
 
 use std::collections::{BTreeMap, VecDeque};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{self, mono, section_label};

@@ -126,13 +126,12 @@ oxc = { version = "0.153", default-features = false, features = [
 # GPUI core, pinned with `=` exactly as gpui-component pins it: a second GPUI in the graph is a
 # second `App` type. Every crate naming `gpui` in this workspace names this same requirement.
 # Both are the `gpui-pre` feature's.
-gpui = { version = "=0.3.0", optional = true, features = ["screen-capture"] }
+gpui = { version = "=0.3.0", optional = true }
 gpui_platform = { version = "=0.3.0", optional = true, features = [
     "font-kit",
     "wayland",
     "x11",
     "runtime_shaders",
-    "screen-capture",
 ] }
 # GPUI Fast, the other engine (feature `gpui-fast`). It moves together with gpui-component: one
 # release of gpui-component names the GPUI and the GPUI Fast that it works with. `package` repeats
@@ -149,32 +148,7 @@ nsh-core = { version = "=0.11.1", optional = true }
 nsh-base = { version = "=0.11.1", default-features = false, features = ["plot"], optional = true }
 # The component crates select their engine by feature, and their defaults select stock GPUI. So they
 # are named without defaults, and `gpui-pre` or `gpui-fast` names the engine.
-gpui-component = { version = "=1.2.0", default-features = false, features = [
-    "tree-sitter-markdown",
-    "tree-sitter-rust",
-    "tree-sitter-python",
-    "tree-sitter-javascript",
-    "tree-sitter-java",
-    "tree-sitter-toml",
-    "tree-sitter-tsx",
-    "tree-sitter-typescript",
-    "tree-sitter-yaml",
-    "tree-sitter-go",
-    "tree-sitter-csharp",
-    "tree-sitter-bash",
-    "tree-sitter-c",
-    "tree-sitter-swift",
-    "tree-sitter-css",
-    "tree-sitter-html",
-    "tree-sitter-sql",
-    "tree-sitter-kotlin",
-    "tree-sitter-diff",
-    "tree-sitter-make",
-    "tree-sitter-graphql",
-    "tree-sitter-proto",
-    "tree-sitter-lua",
-    "tree-sitter-php",
-] }
+gpui-component = { version = "=1.2.0", default-features = false }
 gpui-kit-assets = { version = "=1.2.0", default-features = false, features = ["bundled"] }
 
 # The LSP vocabulary gpui-component's provider traits are written in — a `CompletionProvider`
@@ -208,6 +182,10 @@ flate2 = "1"
 # A2UI's `regex` validation function compiles a pattern an agent wrote (`state/a2ui/eval.rs`).
 # Free to add: `kubiq-proto` already depends on it, so it is in this workspace's tree either way.
 regex = "1"
+
+# `Instant` and `SystemTime`. On a native target these are the types of `std`. In a browser the ones of
+# `std` compile and panic, and these read the clock of the page.
+web-time = "1"
 
 # Logging
 tracing = "0.1"
@@ -260,13 +238,6 @@ uuid = { version = "1", features = ["v1", "v4", "v5", "v7"] }
 # The text diff the dialog draws through `ui::viewer::diff` — two pasted texts the host never saw.
 similar = "3"
 
-# Swift and C# ship a grammar in gpui-component but no highlight query — these three build the two
-# `LanguageConfig`s that fill that gap, from the grammar crates' own bundled `highlights.scm`.
-# The core is gpui-component's own (`0.26.13`): a `LanguageConfig` takes its `Language` type.
-tree-sitter = "0.27"
-tree-sitter-swift = "0.7"
-tree-sitter-c-sharp = "0.23"
-
 # Utilities
 flume = "0.12"
 parking_lot = "0.12"
@@ -276,7 +247,7 @@ anyhow = "1"
 # uses, so there is one TLS stack in the workspace. `aws-lc-rs` named as the provider, with its
 # post-quantum key exchange first, as on the host's side. The trust roots and the key-pin verifier
 # are `kubiq-tunnel`'s (`kubiq_tunnel::pin`).
-rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12", "logging"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "logging"] }
 # Remote-host bearer tokens, one entry per saved host. The settings file carries the
 # address and never the secret; this is where the secret lives. keyring 4's default `v1` feature
 # is the platform-native store on each OS (Keychain, Credential Manager, Secret Service) — the
@@ -300,6 +271,45 @@ image = { version = "0.25", default-features = false, features = [
     "tiff",
     "bmp",
 ] }
+
+# What a browser build does not have. `target_family = "wasm"` has no C library, so it has no
+# tree-sitter grammar and no `aws-lc-rs`. It has no screen to capture either.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+gpui = { version = "=0.3.0", optional = true, features = ["screen-capture"] }
+gpui_platform = { version = "=0.3.0", optional = true, features = ["screen-capture"] }
+gpui-component = { version = "=1.2.0", default-features = false, features = [
+    "tree-sitter-markdown",
+    "tree-sitter-rust",
+    "tree-sitter-python",
+    "tree-sitter-javascript",
+    "tree-sitter-java",
+    "tree-sitter-toml",
+    "tree-sitter-tsx",
+    "tree-sitter-typescript",
+    "tree-sitter-yaml",
+    "tree-sitter-go",
+    "tree-sitter-csharp",
+    "tree-sitter-bash",
+    "tree-sitter-c",
+    "tree-sitter-swift",
+    "tree-sitter-css",
+    "tree-sitter-html",
+    "tree-sitter-sql",
+    "tree-sitter-kotlin",
+    "tree-sitter-diff",
+    "tree-sitter-make",
+    "tree-sitter-graphql",
+    "tree-sitter-proto",
+    "tree-sitter-lua",
+    "tree-sitter-php",
+] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum"] }
+# Swift and C# ship a grammar in gpui-component but no highlight query — these three build the two
+# `LanguageConfig`s that fill that gap, from the grammar crates' own bundled `highlights.scm`.
+# The core is gpui-component's own (`0.26.13`): a `LanguageConfig` takes its `Language` type.
+tree-sitter = "0.27"
+tree-sitter-swift = "0.7"
+tree-sitter-c-sharp = "0.23"
 
 # The embedded browser a web panel draws in. `gpui-webview` is gpui-component's own wry binding, and
 # a child webview is laid out by a GPUI element rather than by a second window. macOS and Windows

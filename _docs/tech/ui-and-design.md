@@ -311,7 +311,7 @@ restyling the shell should be one file to visit.
 
 | Constant | Is |
 |---|---|
-| `MONO_FONT` | The family for code, paths, counts and every mono label — the mono that ships with the OS (`Menlo`, `Cascadia Mono`, `DejaVu Sans Mono`), so the text system resolves it instead of falling back to a proportional face |
+| `MONO_FONT` | The family for code, paths, counts and every mono label — the mono that ships with the OS (`Menlo`, `Cascadia Mono`, `DejaVu Sans Mono`), so the text system resolves it instead of falling back to a proportional face. A browser build names `JetBrains Mono`, which its page serves |
 | `ACCENT_EDGE` | The width of the coloured left border that identifies a surface |
 | `TERMINAL_PADDING`, `TERMINAL_SCROLLBACK` | The terminal body: the inset its output is drawn inside, and how many lines an emulator keeps. Its type size is the content family's, read through `theme::content_base()` |
 | `TEXT_BASE` | The one number every type size derives from: what `Family::Content` draws `Role::Body` at with both axes at 1.0. Chrome and conversation are `Family::ratio()` under it |

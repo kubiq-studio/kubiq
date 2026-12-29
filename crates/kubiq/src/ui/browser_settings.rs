@@ -22,6 +22,9 @@ use crate::ui::kit::{
 use crate::ui::{handler, indexed};
 
 pub fn settings_sections(reg: &mut Registry<SettingsSectionSpec>) {
+    if crate::IN_PAGE {
+        return;
+    }
     register(
         reg,
         SettingsSectionSpec {

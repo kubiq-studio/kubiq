@@ -116,7 +116,7 @@ pub const OK_NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(2)
 pub struct Notice {
     pub kind: Status,
     pub text: String,
-    pub at: std::time::Instant,
+    pub at: web_time::Instant,
 }
 
 impl Notice {
@@ -124,7 +124,7 @@ impl Notice {
         Self {
             kind,
             text: text.into(),
-            at: std::time::Instant::now(),
+            at: web_time::Instant::now(),
         }
     }
 
@@ -1527,7 +1527,7 @@ impl SettingsState {
 
 /// How long a drone has been running, at the granularity a row is read at rather than formatted
 /// to the second: seconds under a minute, minutes under an hour, hours and minutes under a day,
-/// days and hours beyond that. `now` is a parameter rather than [`std::time::SystemTime::now`]
+/// days and hours beyond that. `now` is a parameter rather than [`web_time::SystemTime::now`]
 /// read inside, so the row this feeds is a pure function of its inputs and provable without a
 /// clock.
 pub fn drone_uptime(started_at: u64, now: u64) -> String {

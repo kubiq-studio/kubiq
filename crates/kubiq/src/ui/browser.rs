@@ -234,7 +234,7 @@ pub fn presented(app: &AppState, key: &str, cx: &mut Context<AppState>) -> AnyEl
                 && !event.is_held
                 && !web_view::page_has_keyboard(window, cx)
             {
-                this.escape_presentation(std::time::Instant::now(), window, cx);
+                this.escape_presentation(web_time::Instant::now(), window, cx);
             }
         }))
         .children(web_view::element(key))

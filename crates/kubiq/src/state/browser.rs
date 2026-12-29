@@ -177,7 +177,7 @@ pub struct BrowserTab {
     pub title: String,
     pub loading: bool,
     /// When `loading` last became true, so a load that never reports its end can be given up on.
-    pub loading_since: Option<std::time::Instant>,
+    pub loading_since: Option<web_time::Instant>,
     /// Whether a page has ever finished loading: before that the webview may be holding scripts
     /// back, so the UI answers what it can from its own state.
     pub committed: bool,
@@ -219,7 +219,7 @@ impl BrowserTab {
             // A tab is born loading its address: the page only says so once it commits, and one
             // that never does (a refused connection) would otherwise show nothing happening.
             loading: true,
-            loading_since: Some(std::time::Instant::now()),
+            loading_since: Some(web_time::Instant::now()),
             committed: false,
             pending_field: Some(url.to_string()),
             input: None,

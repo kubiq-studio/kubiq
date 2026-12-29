@@ -31,7 +31,13 @@ use crate::pipe::Counters;
 pub(crate) fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     static PROVIDER: OnceLock<Arc<rustls::crypto::CryptoProvider>> = OnceLock::new();
     PROVIDER
-        .get_or_init(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .get_or_init(|| {
+            #[cfg(not(target_family = "wasm"))]
+            return Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+            // A browser opens no socket, so no dial gets as far as a handshake.
+            #[cfg(target_family = "wasm")]
+            panic!("a browser build has no TLS provider")
+        })
         .clone()
 }
 
@@ -41,11 +47,14 @@ pub(crate) fn roots() -> Arc<rustls::RootCertStore> {
     ROOTS
         .get_or_init(|| {
             let mut store = rustls::RootCertStore::empty();
-            let native = rustls_native_certs::load_native_certs();
-            for error in &native.errors {
-                tracing::debug!(target: "tunnel", "a platform trust root was not read: {error}");
+            #[cfg(not(target_family = "wasm"))]
+            {
+                let native = rustls_native_certs::load_native_certs();
+                for error in &native.errors {
+                    tracing::debug!(target: "tunnel", "a platform trust root was not read: {error}");
+                }
+                store.add_parsable_certificates(native.certs);
             }
-            store.add_parsable_certificates(native.certs);
             store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
             Arc::new(store)
         })

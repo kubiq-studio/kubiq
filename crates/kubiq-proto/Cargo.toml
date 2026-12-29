@@ -42,6 +42,8 @@ flume = "0.12"
 parking_lot = "0.12"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# `Instant` and `SystemTime`: the ones of `std` on a native target, the clock of the page in a browser.
+web-time = "1"
 # Wall-clock timestamps for the log console, in the reader's own zone
 chrono = { version = "0.4", features = ["serde"] }
 # Query validation — already in the build graph via gpui, so this costs a line and no compile time
@@ -65,6 +67,10 @@ serde_bytes = "0.11"
 # SHA-256. Pure Rust, no C toolchain — the same reason `kubiq-host` already carries it for its TLS
 # pin verifier, unconditionally here because both halves resolve a drone (`G108`).
 sha2 = "0.11"
+
+# The deadline of a diff, on the clock of the page.
+[target.'cfg(target_family = "wasm")'.dependencies]
+similar = { version = "3", features = ["wasm32_web_time"] }
 
 [dev-dependencies]
 # `drone::verify`'s tests write a scratch binary to disk rather than asserting on a fixture path.

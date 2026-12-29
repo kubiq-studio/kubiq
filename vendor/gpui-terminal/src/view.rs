@@ -71,6 +71,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc;
+#[cfg(not(target_family = "wasm"))]
 use std::thread;
 
 /// Configuration for terminal creation and runtime updates.
@@ -626,9 +627,18 @@ impl TerminalView {
 
         // Spawn background thread to read from stdout
         // This thread sends bytes through the async channel
+        #[cfg(not(target_family = "wasm"))]
         thread::spawn(move || {
             Self::read_stdout_blocking(stdout_reader, bytes_tx);
         });
+        // A page has one thread. The reader answers `WouldBlock` there, and this task polls it.
+        #[cfg(target_family = "wasm")]
+        cx.background_spawn(Self::poll_stdout(
+            stdout_reader,
+            bytes_tx,
+            cx.background_executor().clone(),
+        ))
+        .detach();
 
         // Spawn async task that awaits on the channel and notifies the view
         // This is push-based: the task blocks until bytes arrive, then immediately notifies
@@ -835,12 +845,40 @@ impl TerminalView {
         self
     }
 
+    /// Read what has arrived, then wait for less than one frame.
+    #[cfg(target_family = "wasm")]
+    async fn poll_stdout<R: Read + Send + 'static>(
+        mut stdout_reader: R,
+        bytes_tx: flume::Sender<Vec<u8>>,
+        executor: gpui::BackgroundExecutor,
+    ) {
+        let mut buffer = [0u8; 4096];
+        loop {
+            match stdout_reader.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if bytes_tx.send(buffer[..n].to_vec()).is_err() {
+                        break;
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    if bytes_tx.is_disconnected() {
+                        break;
+                    }
+                    executor.timer(std::time::Duration::from_millis(8)).await;
+                }
+                Err(_) => break,
+            }
+        }
+    }
+
     /// Background thread that reads from stdout.
     ///
     /// This function runs in a background thread, continuously reading bytes
     /// from the stdout reader and sending them through the async channel.
     /// The async channel allows the main async task to be woken up immediately
     /// when data arrives (push-based).
+    #[cfg(not(target_family = "wasm"))]
     fn read_stdout_blocking<R: Read + Send + 'static>(
         mut stdout_reader: R,
         bytes_tx: flume::Sender<Vec<u8>>,
@@ -907,6 +945,12 @@ impl TerminalView {
             return;
         }
 
+        // A browser follows the chord with a paste event of its own, which reaches
+        // `TerminalInputHandler::paste` with the text.
+        if cfg!(target_family = "wasm") && is_paste_shortcut(&event.keystroke) {
+            return;
+        }
+
         if is_paste_shortcut(&event.keystroke) {
             self.scroll_to_bottom(cx);
             self.paste_from_clipboard();
@@ -920,8 +964,9 @@ impl TerminalView {
             self.write_pty(&bytes);
             // An Option chord types a character on macOS layouts, so the text-input system
             // would insert that on top of the meta sequence just written. Claiming the event
-            // is what keeps the harness from seeing both.
-            if event.keystroke.modifiers.alt {
+            // is what keeps the harness from seeing both. A browser does the same with Enter: it
+            // follows an unclaimed key with a line break, which GPUI reads as a second Enter.
+            if event.keystroke.modifiers.alt || cfg!(target_family = "wasm") {
                 cx.stop_propagation();
             }
         }
@@ -1453,6 +1498,16 @@ impl InputHandler for TerminalInputHandler {
         cx: &mut App,
     ) {
         self.view.update(cx, |view, cx| view.ime_commit(text, cx));
+    }
+
+    /// A paste that the platform delivers as an event, which only a browser does.
+    fn paste(&mut self, item: ClipboardItem, _window: &mut Window, cx: &mut App) {
+        if let Some(text) = item.text().filter(|text| !text.is_empty()) {
+            self.view.update(cx, |view, cx| {
+                view.scroll_to_bottom(cx);
+                view.write_pty(&paste_bytes(&text, view.state.mode()));
+            });
+        }
     }
 
     fn replace_and_mark_text_in_range(

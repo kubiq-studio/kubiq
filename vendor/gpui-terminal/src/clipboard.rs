@@ -1,5 +1,42 @@
 use anyhow::Result;
 
+/// The stand-in for `arboard` in a browser build.
+///
+/// A copy reaches the clipboard of the browser. A read of that clipboard is asynchronous, which this
+/// interface cannot wait for, so a read answers the last text that a terminal of the page copied.
+#[cfg(target_family = "wasm")]
+mod arboard {
+    use anyhow::Result;
+    use parking_lot::Mutex;
+
+    static TEXT: Mutex<String> = Mutex::new(String::new());
+
+    pub struct Clipboard;
+
+    impl Clipboard {
+        pub fn new() -> Result<Self> {
+            Ok(Self)
+        }
+
+        pub fn set_text(&mut self, text: &str) -> Result<()> {
+            *TEXT.lock() = text.to_string();
+            if let Some(window) = web_sys::window() {
+                drop(window.navigator().clipboard().write_text(text));
+            }
+            Ok(())
+        }
+
+        pub fn get_text(&mut self) -> Result<String> {
+            Ok(TEXT.lock().clone())
+        }
+
+        pub fn clear(&mut self) -> Result<()> {
+            TEXT.lock().clear();
+            Ok(())
+        }
+    }
+}
+
 /// Clipboard wrapper for terminal copy/paste operations.
 ///
 /// Provides a simple interface to interact with the system clipboard,

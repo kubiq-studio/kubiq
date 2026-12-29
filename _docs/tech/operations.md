@@ -39,8 +39,8 @@ only in someone's shell history does not exist.
 | `just dev` | Run Kubiq |
 | `just verbose` | Run Kubiq with `RUST_LOG=debug`, which collects every subsystem at debug |
 | `just build` | Release build of the whole workspace |
-| `just dev-fast` | Run Kubiq on GPUI Fast with NSH views (`D340`, `D341`). It turns the defaults off and names them again with `nsh` in place of `gpui-pre` |
-| `just build-fast` | Release build of `kubiq-app` on GPUI Fast with NSH views. It writes `target/release/kubiq`, the same file as `just build` writes. It does not build the workspace, because the defaults of the other members name stock GPUI |
+| `just dev-fast` | Run Kubiq on GPUI Fast with NSH views (`D340`, `D341`). It turns the defaults off and names them again with `nsh` in place of `gpui-pre`. `just nsh=off dev-fast` leaves the NSH views out |
+| `just build-fast` | Release build of `kubiq-app` on GPUI Fast with NSH views. `just nsh=off build-fast` leaves them out. It writes `target/release/kubiq`, the same file as `just build` writes. It does not build the workspace, because the defaults of the other members name stock GPUI |
 | `kubiq --serve` | Run a headless host listening for a remote UI on `0.0.0.0:7420` — no window |
 | `kubiq --serve=<addr>` | Same, on a chosen address — a bare port, an `ip:port`, or an ip on the default port |
 | `kubiq --bind <addr>` | The address to listen on, on its own or refining a `--serve` value |

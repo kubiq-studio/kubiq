@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use kubiq_archify::geom::{Seg, segment_intersects_rect};
 use kubiq_archify::scene::{
@@ -15,6 +15,7 @@ use kubiq_archify::scene::{
 };
 use kubiq_archify::sigils;
 use kubiq_archify::tokens::{Kind, Token};
+use web_time::Instant;
 
 use crate::graph::{Arrow, Graph, Lit};
 use crate::layout::{

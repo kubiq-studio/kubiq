@@ -10,7 +10,8 @@
 mod space;
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use gpui_component::input::{InputEvent, InputState};
 
@@ -84,6 +85,10 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> Option<String> {
         let engine = self.browser_engine();
+        if crate::IN_PAGE {
+            cx.open_url(&browser::normalize(url, engine));
+            return None;
+        }
         let (target, credentials) = browser::split_credentials(&browser::normalize(url, engine));
         self.ensure_browser_history(project);
         if !new_tab {

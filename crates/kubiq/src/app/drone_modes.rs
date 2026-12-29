@@ -29,6 +29,11 @@ impl AppState {
                 .any(|mode| mode.enabled)
     }
 
+    /// Whether this interface can dial another host: it opens the socket itself, so a page cannot.
+    pub fn dials_remotes(&self) -> bool {
+        !crate::IN_PAGE && self.offers(crate::state::settings::Tier::Experimental)
+    }
+
     /// Raise the dialog on the list.
     pub fn open_drone_modes(&mut self, cx: &mut Context<Self>) {
         if !self.drone_modes_reachable() {

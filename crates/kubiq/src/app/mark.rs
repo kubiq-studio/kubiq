@@ -6,7 +6,8 @@
 //! is the state a spin needs, and the curve it follows is `ui/mark.rs`'s.
 
 use std::hash::BuildHasher as _;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use gpui::{Context, WeakEntity};
 

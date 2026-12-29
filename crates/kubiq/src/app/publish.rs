@@ -380,11 +380,11 @@ pub fn lan_ipv4() -> Option<std::net::Ipv4Addr> {
         return ip;
     }
     let ip = probe_lan_ipv4();
-    *cache = Some((std::time::Instant::now(), ip));
+    *cache = Some((web_time::Instant::now(), ip));
     ip
 }
 
-type LanCache = Option<(std::time::Instant, Option<std::net::Ipv4Addr>)>;
+type LanCache = Option<(web_time::Instant, Option<std::net::Ipv4Addr>)>;
 static LAN_CACHE: std::sync::Mutex<LanCache> = std::sync::Mutex::new(None);
 
 /// Forget the cached address, so the next [`lan_ipv4`] looks again.

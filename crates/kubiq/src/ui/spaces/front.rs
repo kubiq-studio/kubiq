@@ -5,7 +5,7 @@
 //! it, which the user did not read.
 
 use std::collections::HashMap;
-use std::time::Instant;
+use web_time::Instant;
 
 use gpui::{App, EntityId, Global, WeakEntity, Window, WindowId};
 
