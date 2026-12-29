@@ -122,7 +122,7 @@ pub struct Tab {
     pub excerpts: HashMap<(String, u64), Option<String>>,
     /// When each excerpt was last asked for: a request with no answer after a while is given up,
     /// and opening the box asks again.
-    pub excerpts_asked: HashMap<(String, u64), std::time::Instant>,
+    pub excerpts_asked: HashMap<(String, u64), web_time::Instant>,
     /// Code cells the reader collapsed to their header line, by id. View state only.
     pub shut: std::collections::HashSet<String>,
     /// Code cells whose code block the reader collapsed to its first lines, by id. The cell's

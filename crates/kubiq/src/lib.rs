@@ -19,6 +19,11 @@ compile_error!("no engine: name the feature `gpui-pre` or `gpui-fast`");
 #[cfg(feature = "gpui-fast")]
 extern crate gpui_fast as gpui;
 
+/// Whether this interface runs in a page of a browser. A page has no process, no socket, no file and
+/// no window of its own, and the host behind it has them all. A control whose work the interface does
+/// itself with one of these is not drawn there. A control that sends a message to the host stays.
+pub const IN_PAGE: bool = cfg!(target_family = "wasm");
+
 pub mod app;
 pub mod devtools;
 pub mod ext;

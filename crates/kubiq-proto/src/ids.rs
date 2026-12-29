@@ -14,7 +14,7 @@
 use std::fmt;
 use std::str::FromStr;
 use std::sync::Mutex;
-use std::time::SystemTime;
+use web_time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 use ulid::{DecodeError, Ulid};
@@ -58,7 +58,7 @@ macro_rules! ulid_id {
 
             /// When it was minted. A ULID carries its own timestamp.
             pub fn created_at(self) -> SystemTime {
-                self.0.datetime()
+                web_time::UNIX_EPOCH + std::time::Duration::from_millis(self.0.timestamp_ms())
             }
 
             /// The ULID underneath, for the few places that need one — a directory name, a sort.

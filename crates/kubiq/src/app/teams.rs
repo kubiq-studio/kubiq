@@ -339,7 +339,7 @@ impl AppState {
                 &work,
                 at,
                 trail,
-                std::time::Instant::now(),
+                web_time::Instant::now(),
                 eligible.as_ref(),
             );
         }
@@ -529,7 +529,7 @@ impl AppState {
             self.end_teams_carry(cx);
         }
         if let Some(graph) = self.teams_mut(cx) {
-            graph.settle_sand(std::time::Instant::now());
+            graph.settle_sand(web_time::Instant::now());
         }
         // Only for a canvas on screen: every other mode comes through here too, and would clone
         // the projection each frame for a view that nobody sees.

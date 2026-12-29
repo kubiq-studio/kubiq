@@ -3,9 +3,9 @@ id: inbox-web-interface
 title: Proposal — a web interface served by the host, read-only observers first
 kind: proposal
 status: proposal
-summary: The host serves a browser interface and a websocket beside its existing remote listener, and the bus gains a second client role — observer — so one host with its desktop interface (local or remote) as the only writer can carry several web clients that explore the project's code, agents, teams and tasks without being able to change anything; reconnection resumes from a per-stream cursor, and the first release covers the IDE, Agents, Teams and Tasks workbenches read-only.
+summary: The host serves a browser interface and a websocket beside its existing remote listener, and the bus gains a second client role — observer — so one host with its desktop interface (local or remote) as the only writer can carry several web clients that explore the project's code, agents, teams and tasks without being able to change anything; reconnection resumes from a per-stream cursor, and the first release covers the IDE, Agents, Teams and Tasks workbenches read-only. Section 12 records a second option, the GPUI interface compiled to WebAssembly, and the path from a loopback host with no login to a web host with users.
 read_when: you are deciding whether and how Kubiq exposes a workspace to a browser, adding a client role or a read-only gate to the bus, or building a viewer that attaches to a host it does not drive
-updated: 2026-10-11
+updated: 2026-12-28
 depends_on: [tech-architecture, tech-transport, tech-decisions, feat-workbench-ide, feat-workbench-agents, feat-workbench-teams, feat-workbench-tasks, inbox-kb-web, inbox-multi-attach, inbox-conversation-record]
 ---
 
@@ -277,6 +277,75 @@ in memory.
    repaint, given it is a side effect on the writer's process? The alternative is a viewer that
    waits for the next natural repaint.
 5. **`observer_hide`.** Should it ship in phase 1 or wait for a request?
+
+## 12. The WebAssembly option and the long-term path
+
+Sections 1 to 11 propose a second interface in TypeScript. GPUI also has a browser backend, so
+`crates/kubiq` itself can be the web interface. A spike measured that option before a choice is made.
+Both options need the same host work: `/ws`, a session that survives a reload, and replay.
+
+### What a test on 2026-12-28 showed
+
+- The vendored GPUI and `gpui-component` draw in Chromium and take clicks. The fallback was WebGL2,
+  because the test browser had no WebGPU adapter. The optimised module was 15.5 MB, 5.1 MB with gzip.
+- `crates/kubiq` compiles for `wasm32-unknown-unknown` (`D343`). It ran in Chromium against an unmodified
+  `kubiq --serve`, through a small loopback server that carries a websocket.
+- One page held a project, its files, a terminal and a chat that streamed. The chat used a scripted
+  stand-in for the harness. The terminal took accents, an IME composition and a paste of two lines.
+- The connection stayed open for 83 seconds, which is more than the three heartbeats of the host.
+- The module is 125 MB, 28 MB with gzip, on GPUI 0.3.0. **This is the main cost of the option.**
+- The page also runs on GPUI Fast (`D340`). A test of the two engines on 2026-12-29 found no gain in size, in
+  typing or in scroll. The software renderer sets the frame rate, so the test must be done again with a GPU.
+- The page works for 10 to 15 ms on a key press. The time to the screen has no useful value, because the
+  test machine has no GPU and its software renderer needed about 0.3 s for each full window.
+- A reload stops the terminal and the chat. Step 2 corrects this.
+
+### Two exposures
+
+| Phase | Exposure | Protection |
+|---|---|---|
+| **A** | Loopback only: local tests, or a remote host through an SSH tunnel | None from Kubiq. SSH encrypts and authenticates the tunnel |
+| **B** | The web | TLS, login, an identity and a role for each connection |
+
+Phase A keeps three rules:
+
+- A host with no authentication binds to loopback only. It refuses to start on another address.
+- `/ws` accepts a request only when `Origin` and `Host` are on an allowlist of loopback addresses.
+  Without this check, a page of any website open in the same browser can reach the host.
+- On a machine that several people share, the token stays on. Loopback is open to each user there.
+
+### Steps
+
+Step 0 works, as the test shows. The other steps are open.
+
+| Step | Phase | Delivers |
+|---|---|---|
+| 0 | A | The wasm interface in a browser, from a local server: one project, one terminal, one chat |
+| 1 | A | The host serves the wasm bundle, so the interface and the host have one version |
+| 2 | A | A session survives a reload: a grace period in place of the stop in `client_gone`, then replay |
+| 3 | A | One writer and many readers, as sections 3 to 6 describe. The reader role prevents mistakes only |
+| 4 | B | One tenant with TLS and login. The roles of step 3 become access control |
+| 5 | B | A bundle hosted apart from the host, for many hosts |
+| 6 | B | Several users on one host |
+| 7 | B | Several tenants: one host process for each tenant, isolated, behind a gateway |
+
+Step 2 comes before step 3, because a late reader and a reloaded page need the same replay. Roles
+do not isolate people: an agent and a terminal run as the user of the host process. This is why a
+tenant gets a host of its own, which also keeps the rule of one host per process.
+
+### What the early steps must not close off
+
+1. Each connection has an identity and a role, with fixed values in phase A.
+2. The host enforces the reader role with an allowlist. The interface only hides the controls.
+3. The first message carries the protocol version.
+4. A pane and a conversation belong to a session that a client can resume, not to a socket.
+5. Layout and preferences belong to a client or a user. A reader cannot overwrite those of the writer.
+
+### What a browser does not get
+
+The embedded browser panel, native file dialogs, SSH and tunnel dials from the interface, screen
+capture and a second operating-system window do not apply. A link opens in a browser tab. The host
+file picker replaces a native folder dialog.
 
 ## Related docs
 

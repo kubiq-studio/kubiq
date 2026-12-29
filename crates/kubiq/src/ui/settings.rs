@@ -803,7 +803,9 @@ fn appearance(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
             )
             .into_any_element(),
         ),
-        setting_row(
+    ];
+    if !crate::IN_PAGE {
+        rows.push(setting_row(
             "Capture the window",
             if crate::app::CAPTURE_AVAILABLE {
                 "Shows the capture button in the titlebar. On Windows and X11, turn it off to block \
@@ -817,7 +819,9 @@ fn appearance(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                 cx.listener(|this, _, _, cx| this.toggle_capture(cx)),
             )
             .into_any_element(),
-        ),
+        ));
+    }
+    rows.extend([
         setting_row(
             "Cache token ring",
             "Show a second ring beside the total-token readout comparing cached tokens to the \
@@ -855,7 +859,7 @@ fn appearance(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                 }))
                 .into_any_element(),
         ),
-    ];
+    ]);
     // Beside the rail's other switch, "Open projects in the rail".
     rows.extend(modes);
     section_page(
@@ -1613,12 +1617,14 @@ fn folder_row(
                 )
                 .max_w(px(220.)),
             )
-            .child(ghost_button(
-                ElementId::Name(format!("{id}-choose").into()),
-                None,
-                "Choose\u{2026}",
-                cx.listener(move |this, _, _, cx| this.choose_clone_root(ephemeral, cx)),
-            ))
+            .children((!crate::IN_PAGE).then(|| {
+                ghost_button(
+                    ElementId::Name(format!("{id}-choose").into()),
+                    None,
+                    "Choose\u{2026}",
+                    cx.listener(move |this, _, _, cx| this.choose_clone_root(ephemeral, cx)),
+                )
+            }))
             .child(ghost_button_if(
                 ElementId::Name(format!("{id}-clear").into()),
                 None,
@@ -2565,15 +2571,18 @@ pub fn remote_blocks(reg: &mut Registry<crate::ext::remote::RemoteBlockSpec>) {
         render,
         detail: None,
     };
-    register(
-        reg,
-        block(
-            ids::REMOTE_HOSTS,
-            RemoteTab::Remotes,
-            Tier::Experimental,
-            |ctx, _, cx| hosts_section(ctx.app, cx),
-        ),
-    );
+    // The interface dials these itself, and a page opens no socket.
+    if !crate::IN_PAGE {
+        register(
+            reg,
+            block(
+                ids::REMOTE_HOSTS,
+                RemoteTab::Remotes,
+                Tier::Experimental,
+                |ctx, _, cx| hosts_section(ctx.app, cx),
+            ),
+        );
+    }
     register(
         reg,
         RemoteBlockSpec {
@@ -2586,18 +2595,20 @@ pub fn remote_blocks(reg: &mut Registry<crate::ext::remote::RemoteBlockSpec>) {
             )
         },
     );
-    register(
-        reg,
-        RemoteBlockSpec {
-            detail: Some(|ctx, window, cx| tunnels_detail(ctx.app, window, cx)),
-            ..block(
-                ids::REMOTE_DRONES,
-                RemoteTab::Remotes,
-                Tier::Experimental,
-                |ctx, window, cx| drones_section(ctx.app, window, cx),
-            )
-        },
-    );
+    if !crate::IN_PAGE {
+        register(
+            reg,
+            RemoteBlockSpec {
+                detail: Some(|ctx, window, cx| tunnels_detail(ctx.app, window, cx)),
+                ..block(
+                    ids::REMOTE_DRONES,
+                    RemoteTab::Remotes,
+                    Tier::Experimental,
+                    |ctx, window, cx| drones_section(ctx.app, window, cx),
+                )
+            },
+        );
+    }
     register(
         reg,
         RemoteBlockSpec {
@@ -3131,15 +3142,17 @@ fn ssh_profile_row(app: &AppState, profile: &SshProfile, cx: &mut Context<AppSta
 
     // One quick verb (Test) and Edit. The terminal opens from the new-pane menu. Forget secret,
     // Clone and Delete are in the editor.
-    let actions = vec![
-        test_button,
-        row_action(
-            ElementId::Name(format!("app-settings-ssh-{id}-edit").into()),
-            RowAction::Edit,
-            cx.listener(move |this, _, window, cx| this.open_ssh_form(Some(id), window, cx)),
-        )
-        .into_any_element(),
-    ];
+    let edit = row_action(
+        ElementId::Name(format!("app-settings-ssh-{id}-edit").into()),
+        RowAction::Edit,
+        cx.listener(move |this, _, window, cx| this.open_ssh_form(Some(id), window, cx)),
+    )
+    .into_any_element();
+    // The interface runs the test itself, and a page runs no program.
+    let actions = match crate::IN_PAGE {
+        true => vec![edit],
+        false => vec![test_button, edit],
+    };
     let row = list_row(
         ElementId::Name(format!("app-settings-ssh-{id}").into()),
         &profile.name,
@@ -6053,15 +6066,18 @@ fn login_command(app: &AppState, window: &Window, cx: &mut Context<AppState>) ->
         ))
         // A chooser opens on the machine the window runs on, so it is offered only when that is
         // the host the path is for.
-        .when(matches!(app.active_host(), HostRef::Local), |row| {
-            row.child(icon_button(
-                "app-settings-login-command-browse",
-                IconName::FolderOpen,
-                "Choose file",
-                false,
-                cx.listener(|this, _, window, cx| this.browse_harness_command(window, cx)),
-            ))
-        })
+        .when(
+            !crate::IN_PAGE && matches!(app.active_host(), HostRef::Local),
+            |row| {
+                row.child(icon_button(
+                    "app-settings-login-command-browse",
+                    IconName::FolderOpen,
+                    "Choose file",
+                    false,
+                    cx.listener(|this, _, window, cx| this.browse_harness_command(window, cx)),
+                ))
+            },
+        )
         .child(icon_button(
             "app-settings-login-command-check",
             IconName::CircleCheck,

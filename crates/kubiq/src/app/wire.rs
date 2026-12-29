@@ -1032,7 +1032,7 @@ impl AppState {
                 rel_path,
                 listings,
             } => {
-                let started = std::time::Instant::now();
+                let started = web_time::Instant::now();
                 let open = self.projects.get_mut(&project_id)?;
                 open.explorer.set_loading(&rel_path, false);
                 let mut ask_full = false;
@@ -1727,7 +1727,7 @@ impl AppState {
             } => {
                 if self.projects.contains_key(&project_id) {
                     let key = rel.map(|rel| tab_key(&rel, Subject::File));
-                    let notice = archify(cx).agent_called(key, tool, ok, std::time::Instant::now());
+                    let notice = archify(cx).agent_called(key, tool, ok, web_time::Instant::now());
                     if let Some(notice) = notice {
                         self.raise_notification(crate::ui::archify::agent::notification(notice));
                     }

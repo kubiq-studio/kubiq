@@ -19,6 +19,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, IntoElement, ParentElement, Rgba, SharedString,
     Styled, Task, Window, div, px,
 };
+#[cfg(not(target_family = "wasm"))]
 use gpui_component::highlighter::{Language, LanguageConfig, LanguageRegistry};
 use gpui_component::input::{
     CompletionProvider, DefinitionProvider, EditorState, HoverProvider, RangeDecoration,
@@ -40,11 +41,14 @@ use crate::ui::mark;
 /// grammar crates bundle one, gpui-component just never wired it in, so its two built-in entries
 /// parse the file and highlight none of it. Vendored verbatim (MIT, same as the grammar crates
 /// already pulled in) from `tree-sitter-swift` and `tree-sitter-c-sharp`'s own `queries/highlights.scm`.
+#[cfg(not(target_family = "wasm"))]
 const SWIFT_HIGHLIGHTS: &str = include_str!("languages/swift/highlights.scm");
+#[cfg(not(target_family = "wasm"))]
 const CSHARP_HIGHLIGHTS: &str = include_str!("languages/csharp/highlights.scm");
 
 /// Replace gpui-component's query-less `swift` and `csharp` languages with ones that actually
 /// highlight. Idempotent, so called once at startup, before any file can ask for either language.
+#[cfg(not(target_family = "wasm"))]
 pub fn register_extra_languages() {
     let registry = LanguageRegistry::singleton();
     registry.register(
@@ -71,7 +75,18 @@ pub fn register_extra_languages() {
     );
 }
 
+/// A browser build has no tree-sitter grammar, so it has no language to register.
+#[cfg(target_family = "wasm")]
+pub fn register_extra_languages() {}
+
+/// A browser build shows each file as plain text: the component library has no grammar there.
+#[cfg(target_family = "wasm")]
+pub fn highlighter_language(_: FileLanguage) -> SharedString {
+    SharedString::new_static("text")
+}
+
 /// The highlighter's language for one of ours. This is the only place the two enums meet.
+#[cfg(not(target_family = "wasm"))]
 pub fn highlighter_language(language: FileLanguage) -> Language {
     match language {
         FileLanguage::Tsx => Language::Tsx,

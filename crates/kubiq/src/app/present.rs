@@ -8,7 +8,8 @@
 //! The page has the keyboard, so its keys do not come through gpui. `ui::web_view` reads them from
 //! native events and reports them here ([`PresentationAsk`]).
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use super::*;
 use crate::ui::web_view::{self, PresentationAsk};

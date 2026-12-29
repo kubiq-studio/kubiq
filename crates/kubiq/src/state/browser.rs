@@ -177,7 +177,7 @@ pub struct BrowserTab {
     pub title: String,
     pub loading: bool,
     /// When `loading` last became true, so a load that never reports its end can be given up on.
-    pub loading_since: Option<std::time::Instant>,
+    pub loading_since: Option<web_time::Instant>,
     /// Whether a page has ever finished loading: before that the webview may be holding scripts
     /// back, so the UI answers what it can from its own state.
     pub committed: bool,
@@ -200,7 +200,7 @@ pub struct BrowserTab {
     /// browses as this saved remote host. Per tab; toggling it rebuilds the webview.
     pub via_remote: Option<ViaRemote>,
     /// The space that used the tab last, and when. The bar shows the name for a moment.
-    pub driven_by: Option<(String, std::time::Instant)>,
+    pub driven_by: Option<(String, web_time::Instant)>,
 }
 
 /// Where a proxied tab's traffic leaves from: a saved remote host, through a proxy on this port.
@@ -221,7 +221,7 @@ impl BrowserTab {
             // A tab is born loading its address: the page only says so once it commits, and one
             // that never does (a refused connection) would otherwise show nothing happening.
             loading: true,
-            loading_since: Some(std::time::Instant::now()),
+            loading_since: Some(web_time::Instant::now()),
             committed: false,
             pending_field: Some(url.to_string()),
             input: None,

@@ -9,7 +9,8 @@
 //! `location` cannot be replaced by a page, and the check uses no function of the page. A script of
 //! an earlier command can change its own document only, and that one is on an allowed site.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use gpui::Context;
 use kubiq_proto::browser::{

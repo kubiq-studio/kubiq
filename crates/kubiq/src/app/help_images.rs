@@ -165,7 +165,10 @@ fn file_uri(root: &Path, folder: &str, url: &str) -> Option<String> {
     }
     let mut file = root.to_path_buf();
     file.extend(&stack);
+    #[cfg(not(target_family = "wasm"))]
     let mut uri = Url::from_file_path(&file).ok()?;
+    #[cfg(target_family = "wasm")]
+    let mut uri = Url::parse(&format!("file://{}", file.display())).ok()?;
     uri.set_host(Some("localhost")).ok()?;
     Some(uri.to_string())
 }
@@ -187,6 +190,18 @@ impl HelpImages {
     }
 }
 
+/// The file a `file:` URI names.
+#[cfg(not(target_family = "wasm"))]
+fn file_of(url: &Url) -> Option<PathBuf> {
+    url.to_file_path().ok()
+}
+
+/// A page reads no disk.
+#[cfg(target_family = "wasm")]
+fn file_of(_: &Url) -> Option<PathBuf> {
+    None
+}
+
 type Answer = Pin<Box<dyn Future<Output = anyhow::Result<Response<AsyncBody>>> + Send + 'static>>;
 
 impl HttpClient for HelpImages {
@@ -205,7 +220,7 @@ impl HttpClient for HelpImages {
             let file = Url::parse(&uri)
                 .ok()
                 .filter(|url| url.scheme() == "file")
-                .and_then(|url| url.to_file_path().ok())
+                .and_then(|url| file_of(&url))
                 .ok_or_else(|| anyhow::anyhow!("no HTTP client: only help images load ({uri})"))?;
             let bytes = file
                 .canonicalize()

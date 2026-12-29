@@ -14,7 +14,8 @@
 //! and its stream.
 
 use std::io::{Read, Write};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use crate::messages::Message;
 use crate::wire::{self, MESSAGE_SCHEMA, WireError};

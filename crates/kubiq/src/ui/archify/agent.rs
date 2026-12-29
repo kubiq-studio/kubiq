@@ -9,7 +9,8 @@
 //! unit-tested; the rest is the thin GPUI glue around the base's new-agent entry
 //! (`AppState::open_new_agent`).
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use crate::app::AppState;
 use crate::state::new_agent::NewAgentOpen;

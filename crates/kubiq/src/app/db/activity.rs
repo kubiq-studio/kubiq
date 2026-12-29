@@ -7,7 +7,8 @@
 //! panel was drawn since its last request, it is not paused, nothing is in flight and its
 //! interval passed. The loop ends when the panel is gone.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use super::*;
 use crate::state::db::activity::{ActivityMenu, ActivityView, INTERVALS};

@@ -8,7 +8,7 @@
 //! and its route stops at the frame.
 
 use std::panic::AssertUnwindSafe;
-use std::time::Instant;
+use web_time::Instant;
 
 use dugong::graphlib::{Graph, GraphOptions};
 use dugong::{EdgeLabel, GraphLabel, NodeLabel, RankDir, WorkControl, WorkError};

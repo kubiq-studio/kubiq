@@ -33,7 +33,6 @@ use kubiq_proto::messages::AgentPicks;
 
 use crate::app::AppState;
 use crate::ext::{SlotId, ids};
-use crate::state::settings::Tier;
 use crate::ui::kit;
 
 /// What one row does when it is picked. The same shape `ui::handler` bridges, so an entry's
@@ -263,13 +262,13 @@ pub fn new_project(app: &AppState, _cx: &App) -> Vec<MenuEntry> {
     vec![
         MenuEntry::new("Add a project\u{2026}")
             .icon(IconName::Plus)
-            .on(|this, _, cx| this.choose_folder(None, cx)),
+            .on(|this, window, cx| this.choose_folder(None, window, cx)),
         MenuEntry::new("Clone a project\u{2026}")
             .icon(IconName::Globe)
             .on(|this, window, cx| this.open_clone(None, window, cx)),
         MenuEntry::new(remote)
             .icon(IconName::Network)
-            .visible_when(app.offers(Tier::Experimental))
+            .visible_when(app.dials_remotes())
             .on(|this, window, cx| match this.preferred_remote_host() {
                 Some((host, label)) => this.open_remote_project_picker(host, label, window, cx),
                 None => this.open_remote_connect(window, cx),
@@ -442,7 +441,7 @@ pub fn overflow(app: &AppState, cx: &App) -> Vec<MenuEntry> {
     vec![
         MenuEntry::new("Explore the project in browser")
             .icon(kit::KubiqIcon::TitlebarBrowser)
-            .visible_when(has_project)
+            .visible_when(has_project && !crate::IN_PAGE)
             .on(|this, window, cx| this.open_web_export(window, cx)),
         MenuEntry::new("Capture this window")
             .icon(kit::KubiqIcon::CaptureWindow)
@@ -452,11 +451,13 @@ pub fn overflow(app: &AppState, cx: &App) -> Vec<MenuEntry> {
         // folder open is one of the places a reader most wants it.
         MenuEntry::new("Help")
             .icon(kit::KubiqIcon::TitlebarHelp)
+            .visible_when(!crate::IN_PAGE)
             .on(|this, window, cx| this.reveal_help(window, cx)),
         // Under Help, because it is the same question the other way round: Help opens the page
         // for where you are standing, this one waits for you to point at something.
         MenuEntry::new("Click for instant help")
             .icon(kit::KubiqIcon::TitlebarPointAt)
+            .visible_when(!crate::IN_PAGE)
             .on(|this, _, cx| this.open_help_target(cx)),
         // The welcome and the tour again, whether or not they were finished.
         MenuEntry::new("Show onboarding")
@@ -471,7 +472,7 @@ pub fn remote(app: &AppState, cx: &App) -> Vec<MenuEntry> {
     let mut entries = vec![
         MenuEntry::new("Remote hosts")
             .icon(kit::KubiqIcon::HostRemote)
-            .visible_when(app.offers(Tier::Experimental))
+            .visible_when(app.dials_remotes())
             .on(|this, _, cx| this.open_remote_manager(cx)),
         MenuEntry::new("Configure drone mode\u{2026}")
             .icon(IconName::Network)

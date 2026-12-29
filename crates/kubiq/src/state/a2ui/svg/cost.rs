@@ -363,7 +363,8 @@ fn view_size(value: &str) -> Option<(f32, f32)> {
 #[cfg(test)]
 mod tests {
     use super::super::sanitize;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    use web_time::Instant;
 
     fn picture(body: &str) -> String {
         format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">{body}</svg>"#)

@@ -26,7 +26,8 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use kubiq_proto::ids::{ProjectId, SessionId, TaskId};
 use kubiq_proto::messages::AgentReach;

@@ -336,18 +336,22 @@ fn connection_group(
                     div()
                         .flex()
                         .gap_1()
-                        .child(ghost_button(
-                            "db-form-browse",
-                            Some(IconName::FolderOpen),
-                            "Browse\u{2026}",
-                            cx.listener(|this, _, _, cx| this.browse_db_form_path(cx)),
-                        ))
-                        .child(ghost_button(
-                            "db-form-new-file",
-                            Some(IconName::Plus),
-                            "New database\u{2026}",
-                            cx.listener(|this, _, _, cx| this.new_db_form_file(cx)),
-                        )),
+                        .children((!crate::IN_PAGE).then(|| {
+                            ghost_button(
+                                "db-form-browse",
+                                Some(IconName::FolderOpen),
+                                "Browse\u{2026}",
+                                cx.listener(|this, _, _, cx| this.browse_db_form_path(cx)),
+                            )
+                        }))
+                        .children((!crate::IN_PAGE).then(|| {
+                            ghost_button(
+                                "db-form-new-file",
+                                Some(IconName::Plus),
+                                "New database\u{2026}",
+                                cx.listener(|this, _, _, cx| this.new_db_form_file(cx)),
+                            )
+                        })),
                 )
                 .into_any_element(),
         ));

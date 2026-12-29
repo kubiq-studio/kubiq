@@ -109,7 +109,7 @@ pub fn no_project(cx: &mut Context<AppState>) -> AnyElement {
                 "empty-add-project",
                 Some(IconName::Plus),
                 "Add a project\u{2026}",
-                cx.listener(|this, _, _, cx| this.choose_folder(None, cx)),
+                cx.listener(|this, _, window, cx| this.choose_folder(None, window, cx)),
             )
             .into_any_element(),
         ),

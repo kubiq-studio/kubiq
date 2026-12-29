@@ -1,4 +1,7 @@
 use super::*;
+use crate::state::file_picker::{
+    Commit, PickKind, PickerCount, PickerOwner, PickerRequest, PickerView,
+};
 
 impl AppState {
     pub(super) fn apply_project_form_hex(&mut self, cx: &mut Context<Self>) {
@@ -152,6 +155,16 @@ impl AppState {
                     cx.notify();
                 }
             }
+            return;
+        }
+        if crate::IN_PAGE {
+            cx.global_mut::<WindowRegistry>().mark_unreadable(
+                project,
+                "this project is on another machine, and Kubiq in a browser opens the projects of its \
+                 own host only"
+                    .to_string(),
+            );
+            cx.notify();
             return;
         }
         self.dial_project_drone(project, origin, cx);
@@ -1197,7 +1210,24 @@ impl AppState {
     /// The dialog is the platform's own — the one users already know how to type a path into, and
     /// the one that reaches their bookmarks and network volumes. It browses the *interface's*
     /// filesystem, which is the host's only while the two share a machine; see `D32`.
-    pub fn choose_folder(&mut self, locating: Option<ProjectId>, cx: &mut Context<Self>) {
+    ///
+    /// A page has no such dialog, so there the folder comes from the picker over the host's own disk.
+    /// It adds a project and does not locate one.
+    pub fn choose_folder(
+        &mut self,
+        locating: Option<ProjectId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if crate::IN_PAGE {
+            self.begin_host_browse(HostRef::Local, "the host".to_string(), None);
+            let request = PickerRequest::new(PickerOwner::HostProject, "Add a project")
+                .kind(PickKind::Folders)
+                .count(PickerCount::Single)
+                .commit(Commit::OnButton);
+            self.open_file_picker(request, Vec::new(), PickerView::Tree, window, cx);
+            return;
+        }
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,

@@ -560,7 +560,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
 
     // The sand goes over everything, including the card that is shedding it.
     if !graph.sand.is_empty() {
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         let grains = graph
             .sand
             .iter()

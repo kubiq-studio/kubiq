@@ -1,6 +1,7 @@
 //! What a request tab does: its text, its file, its variables and its sends.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use super::*;
 use crate::state::api::body::BodyView;

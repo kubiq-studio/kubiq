@@ -178,7 +178,7 @@ fn menu(_app: &AppState, file: &OpenFile, cx: &App) -> Vec<ViewerAction> {
     let traced = tab
         .and_then(|t| t.compiled.as_ref())
         .is_some_and(|o| o.trace);
-    vec![
+    let mut rows = vec![
         ViewerAction {
             label: "Ask agent".into(),
             enabled: true,
@@ -262,7 +262,10 @@ fn menu(_app: &AppState, file: &OpenFile, cx: &App) -> Vec<ViewerAction> {
         chart_theme_action(ChartTheme::Light, |app, _, _, cx| {
             set_chart(app, ChartTheme::Light, cx)
         }),
-    ]
+    ];
+    // The dialog that names the file is the system's, and a page cannot open it.
+    rows.retain(|row| !(crate::IN_PAGE && row.label.starts_with("Save as ")));
+    rows
 }
 
 fn export_action(

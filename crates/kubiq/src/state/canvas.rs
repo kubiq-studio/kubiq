@@ -8,7 +8,7 @@
 //! limits of [`kubiq_proto::canvas`] before it goes to the host.
 
 use std::collections::{HashMap, HashSet};
-use std::time::Instant;
+use web_time::Instant;
 
 use gpui::{Entity, Subscription};
 use gpui_component::input::InputState;

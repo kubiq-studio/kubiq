@@ -260,8 +260,8 @@ impl StatsState {
 
 /// The clock the screen dates things by: Unix milliseconds, read on the interface's own machine.
 pub fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as i64)
         .unwrap_or(0)
 }
@@ -331,7 +331,9 @@ impl AgentState {
     /// over.
     pub fn status(self) -> Status {
         match self {
-            AgentState::Waiting | AgentState::Asking => Status::new(Lifecycle::Waiting, Doing::NeedsYou),
+            AgentState::Waiting | AgentState::Asking => {
+                Status::new(Lifecycle::Waiting, Doing::NeedsYou)
+            }
             AgentState::Error => Status::new(Lifecycle::Ended, Doing::Failed),
             AgentState::Starting => Status::new(Lifecycle::Starting, Doing::Unknown),
             // The three ways of working have one colour, so any of them is the mark.

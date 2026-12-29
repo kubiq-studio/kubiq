@@ -7928,6 +7928,21 @@ was one more place to look for an agent.
 **Cost:** the system project has no other view, so the explorer cannot say before the first click whether an
 agent of an earlier run comes back.
 
+### D343 — The interface compiles for a browser, behind `cfg` alone
+
+`crates/kubiq` and its dependencies compile for `wasm32-unknown-unknown`. The differences are `cfg`
+attributes and target tables in the manifests. There is no feature flag and no second interface. A native
+build has the same dependencies and runs the same code. One constant, `kubiq::IN_PAGE`, hides the controls
+that a page cannot serve.
+
+**Why:** the bus separates the interface from the host, so a page needs only another carrier. One
+interface for both targets is less work than a second one in a web framework.
+
+**Cost:** each new dependency of the interface can break the target, and `just verify` does not check it. A
+browser build has no syntax colours in the editor, no TLS dialer, no `ssh`, no window capture and no help
+panel. A new control that needs the machine of the interface must read `IN_PAGE`, and no check finds one that
+does not.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

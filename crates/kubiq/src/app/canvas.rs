@@ -17,7 +17,8 @@
 //! The card and the tab are `ui/conversation/canvas.rs`. The state is `state/canvas.rs`.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use gpui::{AppContext as _, Context, Window};
 use gpui_component::input::{InputEvent, InputState};

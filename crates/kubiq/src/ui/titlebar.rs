@@ -192,7 +192,7 @@ fn project_strip(app: &AppState, window: &Window, cx: &mut Context<AppState>) ->
             IconName::Plus,
             "Add a project",
             false,
-            cx.listener(|this, _, _, cx| this.choose_folder(None, cx)),
+            cx.listener(|this, _, window, cx| this.choose_folder(None, window, cx)),
         )
         .decorate(|button| button.ui_id(ui_id::TITLEBAR_NEW_PROJECT))
         .menu(
@@ -208,7 +208,7 @@ fn project_strip(app: &AppState, window: &Window, cx: &mut Context<AppState>) ->
     );
     // Remote hosts: connect, and the chevron for the host manager and a second edition's remote
     // targets. Experimental, like every way in to a remote.
-    if app.drone_modes_reachable() {
+    if app.drone_modes_reachable() && !crate::IN_PAGE {
         let serving = app.workbench.drone_modes.any_serving();
         items.push(StripItem::rule());
         items.push(
@@ -436,32 +436,36 @@ fn app_strip(app: &AppState, cx: &mut Context<AppState>) -> ToolStrip {
     // is showing. **Never disabled and never hidden** — a build with no content still opens it,
     // on the page that says how to build some. In the More panel it is the overflow menu's own
     // row, drawn once.
-    items.push(
-        StripItem::button(
-            "help",
-            KubiqIcon::TitlebarHelp,
-            "Help",
-            false,
-            cx.listener(|this, _, window, cx| this.reveal_help(window, cx)),
-        )
-        .decorate(|button| button.ui_id(ui_id::TITLEBAR_HELP)),
-    );
+    if !crate::IN_PAGE {
+        items.push(
+            StripItem::button(
+                "help",
+                KubiqIcon::TitlebarHelp,
+                "Help",
+                false,
+                cx.listener(|this, _, window, cx| this.reveal_help(window, cx)),
+            )
+            .decorate(|button| button.ui_id(ui_id::TITLEBAR_HELP)),
+        );
+    }
     // Click for instant help: the same question Help asks the other way round — Help opens the
     // page for where you are standing, this waits for you to point. Beside it for that reason,
     // and always offered, like Help itself. A toggle: while the mode is up its overlay takes the
     // click on this button and turns it off (`ui::help_target`), so this listener only ever sees
     // the mode down.
-    items.push(
-        StripItem::button(
-            "point-at",
-            KubiqIcon::TitlebarPointAt,
-            INSTANT_HELP_TIP,
-            app.workbench.help_target.is_some(),
-            cx.listener(|this, _, _, cx| this.toggle_help_target(cx)),
-        )
-        .label("Click for instant help")
-        .decorate(|button| button.ui_id(ui_id::TITLEBAR_POINT_AT)),
-    );
+    if !crate::IN_PAGE {
+        items.push(
+            StripItem::button(
+                "point-at",
+                KubiqIcon::TitlebarPointAt,
+                INSTANT_HELP_TIP,
+                app.workbench.help_target.is_some(),
+                cx.listener(|this, _, _, cx| this.toggle_help_target(cx)),
+            )
+            .label("Click for instant help")
+            .decorate(|button| button.ui_id(ui_id::TITLEBAR_POINT_AT)),
+        );
+    }
     // Tools: encoders, decoders, converters and a diff, in a dialog laid out like settings.
     items.push(
         StripItem::button(
