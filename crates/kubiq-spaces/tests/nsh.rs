@@ -170,6 +170,8 @@ mod built {
     #[test]
     fn a_view_with_a_wrong_import_does_not_open() {
         let mut h = Harness::new(Policy::AllowAll);
+        // A space that runs reads its folder, so each one stays until the end.
+        let mut dirs = Vec::new();
         for (id, (app, why)) in [
             (
                 "import { fs } from \"kubiq\"; fs;",
@@ -189,7 +191,38 @@ mod built {
             h.open(id as u64, dir.path());
             let line = h.line("failed").text;
             assert!(line.contains(why), "{app}: {line}");
+            dirs.push(dir);
         }
+    }
+
+    /// The compiler can overflow its stack. That ends the process of this space, and nothing else.
+    #[test]
+    fn a_view_that_nests_too_deeply_ends_its_own_space_only() {
+        let deep = 200_000;
+        let app = format!("const a = {}1{};", "(".repeat(deep), ")".repeat(deep));
+        let mut h = Harness::new(Policy::AllowAll);
+        let dir = view(&toml(NSH), &app);
+        h.open(1, dir.path());
+        h.crashed(1);
+        let dir = view(&toml(NSH), VIEW);
+        h.open(2, dir.path());
+        h.line("open nsh true");
+    }
+
+    #[test]
+    fn a_call_that_no_program_takes_has_an_answer() {
+        let mut h = Harness::new(Policy::AllowAll);
+        let dir = view(&toml(NSH), "const a = (");
+        std::fs::write(dir.path().join("src/main.ts"), "for (;;) {}").unwrap();
+        h.open(1, dir.path());
+        h.crashed(1);
+        let (name, args) = ("add".to_string(), Vec::new());
+        let call = 7;
+        say(&h, Said::Call { call, name, args });
+        let Told::Answer { call, ok, .. } = told(&mut h) else {
+            panic!("no answer")
+        };
+        assert_eq!((call, ok), (7, false));
     }
 
     #[test]

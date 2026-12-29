@@ -33,6 +33,7 @@ mod without {
             View
         }
         pub fn told(&mut self, _: Told, _: &App) {}
+        pub fn end(&mut self, _: &str, _: &mut App) {}
         pub fn close(self, _: &mut App) {}
         pub fn draw(&mut self, _: &Chain, _: &mut App) -> AnyElement {
             note(NEEDS, IconName::Frame)
@@ -44,7 +45,7 @@ mod without {
 mod with {
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::{Mutex, Once};
+    use std::sync::{Arc, Mutex, Once};
     use std::time::{Duration, Instant};
 
     use gpui::{
@@ -68,9 +69,11 @@ mod with {
     /// The calls of one view that wait for the program, as for a page.
     const CALLS: usize = 256;
     const MESSAGE: usize = 4 << 20;
-    /// Messages in a second, and at one time. The same as for a page.
-    const RATE: f64 = 400.;
-    const BURST: f64 = 800.;
+    /// What a view may send in a second, and at one time. The same as for a page.
+    const MESSAGES: (f64, f64) = (400., 800.);
+    const BYTES: (f64, f64) = ((8 << 20) as f64, (16 << 20) as f64);
+    const LINES: (f64, f64) = (100., 200.);
+    const LINE: usize = 8 << 10;
 
     /// A view has less than NSH gives an application. A call over its time ends, and the view goes on.
     /// When a view closes, NSH interrupts its script.
@@ -94,20 +97,67 @@ mod with {
         Failed { text: String, over: bool },
     }
 
-    /// How many messages the view may still send.
-    struct Bucket(f64, Instant);
+    /// How much of one kind the view may still send.
+    struct Bucket {
+        left: f64,
+        at: Instant,
+        rate: (f64, f64),
+    }
 
     impl Bucket {
-        fn take(&mut self) -> bool {
+        fn new(rate: (f64, f64)) -> Self {
+            let (left, at) = (rate.1, Instant::now());
+            Self { left, at, rate }
+        }
+
+        fn take(&mut self, amount: f64) -> bool {
             let now = Instant::now();
-            self.0 = (self.0 + now.duration_since(self.1).as_secs_f64() * RATE).min(BURST);
-            self.1 = now;
-            let has = self.0 >= 1.;
+            let new = now.duration_since(self.at).as_secs_f64() * self.rate.0;
+            self.left = (self.left + new).min(self.rate.1);
+            self.at = now;
+            let has = self.left >= amount;
             if has {
-                self.0 -= 1.;
+                self.left -= amount;
             }
             has
         }
+    }
+
+    /// The limits of all that one view sends.
+    struct Meter {
+        messages: Bucket,
+        bytes: Bucket,
+        lines: Bucket,
+        /// The console has the line about lost messages.
+        told: bool,
+    }
+
+    impl Meter {
+        /// Why this message does not go to the program.
+        fn refuses(&mut self, line: bool, data: &Value) -> Option<&'static str> {
+            let count = match line {
+                true => &mut self.lines,
+                false => &mut self.messages,
+            };
+            if !count.take(1.) {
+                return Some("The view sends too many messages.");
+            }
+            let size = data.to_string().len();
+            if size > MESSAGE {
+                return Some("A message of a view holds 4 MiB.");
+            }
+            (!self.bytes.take(size as f64)).then_some("The view sends too much data.")
+        }
+    }
+
+    /// A line for the console, cut.
+    fn line(mut text: String) -> String {
+        let mut end = text.len().min(LINE);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text
     }
 
     pub struct View {
@@ -143,15 +193,24 @@ mod with {
             view.update(cx, |view, _| {
                 let host = view.host();
                 host.set_params(serde_json::Map::from_iter([("data".to_string(), data)]));
-                let bucket = std::sync::Arc::new(Mutex::new(Bucket(BURST, Instant::now())));
+                let meter = Arc::new(Mutex::new(Meter {
+                    messages: Bucket::new(MESSAGES),
+                    bytes: Bucket::new(BYTES),
+                    lines: Bucket::new(LINES),
+                    told: false,
+                }));
                 for name in ["emit", "call", "line"] {
-                    let (tx, bucket) = (tx.clone(), bucket.clone());
+                    let (tx, meter) = (tx.clone(), meter.clone());
                     host.handle(name, move |mut call| {
-                        if !bucket.lock().is_ok_and(|mut b| b.take()) {
-                            return call.reject("The view sends too many messages.");
-                        }
-                        if call.data().to_string().len() > MESSAGE {
-                            return call.reject("A message of a view holds 4 MiB.");
+                        let mut meter = meter.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(why) = meter.refuses(name == "line", call.data()) {
+                            // Only a call has an answer, so the console says it for the others.
+                            if name != "call" && !meter.told {
+                                meter.told = true;
+                                let text = format!("{why} Some messages are lost.");
+                                let _ = tx.try_send(Heard::Failed { text, over: false });
+                            }
+                            return call.reject(why);
                         }
                         let heard = match name {
                             "emit" => Heard::Emit(call.take_data()),
@@ -163,10 +222,12 @@ mod with {
                     });
                 }
                 view.on_app_error(move |error| {
-                    let _ = tx.try_send(Heard::Failed {
-                        text: error.to_string(),
-                        over: error.is_fatal(),
-                    });
+                    let over = error.is_fatal();
+                    let mut meter = meter.lock().unwrap_or_else(|e| e.into_inner());
+                    if over || meter.lines.take(1.) {
+                        let text = line(error.to_string());
+                        let _ = tx.try_send(Heard::Failed { text, over });
+                    }
                 });
                 view.load(Runs::Js(bundle(modules)));
             });
@@ -212,6 +273,13 @@ mod with {
             }
         }
 
+        /// Stop the script. The surface says why.
+        pub fn end(&mut self, why: &str, cx: &mut App) {
+            self.calls.clear();
+            self.over = Some(why.into());
+            self.view.read(cx).stop();
+        }
+
         pub fn close(self, cx: &mut App) {
             self.view.read(cx).stop();
         }
@@ -255,11 +323,13 @@ mod with {
             let Some(view) = self.views.get_mut(surface) else {
                 return;
             };
+            // The view can send any JSON, also with no `kubiq/nsh` between.
             let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+            let take = |v: &mut Value, key: &str| v.get_mut(key).map(Value::take);
             let said = match heard {
                 Heard::Emit(mut data) => Said::Emit {
                     name: text(&data["name"]),
-                    data: data["data"].take(),
+                    data: take(&mut data, "data").unwrap_or_default(),
                 },
                 Heard::Call(mut call) => {
                     if view.calls.len() >= CALLS {
@@ -270,8 +340,8 @@ mod with {
                     let number = NEXT.fetch_add(1, Ordering::Relaxed);
                     let mut data = call.take_data();
                     view.calls.insert(number, call);
-                    let args = match data["args"].take() {
-                        Value::Array(args) => args,
+                    let args = match take(&mut data, "args") {
+                        Some(Value::Array(args)) => args,
                         _ => Vec::new(),
                     };
                     Said::Call {
@@ -286,7 +356,7 @@ mod with {
                         Some("warn") => Level::Warn,
                         _ => Level::Info,
                     };
-                    return self.log(level, text(&data["text"]), cx);
+                    return self.log(level, line(text(&data["text"])), cx);
                 }
                 Heard::Failed { text, over } => {
                     if over {

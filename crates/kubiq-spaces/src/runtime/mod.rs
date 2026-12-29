@@ -1014,13 +1014,30 @@ fn natives<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> rquickjs::Result<Object<
                     );
                     return json!({ "error": error }).to_string();
                 }
-                // The host has the files and compiles them. That time is not the script's.
+                // The host has the files. The compiler runs here, as for a module of the program, and
+                // its time is not the script's.
                 let began = Instant::now();
-                let answer = s.port.ask(Ask::NshOpen {
-                    surface,
-                    file,
-                    data,
-                });
+                let (lead, read) = (
+                    |base: &str, spec: &str| {
+                        let (base, spec) = (base.to_string(), spec.to_string());
+                        s.port.ask(Ask::Resolve { base, spec })
+                    },
+                    |name: &str| s.port.ask(Ask::Load { name: name.into() }),
+                );
+                let may = Ask::NshMay {
+                    surface: surface.clone(),
+                };
+                let answer = s
+                    .port
+                    .ask(may)
+                    .and_then(|_| crate::nsh::build(&file, lead, read))
+                    .and_then(|modules| {
+                        s.port.ask(Ask::NshOpen {
+                            surface,
+                            modules: json!(modules).to_string(),
+                            data,
+                        })
+                    });
                 s.host_time.set(s.host_time.get() + began.elapsed());
                 match answer {
                     Ok(_) => "{}".into(),

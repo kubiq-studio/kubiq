@@ -522,6 +522,8 @@ license = "MIT"
 api = "0.3"
 [libs]
 x = { path = "vendor/x.mjs", version = "1", license = "MIT", sha256 = "" }
+[ui]
+nsh = true
 [permissions.http]
 hosts = ["a.com"]
 [permissions.kubiq]

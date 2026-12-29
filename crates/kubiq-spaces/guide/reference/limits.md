@@ -49,6 +49,8 @@ Read this before you promise a screen. Each row has a way that works now. The sh
 | Modules, compiled code | 256, 4 MiB |
 | One message | 4 MiB |
 | Messages from the view | 400 a second, with bursts of 800 |
+| Data from the view | 8 MiB a second, with bursts of 16 MiB |
+| Lines of the console | 100 a second, with bursts of 200, 8 KiB each |
 | Calls that wait | 256 |
 | Heap, nodes | 128 MiB, 20 000 |
 | Load, one call into the view | 5 s, 1 s |

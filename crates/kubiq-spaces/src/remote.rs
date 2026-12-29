@@ -929,6 +929,20 @@ impl Remote {
         }
     }
 
+    /// The manifest and the grants let the space open this NSH surface.
+    fn nsh_may(&self, surface: &str) -> Result<(), String> {
+        if self.book.surfaces.get(surface).map(String::as_str) != Some("nsh") {
+            return Err(format!("`{}` is no NSH surface.", cut(surface, 128)));
+        }
+        if !self.env.manifest.ui.nsh {
+            return Err("An NSH surface needs `nsh = true` under `[ui]` in space.toml.".into());
+        }
+        if !self.env.grants.nsh() {
+            return Err(crate::grants::NSH_REFUSED.into());
+        }
+        Ok(())
+    }
+
     /// What the worker cannot do itself, because it has no file and no origin.
     fn answer_ask(&mut self, ask: Ask) -> Result<String, String> {
         let env = self.env.clone();
@@ -940,33 +954,21 @@ impl Remote {
                 loader::resolve(&env.bundle, &env.manifest, env.line, &base, &spec)
             }
             Ask::Load { name } => loader::read(&env.bundle, &env.manifest, &name),
+            Ask::NshMay { surface } => self.nsh_may(&surface).map(|()| String::new()),
             Ask::NshOpen {
                 surface,
-                file,
+                modules,
                 data,
             } => {
+                self.nsh_may(&surface)?;
                 if data.len() > MESSAGE_CAP {
-                    return Err(format!(
-                        "The `data` of a view is {} KiB. It holds {} KiB.",
-                        data.len() >> 10,
-                        MESSAGE_CAP >> 10
-                    ));
+                    return Err("The `data` of a view is too large.".into());
                 }
-                if self.book.surfaces.get(&surface).map(String::as_str) != Some("nsh") {
-                    return Err(format!("`{}` is no NSH surface.", cut(&surface, 128)));
+                let modules: Vec<crate::nsh::Module> =
+                    serde_json::from_str(&modules).map_err(|e| e.to_string())?;
+                if !crate::nsh::within(&modules) {
+                    return Err("The view is too large.".into());
                 }
-                if !env.manifest.ui.nsh {
-                    return Err(
-                        "An NSH surface needs `nsh = true` under `[ui]` in space.toml.".into(),
-                    );
-                }
-                if !env.grants.nsh() {
-                    return Err(crate::grants::NSH_REFUSED.into());
-                }
-                if file.len() > EVENT_NAME_CAP {
-                    return Err("The name of a module is too long.".into());
-                }
-                let modules = crate::nsh::build(&env.bundle, &env.manifest, env.line, &file)?;
                 let size = modules
                     .iter()
                     .map(|m| m.name.len() + m.code.len())
@@ -1306,6 +1308,12 @@ impl Remote {
 
     pub fn surfaces(&self) -> Vec<String> {
         self.book.surfaces.keys().cloned().collect()
+    }
+
+    /// The NSH surfaces.
+    pub fn views(&self) -> Vec<String> {
+        let nsh = |(id, kind): (&String, &String)| (kind == "nsh").then(|| id.clone());
+        self.book.surfaces.iter().filter_map(nsh).collect()
     }
 
     pub fn generation(&self) -> u64 {

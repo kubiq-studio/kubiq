@@ -7877,7 +7877,8 @@ exchanges messages with the program of its space, as a page does. The feature `n
 names the reason. The NSH crates are `=0.11.1`, and all of them move together.
 
 **Why:** an author gets signals, virtual lists, Tailwind classes and about 60 components, drawn by Kubiq itself
-with no browser. The logic and the powers of a space stay in its worker process.
+with no browser. The logic and the powers of a space stay in its worker process, and so does the compiler of the
+view: a source that nests deeply overflows its stack, and that ends a process.
 
 **The view has no power.** It gets an NSH policy with no grant except three host messages. Its limits are
 below those of an application: heap, time of one call, nodes and messages in a second. It runs on a thread
@@ -7886,7 +7887,10 @@ manifest, a row of its own on the consent card (`ui:nsh`) and the scope `ui-nsh`
 
 **Two QuickJS engines are in the binary.** NSH has a fork with a JIT, `quickjs-jit-sys`, whose C symbols
 collide with those of `rquickjs-sys`. `vendor/quickjs-jit-sys` gives them a prefix.
-Two more NSH crates are in `vendor/` for one version requirement (`vendor/README.md`).
+
+**The view stays in its surface.** NSH puts an overlay of an embedded view over the whole window, lets its code
+take the keyboard, and lets one of its elements be a button of the window. `vendor/nsh-platform-gpui` turns the
+three off. Two more NSH crates are in `vendor/` for one version requirement (`vendor/README.md`).
 
 **Rejected:** NSH in place of the forms, because the agents and the tests of a space read a form and not a
 view. NSH as the program of a space, because its engine has no process of its own. The compile in the

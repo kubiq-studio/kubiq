@@ -593,6 +593,8 @@ change what Kubiq does (here), or where a document lives (there)?
 | G685 | A test of a space sees the file, the data and the events of an NSH view (`D341`), and not what the view draws. The check of a space does not compile a view, so an error in it comes when the space opens it | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
 | G686 | NSH has no type files in its crates, so an editor does not check the `nsh` imports of a view (`D341`) | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
 | G687 | NSH views (`D341`) were tested on Linux only, in a window of the test platform | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G688 | A view of NSH (`D341`) that listens for the end of the application can hold the interface for about 0.2 seconds when it closes, because its engine ends on the thread of the interface | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G689 | The check and the pack of a space parse its sources in the host with the stack of a normal thread. A source that nests deeply can overflow it, and that ends the application. The view and the program of a space compile in the worker, which has a process of its own | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
 
 ## Related docs
 

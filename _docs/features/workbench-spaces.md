@@ -202,6 +202,7 @@ yes of the user (`D323`).
 
 - The view exchanges events and calls with the program, and it reaches nothing else. It has no file, no
   network, no process, no clipboard, no window and no file dialog.
+- It draws only inside its surface. It gets the keys after a press in it or the Tab key, and not by its own code.
 - The manifest needs `[ui] nsh = true`. The consent card has a row for it, and the scope is `ui-nsh`.
 - The view has the colours of the theme and follows a change of it.
 - Its console lines and its errors are in the Console of the space.
@@ -421,8 +422,8 @@ four tools of `kubiq-spaces` (`D339`):
 - **Editing.** `AppState::edit_space()` sends `AddProject` to the local host and opens the project that comes
   back. `workshop.rs` does the publish.
 - **NSH views.** `kubiq-spaces/src/nsh.rs` has the messages, and `build()` compiles a view and each file that it
-  imports (feature `nsh`). `Ask::NshOpen` brings the call of the worker to the host, which checks the manifest
-  and the grant. `sdk/v0/view.js` is the module `kubiq/nsh` of a view. `ui/spaces/nsh.rs` mounts it, with the
+  imports (feature `nsh`), in the worker. `Ask::NshOpen` brings the call of the worker to the host, which checks the manifest
+  and the grant again. `sdk/v0/view.js` is the module `kubiq/nsh` of a view. `ui/spaces/nsh.rs` mounts it, with the
   policy, the limits and the theme. `crates/kubiq/tests/spaces_nsh.rs` tests it in a window. The reduced NSH
   reference for authors and agents is `crates/kubiq-spaces/guide/reference/nsh.md`. The index of the full
   documentation is <https://nsh.dev/llms.txt>.
@@ -450,7 +451,8 @@ four tools of `kubiq-spaces` (`D339`):
 | No keychain, or it is locked | `secrets` fails and says so. A secret is kept nowhere else |
 | No browser on the machine | A page of an HTML surface is a picture that says so |
 | A build has no NSH, a view does not compile, or the user refused `ui:nsh` | `ui.nsh` throws. The program can open a form |
-| An NSH view fails when it starts, or goes over a limit | The surface shows a note, and the Console has the reason |
+| An NSH view fails when it starts, or its program stops | The view ends and its surface shows a note. The Console has the reason |
+| An NSH view sends too much | A call rejects. Other messages are lost, and the Console says so once |
 | The window gives no picture for an agent | The tool answers the reason, and what the user can do |
 | The code of an eval gives no answer in 10 s | The tool says so. What the code started can still run |
 | A function for agents fails, or gives no answer in time | The tool gives the error, or says so. What the function started can still run |

@@ -11,7 +11,9 @@ The Studio paths start with `kubiq/vendor/`. Keep the two tables in step.
 
 The patched copies are not workspace members. The tests and lints of the base do not run theirs.
 
-- `nsh-package/` and `nsh-updater/` are changed copies of crates.io NSH **0.11.1**. The last section
+- `nsh-platform-gpui/` is a changed copy of crates.io NSH **0.11.1**, the part that draws in GPUI. The last
+  section describes it.
+- `nsh-package/` and `nsh-updater/` are changed copies of crates.io NSH **0.11.1**. A section below
   describes them.
 - `quickjs-jit-sys/` is a changed copy of crates.io `quickjs-jit-sys` **0.15.3**, the QuickJS of NSH.
   A section below describes it.
@@ -110,3 +112,19 @@ other copies. `patches/nsh-package.patch` and `patches/nsh-updater.patch` have t
 
 When Studio moves to `ironrdp` 0.18 or later, delete the two copies, their patches and their `[patch]` lines.
 Then move the pin of `ed25519-dalek` in `crates/kubiq-spaces` to the final version.
+
+## nsh-platform-gpui
+
+A view of a space is code that the user does not have to trust (`D341`). Upstream trusts an embedded view with
+the window. The copy changes three things, each with `kubiq-vendor` in a comment:
+
+- `src/beyond.rs`: an overlay, such as a popover, stays inside the surface. Upstream places it in the whole
+  window, where it can cover or imitate Kubiq.
+- `src/events.rs`: the code of a view cannot take the keyboard of the window. A press on the surface or the Tab
+  key gives it.
+- `src/input.rs` and `src/chrome.rs`: no element of an embedded view closes, minimizes, moves or resizes the
+  window.
+
+The examples and the tests of the crate are not there. `patches/nsh-platform-gpui.patch` has the changes.
+`crates/kubiq/tests/spaces_nsh.rs` tests them in `a_view_stays_in_its_surface`. When you move to a new NSH, search
+it for new ways out: `defer_draw`, `window.focus`, and each call of a window control.

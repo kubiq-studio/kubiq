@@ -167,10 +167,12 @@ pub enum Ask {
         page: String,
         data: String,
     },
-    /// Compile the view `file` of an NSH surface and give it to the interface.
+    /// May this NSH surface open? The worker asks before it compiles the view.
+    NshMay { surface: String },
+    /// Give the view of an NSH surface to the interface. `modules` is JSON, and the first is the view.
     NshOpen {
         surface: String,
-        file: String,
+        modules: String,
         data: String,
     },
 }
@@ -484,9 +486,10 @@ impl ToHost {
             }) => Out::new(13).text(surface).text(page).text(data),
             ToHost::Ask(Ask::NshOpen {
                 surface,
-                file,
+                modules,
                 data,
-            }) => Out::new(19).text(surface).text(file).text(data),
+            }) => Out::new(19).text(surface).text(modules).text(data),
+            ToHost::Ask(Ask::NshMay { surface }) => Out::new(20).text(surface),
             ToHost::Entry { ok, reason } => Out::new(14).u8(*ok as u8).text(reason),
             ToHost::Fatal { reason } => Out::new(15).text(reason),
             ToHost::Inspected { seq, text } => Out::new(16).u64(*seq).text(text),
@@ -545,9 +548,10 @@ impl ToHost {
             12 => ToHost::Ask(Ask::Load { name: r.text()? }),
             19 => ToHost::Ask(Ask::NshOpen {
                 surface: r.text()?,
-                file: r.text()?,
+                modules: r.text()?,
                 data: r.text()?,
             }),
+            20 => ToHost::Ask(Ask::NshMay { surface: r.text()? }),
             13 => ToHost::Ask(Ask::HtmlOpen {
                 surface: r.text()?,
                 page: r.text()?,

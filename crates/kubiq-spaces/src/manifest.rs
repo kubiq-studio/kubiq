@@ -20,8 +20,8 @@ pub struct Manifest {
     pub libs: BTreeMap<String, Lib>,
     #[serde(default)]
     pub web: Web,
-    /// Since API 0.7.
-    #[serde(default)]
+    /// Since API 0.7. An interface before 0.7 refuses a key that it does not know.
+    #[serde(default, skip_serializing_if = "Ui::is_none")]
     pub ui: Ui,
     #[serde(default)]
     pub permissions: Permissions,
@@ -143,6 +143,12 @@ pub struct Web {
 pub struct Ui {
     /// A view in TSX may run inside Kubiq (`ui.nsh`).
     pub nsh: bool,
+}
+
+impl Ui {
+    fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]

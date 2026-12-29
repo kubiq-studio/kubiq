@@ -360,11 +360,21 @@ https://nsh.dev/docs/canvas
 | Modules of a view, compiled code | 256, 4 MiB |
 | One message, `data` | 4 MiB |
 | Messages from the view | 400 a second, with bursts of 800 |
+| Data from the view | 8 MiB a second, with bursts of 16 MiB |
+| Lines of the console | 100 a second, with bursts of 200, 8 KiB each |
 | Calls that wait | 256 |
 | Heap, nodes | 128 MiB, 20 000 |
 | Load, one call into the view | 5 s, 1 s |
 
-A message over a limit fails. See [limits.md](limits.md).
+A `space.call` over a limit rejects. A `space.emit` or a line of the console over a limit is lost, and the
+console says so once. See [limits.md](limits.md).
+
+## The view stays in its surface
+
+* An overlay, such as a `Popover` or a `Menu`, stands inside the surface. Give the panel enough room.
+* `focus()` and `autoFocus` mark a field, and the keys go to the view only after the user clicks in it.
+* `desktop={{ windowControl }}` and `windowDrag` do nothing.
+* When the program stops, its views stop too.
 
 ## Test and look
 

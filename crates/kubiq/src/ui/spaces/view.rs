@@ -794,6 +794,9 @@ impl SpaceView {
             Event::Inspect { value, .. } => self.inspected = Some(value),
             Event::Crashed { reason, .. } => {
                 self.dialogs.clear();
+                for view in self.views.values_mut() {
+                    view.end("The program of the space stopped.", cx);
+                }
                 // A new version that never loaded leaves the last good interface on screen.
                 match self.reloading {
                     true => self.load_error = Some(reason),
@@ -1013,9 +1016,12 @@ impl SpaceView {
     }
 
     /// Tell the host that nobody looks at the space any more.
-    pub fn close(&mut self) {
+    pub fn close(&mut self, cx: &mut App) {
         for (_, page) in self.pages.drain() {
             page.close();
+        }
+        for (_, view) in self.views.drain() {
+            view.close(cx);
         }
         (self.send)(Request::Close {
             instance: self.instance,

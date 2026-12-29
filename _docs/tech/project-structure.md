@@ -544,7 +544,7 @@ build names exactly one of the two, and the crate root refuses both or neither (
 
 The feature `nsh` on `kubiq`, `kubiq-app`, `kubiq-host` and `kubiq-spaces` adds the views of `ui.nsh` (`D341`).
 It implies `gpui-fast`. `kubiq` names `nsh-platform-gpui` in `ui/spaces/nsh.rs` only, and `kubiq-spaces` names
-the compiler, which has no GPUI. All NSH crates are `=0.11.1`. `vendor/` has three of them, changed
+the compiler, which has no GPUI. All NSH crates are `=0.11.1`. `vendor/` has four of them, changed
 (`vendor/README.md`).
 
 ## Where a new file goes

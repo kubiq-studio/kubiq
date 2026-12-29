@@ -101,7 +101,7 @@ impl Hub {
     ) -> Self {
         cx.on_release(|hub, cx| {
             for (_, view) in std::mem::take(&mut hub.open) {
-                view.update(cx, |view, _| view.close());
+                view.update(cx, |view, cx| view.close(cx));
             }
         })
         .detach();
@@ -297,7 +297,7 @@ impl Hub {
         };
         let (_, view) = self.open.remove(at);
         self.behind.remove(&instance);
-        view.update(cx, |v, _| v.close());
+        view.update(cx, |v, cx| v.close(cx));
         if self.active == Some(instance) {
             self.active = self
                 .open

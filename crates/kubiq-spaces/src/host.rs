@@ -481,10 +481,32 @@ fn route(common: &Arc<Common>, table: &Table, request: Request) {
                 .calls
                 .fail(*ask, "The space is busy: too many requests wait.");
         }
+        if let Request::Nsh {
+            surface,
+            said: crate::nsh::Said::Call { call, .. },
+            ..
+        } = request
+        {
+            let why = "The space is busy: too many requests wait.";
+            let _ = common.events.send(no_answer(instance, surface, call, why));
+        }
         return;
     }
     handle.queued.fetch_add(1, Ordering::Relaxed);
     let _ = handle.inbox.send(Msg::Ui(request));
+}
+
+/// The answer to a call of an NSH view that no program takes. Without it the call waits for ever.
+fn no_answer(instance: InstanceId, surface: String, call: u64, why: &str) -> Event {
+    Event::NshTold {
+        instance,
+        surface,
+        told: crate::nsh::Told::Answer {
+            call,
+            ok: false,
+            data: why.into(),
+        },
+    }
 }
 
 /// The state in a data folder. All that run from one source at the same time hold the same one, also
@@ -696,6 +718,13 @@ impl Instance {
         let waited = self.awaiting.take().is_some();
         // One that a person has to start again stays as it is until then.
         if let Some(slot) = &self.current {
+            // An NSH view runs in the interface, so it ends here too.
+            for surface in slot.remote.views() {
+                self.emit(Event::SurfaceClosed {
+                    instance: self.id,
+                    surface,
+                });
+            }
             self.retire(slot);
         }
         let ran = self.current.take().is_some() || waited || !self.crashed || !old.enabled;
@@ -1227,10 +1256,19 @@ impl Instance {
             Request::Close { .. } => return false,
             Request::Rules => self.rules_changed(),
             Request::Nsh { surface, said, .. } => {
+                let open = match &said {
+                    crate::nsh::Said::Call { call, .. } => Some(*call),
+                    _ => None,
+                };
                 let mut payload = serde_json::to_value(said).unwrap_or_default();
-                payload["surface"] = surface.into();
-                if let Some(slot) = &mut self.current {
-                    slot.remote.deliver("nsh", &payload);
+                payload["surface"] = surface.clone().into();
+                match &mut self.current {
+                    Some(slot) => slot.remote.deliver("nsh", &payload),
+                    None => {
+                        if let Some(call) = open {
+                            self.emit(no_answer(self.id, surface, call, "The space does not run."));
+                        }
+                    }
                 }
             }
             Request::Open { .. } | Request::HtmlSize { .. } | Request::HtmlInput { .. } => {}

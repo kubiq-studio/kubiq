@@ -16,6 +16,7 @@ use kubiq_spaces::bundle::Bundle;
 use kubiq_spaces::manifest::Manifest;
 use kubiq_spaces::nsh::{Said, Told, build};
 use kubiq_spaces::proto::{Event, Layout, Request};
+use kubiq_spaces::runtime::loader;
 use serde_json::{Value, json};
 
 struct Fixture {
@@ -74,7 +75,9 @@ impl Fixture {
         let bundle = Bundle::open(Path::new(dir.path())).unwrap();
         let manifest = Manifest::parse(toml).unwrap();
         let line = api::lines().last().unwrap();
-        let modules = build(&bundle, &manifest, line, "ui/App.tsx").unwrap();
+        let lead = |base: &str, spec: &str| loader::resolve(&bundle, &manifest, line, base, spec);
+        let read = |name: &str| loader::read(&bundle, &manifest, name);
+        let modules = build("ui/App.tsx", lead, read).unwrap();
         self.take(
             Event::Nsh {
                 instance: 1,
@@ -137,8 +140,9 @@ impl Fixture {
             }
             assert!(
                 Instant::now() < end,
-                "nothing came: {:?}",
-                self.heard.borrow()
+                "nothing came: {:?} {:?}",
+                self.heard.borrow(),
+                self.lines(cx)
             );
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -238,6 +242,10 @@ fn views_in_a_window(cx: &mut TestAppContext) {
     a_view_reaches_nothing(cx);
     a_view_that_never_ends_stops_and_the_window_goes_on(cx);
     a_view_that_floods_loses_messages(cx);
+    a_view_that_sends_much_data_loses_it(cx);
+    a_message_of_any_shape_is_no_fault(cx);
+    a_view_ends_with_its_program(cx);
+    a_view_stays_in_its_surface(cx);
     the_views_of_the_guide_and_the_template_run(cx);
     the_components_that_the_guide_names_draw(cx);
 }
@@ -375,6 +383,126 @@ space.emit("again", 1);
         cx,
     );
     assert_eq!(f.event("again", cx), 1);
+}
+
+fn a_view_that_sends_much_data_loses_it(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.view(
+        r#"
+import { host, mount, View } from "nsh";
+import { space } from "kubiq/nsh";
+mount(() => <View />);
+const mega = "x".repeat(1 << 20);
+for (let i = 0; i < 60; i++) space.emit("n", mega);
+host.post("line", { level: "info", text: "y".repeat(100000) });
+setTimeout(() => space.emit("end", 1), 1500);
+"#,
+        cx,
+    );
+    f.event("end", cx);
+    let sent = f.heard.borrow().len();
+    assert!(sent < 60, "{sent}");
+    let lines = f.lines(cx);
+    assert!(lines.iter().all(|l| l.len() <= 8 << 10));
+    let lost = lines.iter().filter(|l| l.contains("messages are lost"));
+    assert_eq!(lost.count(), 1, "one line says it");
+}
+
+/// A view can speak to the interface without `kubiq/nsh`, and send any JSON.
+fn a_message_of_any_shape_is_no_fault(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.view(
+        r#"
+import { host, mount, View } from "nsh";
+import { space } from "kubiq/nsh";
+mount(() => <View />);
+for (const v of [1, "x", [1], null, true, {}, { args: 1, name: 2 }]) {
+  host.post("emit", v); host.post("line", v);
+  host.call("call", v).catch(() => {});
+}
+space.emit("end", 1);
+"#,
+        cx,
+    );
+    f.event("end", cx);
+}
+
+fn a_view_ends_with_its_program(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.view(
+        r#"
+import { mount, View } from "nsh";
+import { space } from "kubiq/nsh";
+mount(() => <View />);
+setInterval(() => space.emit("tick", 1), 10);
+"#,
+        cx,
+    );
+    f.event("tick", cx);
+    let (instance, reason) = (1, "gone".to_string());
+    f.take(Event::Crashed { instance, reason }, cx);
+    let wait = |cx: &mut TestAppContext| {
+        std::thread::sleep(Duration::from_millis(200));
+        cx.run_until_parked();
+        f.heard.borrow().len()
+    };
+    let before = wait(cx);
+    assert_eq!(wait(cx), before);
+}
+
+/// The view takes no keys that the user gives to another place, draws nothing beside its surface, and
+/// has no control of the window.
+fn a_view_stays_in_its_surface(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    let elsewhere = cx
+        .update_window(f.window.into(), |_, window, cx| {
+            let handle = cx.focus_handle();
+            window.focus(&handle, cx);
+            handle
+        })
+        .unwrap();
+    f.view(
+        r#"
+import { mount, Text, View } from "nsh";
+import { Input, Popover } from "nsh/base";
+import { space } from "kubiq/nsh";
+let field: any;
+mount(() => (
+  <View class="size-full" onPress={() => space.emit("under", 1)}>
+    <Input ref={(n) => { field = n; }} value="" onFocus={() => space.emit("focus", 1)} />
+    <Popover open trigger={<Text>open</Text>}>
+      <View desktop={{ windowControl: "minimize" }} style={{ width: 300, height: 4000 }} onLayout={() => space.emit("popover", 1)}
+        onPress={() => space.emit("press", 1)} />
+    </Popover>
+  </View>
+));
+setTimeout(() => { field.focus(); space.emit("asked", 1); }, 100);
+"#,
+        cx,
+    );
+    f.event("popover", cx);
+    f.event("asked", cx);
+    f.event("focus", cx);
+    for _ in 0..20 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut window = gpui::VisualTestContext::from_window(f.window.into(), cx);
+    assert!(window.update(|w, _| elsewhere.is_focused(w)), "keys");
+    let presses = |cx: &mut TestAppContext| {
+        std::thread::sleep(Duration::from_millis(100));
+        cx.run_until_parked();
+        let heard = f.heard.borrow();
+        let press = |r: &&Request| format!("{r:?}").contains("\"press\"");
+        heard.iter().filter(press).count()
+    };
+    // The popover is higher than the window. It takes a press in the surface, as a view and not as a
+    // button of the window. It takes none on the bar of the space, which is over the surface.
+    for (y, want) in [(600., 1), (10., 1)] {
+        let mut window = gpui::VisualTestContext::from_window(f.window.into(), cx);
+        window.simulate_click(gpui::point(gpui::px(900.), gpui::px(y)), Default::default());
+        assert_eq!(presses(cx), want, "{y}");
+    }
 }
 
 /// A flood of messages does not fill the memory of the window.

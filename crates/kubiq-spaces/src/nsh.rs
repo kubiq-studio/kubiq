@@ -1,7 +1,7 @@
 //! An NSH surface (`ui.nsh`): a view in TSX that the interface draws with NSH, on GPUI Fast.
 //!
 //! The view has no power of its own. It speaks to the program of the space and to nothing else. The
-//! host compiles its files, so the interface reads no file, and the interface runs the result. A
+//! process of the space compiles its files, and the interface runs the result and reads no file. A
 //! build without the feature `nsh` has these types and no compiler, and `ui.nsh` throws [`NEEDS`].
 
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,17 @@ pub const NEEDS: &str =
 /// The modules of one view, and the bytes of their code after the compile.
 pub const MODULES_CAP: usize = 256;
 pub const CODE_CAP: usize = 4 << 20;
+
+/// Whether the host may give these modules to the interface. They come from the process of the space.
+#[cfg(feature = "engine")]
+pub fn within(modules: &[Module]) -> bool {
+    !modules.is_empty()
+        && modules.len() <= MODULES_CAP
+        && modules.iter().map(|m| m.code.len()).sum::<usize>() <= CODE_CAP
+        && modules
+            .iter()
+            .all(|m| m.name.len() <= crate::runtime::EVENT_NAME_CAP)
+}
 
 /// One compiled module of a view. Its imports name other modules by `name`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -54,10 +65,9 @@ pub enum Told {
 
 #[cfg(all(feature = "engine", not(feature = "nsh")))]
 pub fn build(
-    _: &crate::bundle::Bundle,
-    _: &crate::manifest::Manifest,
-    _: &crate::api::Line,
     _: &str,
+    _: impl Fn(&str, &str) -> Result<String, String>,
+    _: impl Fn(&str) -> Result<String, String>,
 ) -> Result<Vec<Module>, String> {
     Err(NEEDS.into())
 }
@@ -73,9 +83,6 @@ mod compile {
     use nsh_core::element::description::SetDescription;
 
     use super::{BRIDGE, CODE_CAP, MODULES_CAP, Module};
-    use crate::api::Line;
-    use crate::bundle::Bundle;
-    use crate::manifest::Manifest;
     use crate::runtime::{loader, transpile};
 
     /// The components of `nsh/base`, which the compiler checks the names against.
@@ -86,9 +93,7 @@ mod compile {
 
     /// Where an import of a view leads. `None` is a module that NSH or the interface has.
     fn resolve(
-        bundle: &Bundle,
-        manifest: &Manifest,
-        line: &Line,
+        lead: &impl Fn(&str, &str) -> Result<String, String>,
         from: &str,
         spec: &str,
     ) -> Result<Option<String>, String> {
@@ -100,32 +105,32 @@ mod compile {
                 "Cannot import `{spec}` in a view. A view speaks to the program of the space with `{BRIDGE}`."
             ));
         }
-        loader::resolve(bundle, manifest, line, from, spec).map(Some)
+        lead(from, spec).map(Some)
     }
 
     /// Compile the view at `file` and each file of the space that it imports. The first module is
-    /// the view.
+    /// the view. `lead` says where an import leads from a file, and `read` gives a source: the host
+    /// has the files. The compiler runs in the process of the space, because a source that nests
+    /// deeply overflows its stack, and that ends a process.
     pub fn build(
-        bundle: &Bundle,
-        manifest: &Manifest,
-        line: &Line,
         file: &str,
+        lead: impl Fn(&str, &str) -> Result<String, String>,
+        read: impl Fn(&str) -> Result<String, String>,
     ) -> Result<Vec<Module>, String> {
-        let entry = loader::resolve(bundle, manifest, line, "", file)?;
+        let entry = lead("", file)?;
         let mut seen = BTreeSet::from([entry.clone()]);
         let mut todo = vec![entry];
         let (mut out, mut size) = (Vec::new(), 0);
         while let Some(name) = todo.pop() {
-            let source = loader::read(bundle, manifest, &name)?;
+            let source = read(&name)?;
             let code = match name.rsplit('.').next() {
                 Some("tsx" | "jsx" | "ts") => nsh_bundler::compile_module(&name, &source, sets())
                     .map_err(|e| format!("{name}: {e}"))?,
                 // A library as it is, and JSON as a module.
                 _ => loader::build(&name, source)?.code,
             };
-            let (code, imports) = transpile::relink(&name, &code, |spec| {
-                resolve(bundle, manifest, line, &name, spec)
-            })?;
+            let (code, imports) =
+                transpile::relink(&name, &code, |spec| resolve(&lead, &name, spec))?;
             for import in imports {
                 if seen.insert(import.clone()) {
                     todo.push(import);
