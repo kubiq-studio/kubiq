@@ -1315,7 +1315,7 @@ string the window mints and owns, and `None` means the project's active browser 
 `Open` works in a window with no browser tab yet; every other command with no tab answers
 `Err("no browser tab")`.
 
-**A command of a space carries `SpaceReach`** (`D323`): `name`, the `tabs` that the space can use and the
+**A command of a space carries `SpaceReach`** (`D323`): the `tabs` that the space can use and the
 allowed `sites`. It goes only to the window of the space. The window compares the origin of the page with
 `sites` in the script that acts. It answers `needs_site`, with the origin, for a site that is not allowed,
 and `needs_tab` when no tab is left. Each of them means that nothing happened. The host then asks the user and
@@ -3784,7 +3784,8 @@ address.
 
 `PickWhat::SignIn` has `origin` and `url`. After a yes, the window opens `url` in the browser of the system and
 then answers. Two other parts of the message set carry API 0.6 of spaces. `Event::OpenFile` (host → UI:
-`instance`, `path` in the project, `line?`) opens a file in the editor. `Layout::docks` has the panels of
+`instance`, `path` in the project, `line?`) opens a file in the editor. `Event::OpenLink` (host → UI: `instance`,
+`url`) opens a web page in the browser that the user selects (`D346`). `Layout::docks` has the panels of
 `layout.dock` (`DockedPanel`: `side`, `panel`, `raise`).
 
 Three messages carry an NSH view (`D341`). `Event::Nsh` (`instance`, `surface`, `modules`, `data`) has the

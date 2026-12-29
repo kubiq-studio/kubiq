@@ -3,6 +3,17 @@
 One section for each version, the newest first. `docs/api-versioning.md` says which number goes up.
 A section names each thing that changed or went away, with the before and the after.
 
+## 0.9.0
+
+Links to web pages.
+
+- **Links.** `links.open(url)` opens a web page in an action of the user. Kubiq shows the address, and the user
+  selects the browser of the system or the one of Kubiq. No permission is necessary.
+- **Texts and pages.** A click on an `http` or `https` link in the Markdown of a `Text`, or on an `<a>` in an HTML
+  page, does the same. Before, it did nothing. This holds for each version.
+
+No name changed and nothing went away, so a space moves from 0.8 with one edit: `api = "0.9"`.
+
 ## 0.8.0
 
 The look of Kubiq in NSH views.

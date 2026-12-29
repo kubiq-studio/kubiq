@@ -279,12 +279,17 @@
     return null;
   };
 
-  // A click on a link to a file of the project (`editor.link`). The host opens the file.
+  // A click on a link to a file of the project (`editor.link`) or to a web page. The host opens the
+  // file, and Kubiq opens the page in the browser that the user selects.
   document.addEventListener("click", (e) => {
-    const link = e.isTrusted && e.button === 0 && e.target instanceof Element && e.target.closest("a[href^='kubiq://./files/']");
+    const link = e.isTrusted && !e.defaultPrevented && e.button === 0 && e.target instanceof Element && e.target.closest("a[href]");
     if (!link) return;
+    const file = link.getAttribute("href").startsWith("kubiq://./files/");
+    // A page of the space itself has the origin of this one, and it opens here.
+    const web = /^https?:$/.test(link.protocol) && link.origin !== location.origin;
+    if (!file && !web) return;
     e.preventDefault();
-    push({ k: "emit", name: "kubiq:open", data: link.getAttribute("href") }, true);
+    push({ k: "emit", name: "kubiq:open", data: file ? link.getAttribute("href") : link.href }, true);
   });
 
   // ── the interface ─────────────────────────────────────────────────────────

@@ -7928,6 +7928,24 @@ was one more place to look for an agent.
 **Cost:** the system project has no other view, so the explorer cannot say before the first click whether an
 agent of an earlier run comes back.
 
+### D346 — A link of a space opens where the user selects, and a tab does not name the space
+
+This changes the mark of `D323`.
+
+- **A press on a web link of a space opens it** through the dialog of each other link of Kubiq: the browser of the
+  system or the one of Kubiq. Before, such a link did nothing, and only the tool `browser_open` opened a page.
+- **No permission is necessary.** The space gets nothing back, and nothing opens without a press of the user. The
+  dialog shows the address. The answer can hold for one hour.
+- **The script cannot select the browser.** The dialog is what shows the address, so nothing goes around it.
+- **The bar of a browser tab has no `In use: Space …` mark**, also not after a command of `kubiq-browser`. The
+  sites that the user allowed, and the check in the page (`D323`), do not change.
+
+**Why:** a link is the usual way out of a dashboard, and a user reads most pages in the browser of the system. The
+mark stood on a page that the user opened and said nothing that helps.
+
+**Cost:** an address can carry data of the space to its site, after a press. In the hour of a kept answer no dialog
+shows the address. A user does not see any more which tab a space drives.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

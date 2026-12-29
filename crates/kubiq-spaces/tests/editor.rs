@@ -1,4 +1,4 @@
-//! Links to files of the project, from a script and from a page.
+//! Links to files of the project and to web pages, from a script and from a page.
 
 mod common;
 
@@ -98,7 +98,7 @@ fn a_page_opens_a_file_and_the_script_does_not_hear_it() {
         });
     };
     click(&h, "kubiq://./files/../secret");
-    h.line("names no file of the project");
+    h.line("names no web address and no file of the project");
     click(&h, "kubiq://./files/src/a.ts#L3");
     assert_eq!(opened(&mut h), ("src/a.ts".into(), Some(3)));
     // A script of the page can send as many as it wants. One in a second counts.
@@ -112,4 +112,49 @@ fn a_page_opens_a_file_and_the_script_does_not_hear_it() {
         .filter(|e| matches!(e, Event::OpenFile { .. }));
     assert_eq!(files.count(), 1);
     assert!(!h.dump().contains("the script heard it"));
+}
+
+#[test]
+fn a_web_page_opens_only_in_an_action_of_the_user() {
+    let script = r##"
+import { commands, links, ui } from "kubiq";
+ui.html("page", "web/index.html");
+const go = (id: string, url: any) => commands.add({ id, title: id, run: () => {
+  try { links.open(url); } catch (e: any) { console.log(`${id}: ${e.message}`); }
+} });
+go("good", "https://a.com/x?y=1");
+go("bad", "file:///etc/passwd");
+go("name", "https://a.com@b.com");
+try { links.open("https://a.com/early"); } catch (e: any) { console.log("early:", e.message); }
+"##;
+    let toml = manifest("").replace("api = \"0.1\"", "api = \"0.9\"");
+    let dir = space(&[
+        ("space.toml", &toml),
+        ("src/main.ts", script),
+        ("web/index.html", "<h1>page</h1>"),
+    ]);
+    let mut h = Harness::new(Policy::AllowAll);
+    h.run(1, dir.path());
+    assert!(h.dump().contains("early: links.open works only in the"));
+    command(&h, "bad");
+    h.line("bad: links.open takes a full http or https address");
+    command(&h, "name");
+    h.line("name: links.open takes a full http or https address");
+    let went = |h: &mut Harness| match h.wait(|e| matches!(e, Event::OpenLink { .. })) {
+        Event::OpenLink { url, .. } => url,
+        _ => unreachable!(),
+    };
+    command(&h, "good");
+    assert_eq!(went(&mut h), "https://a.com/x?y=1");
+    // A page sends the address of the link, and the host checks it again.
+    for link in ["javascript:alert(1)", "https://b.com/"] {
+        h.html.from_page(HtmlMessage::Emit {
+            instance: 1,
+            surface: "page".into(),
+            name: "kubiq:open".into(),
+            data: json!(link),
+        });
+    }
+    h.line("names no web address and no file");
+    assert_eq!(went(&mut h), "https://b.com/");
 }

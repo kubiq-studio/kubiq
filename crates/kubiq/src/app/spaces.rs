@@ -27,7 +27,7 @@ use crate::ui::spaces::docks::Docked;
 use crate::ui::spaces::hub::Hub;
 use crate::ui::spaces::setup::Probe;
 use crate::ui::spaces::shell::Shell;
-use crate::ui::spaces::view::OpenFile;
+use crate::ui::spaces::view::{OpenFile, OpenLink};
 
 /// What one window holds of spaces. Empty until the window first needs them.
 #[derive(Default)]
@@ -103,10 +103,23 @@ impl AppState {
             });
             done.unwrap_or(true)
         });
+        let app = cx.weak_entity();
+        let links: OpenLink = Rc::new(move |url, cx| {
+            let done = app.update(cx, |app, cx| {
+                // The dialog of the user stays.
+                let free = app.workbench.file_dialog.is_none();
+                if free {
+                    app.open_web_link(url, cx);
+                }
+                free
+            });
+            done.unwrap_or(true)
+        });
         let hub = cx.new(|cx| Hub::connected(send, rx, window, cx));
         hub.update(cx, |hub, _| {
             hub.probe = Some(probe);
             hub.files = Some(files);
+            hub.links = Some(links);
         });
         self.spaces.events = Some(tx);
         self.spaces.hub = Some(hub.clone());

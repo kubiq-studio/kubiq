@@ -104,8 +104,6 @@ pub enum BrowserCmd {
 /// makes this check itself, in the same step, so a page that moved is never touched.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpaceReach {
-    /// The name of the space, for the bar of the tab.
-    pub name: String,
     /// The tabs that the space opened or the user selected, the last one at the end. They can be in
     /// any project of the window. A command that names no tab means the last one that is there.
     pub tabs: Vec<String>,

@@ -17,7 +17,7 @@ use kubiq_spaces::scopes::Effective;
 use kubiq_spaces::work::{Progress, WorkOp, WorkReply};
 
 use crate::ui::spaces::setup::Probe;
-use crate::ui::spaces::view::{OpenFile, Phase, Send, SpaceView};
+use crate::ui::spaces::view::{OpenFile, OpenLink, Phase, Send, SpaceView};
 
 /// The time between two batches of events. The window draws at most once for each batch, whatever a
 /// script sends.
@@ -65,6 +65,8 @@ pub struct Hub {
     pub probe: Option<Probe>,
     /// Opens a file of a project in the editor of the window.
     pub files: Option<OpenFile>,
+    /// Opens a web address in the browser that the user selects.
+    pub links: Option<OpenLink>,
 }
 
 impl Hub {
@@ -89,6 +91,7 @@ impl Hub {
             dark: None,
             probe: None,
             files: None,
+            links: None,
         }
     }
 
@@ -211,10 +214,12 @@ impl Hub {
         self.next += 1;
         let send = self.send.clone();
         let (probe, files) = (self.probe.clone(), self.files.clone());
+        let links = self.links.clone();
         let view = cx.new(|cx| {
             let mut view = SpaceView::new(instance, path.clone(), project, send, window, cx);
             view.probe = probe;
             view.files = files;
+            view.links = links;
             view
         });
         self.open.push((instance, view.clone()));

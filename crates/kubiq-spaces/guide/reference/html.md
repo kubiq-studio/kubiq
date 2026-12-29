@@ -100,6 +100,8 @@ script answers with the current state, as above.
 * The network needs `[web]` in the manifest, and the user agrees. Prefer to fetch in the script and send
   the data to the page.
 * No new window, no download, no dialog.
+* A click of the user on `<a href="https://…">` opens the page in the browser that the user selects, one in a
+  second at most. The page of the space stays.
 * A click of the user on `<a href="kubiq://./files/…">` opens a file of the project in the editor, one in a
   second at most. Make the address with `editor.link` in the script and send it to the page
   ([kubiq.md](kubiq.md#files-in-the-editor)).

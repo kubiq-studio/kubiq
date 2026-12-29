@@ -58,6 +58,9 @@ pub struct Mirror {
     /// The files that the space opened in the editor, as `src/a.ts` or `src/a.ts:12`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// The web addresses that the space opened for the user.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<String>,
     /// What the space has for agents now.
     #[serde(skip_serializing_if = "Channel::is_empty")]
     pub channel: Channel,
@@ -326,6 +329,7 @@ impl Mirror {
                 let at = line.map(|n| format!(":{n}")).unwrap_or_default();
                 keep(&mut self.files, format!("{path}{at}"));
             }
+            Event::OpenLink { url, .. } => keep(&mut self.links, url.clone()),
             Event::Channel { channel, .. } => self.channel = channel.clone(),
             Event::Emitted { event, data, .. } => {
                 let (event, data) = (event.clone(), data.clone());

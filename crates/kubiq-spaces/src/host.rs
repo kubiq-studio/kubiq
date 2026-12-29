@@ -1482,24 +1482,34 @@ impl Instance {
         true
     }
 
-    /// A click on a link to a file (`page.js`). A script of the page can send it too, so there is one
-    /// in a second at most.
+    /// A click on a link to a file or to a web page (`page.js`). A script of the page can send it too,
+    /// so there is one in a second at most.
     fn page_link(&mut self, link: &str) {
-        let Some((path, line)) = crate::editor::parse(link) else {
-            return self.say(
-                Level::Warn,
-                "A link of a page names no file of the project. Make it with `editor.link`.",
-            );
+        let instance = self.id;
+        let event = match crate::editor::parse(link) {
+            Some((path, line)) => Event::OpenFile {
+                instance,
+                path,
+                line,
+            },
+            None => match crate::links::clean(link) {
+                Some(url) => Event::OpenLink {
+                    instance,
+                    url: url.into(),
+                },
+                None => {
+                    return self.say(
+                        Level::Warn,
+                        "A link of a page names no web address and no file of the project. Make the link to a file with `editor.link`.",
+                    );
+                }
+            },
         };
         if self.link_at.is_some_and(|at| at.elapsed() < LINK_EVERY) {
             return;
         }
         self.link_at = Some(Instant::now());
-        self.emit(Event::OpenFile {
-            instance: self.id,
-            path,
-            line,
-        });
+        self.emit(event);
     }
 
     /// The next moment the loop has something to do without a message.

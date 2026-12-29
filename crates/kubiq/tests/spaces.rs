@@ -13,7 +13,7 @@ use gpui::{AppContext as _, Entity, TestAppContext, Window, WindowHandle};
 use gpui_component::Root;
 use kubiq::app::{AppState, BusHub};
 use kubiq::state::new_agent::{NewAgentTab, OpenList};
-use kubiq::state::{PanelKind, RailMode, WindowRegistry};
+use kubiq::state::{FileDialog, PanelKind, RailMode, UrlTarget, WindowRegistry};
 use kubiq::ui::spaces::code::Code;
 use kubiq::ui::spaces::dev::Tool;
 use kubiq::ui::spaces::library::opens;
@@ -1605,6 +1605,48 @@ fn a_space_opens_a_file_of_its_project(cx: &mut TestAppContext) {
     f.engine(event, cx);
     assert_eq!(f.rail_mode(cx), RailMode::IDE);
     assert_eq!(edited(&f, cx).as_deref(), Some("src/main.rs"));
+}
+
+/// Kubiq shows the address of a link, and the user selects the browser. A dialog that is open stays.
+#[gpui::test]
+fn a_link_of_a_space_opens_in_the_browser_that_the_user_selects(cx: &mut TestAppContext) {
+    let f = Fixture::open(cx);
+    f.mode(RailMode::SPACES, cx);
+    let instance = a_board(&f, f.front, cx);
+    let link = |url: &str| Event::OpenLink {
+        instance,
+        url: url.into(),
+    };
+    let asked = |cx: &mut TestAppContext| {
+        f.state.read_with(cx, |app, _| match &app.workbench.file_dialog {
+            Some(FileDialog::OpenUrl { url, .. }) => Some(url.clone()),
+            _ => None,
+        })
+    };
+    f.engine(link("https://a.com/1"), cx);
+    assert_eq!(asked(cx).as_deref(), Some("https://a.com/1"));
+    f.engine(link("https://a.com/2"), cx);
+    assert_eq!(asked(cx).as_deref(), Some("https://a.com/1"));
+    assert_eq!(cx.opened_url(), None);
+    f.act(cx, |app, _, cx| app.answer_open_url(UrlTarget::System, cx));
+    assert_eq!(cx.opened_url().as_deref(), Some("https://a.com/1"));
+    assert_eq!(asked(cx), None);
+
+    // A click on a link in a text of the space goes the same way. Another scheme does nothing.
+    let space = f.state.read_with(cx, |app, cx| {
+        app.spaces.hub().unwrap().read(cx).front().unwrap().clone()
+    });
+    for url in ["javascript:alert(1)", "https://me@a.com", "https://a.com/3"] {
+        space.update(cx, |space, cx| space.follow(url, cx));
+        cx.run_until_parked();
+        let shown = url.ends_with('3').then_some(url);
+        assert_eq!(asked(cx).as_deref(), shown, "{url}");
+    }
+    f.act(cx, |app, _, cx| app.answer_open_url(UrlTarget::Kubiq, cx));
+    f.state.read_with(cx, |app, cx| {
+        let tabs = &app.open_project(cx).unwrap().browser.tabs;
+        assert!(tabs.iter().any(|tab| tab.url == "https://a.com/3"));
+    });
 }
 
 /// The browser of the system opens with the yes of the user, and not before it.

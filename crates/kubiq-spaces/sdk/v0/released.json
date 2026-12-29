@@ -1,5 +1,5 @@
 {
- "version": "0.8.0",
+ "version": "0.9.0",
  "surface": {
   "globals": {
    "TextDecoder": {
@@ -1343,6 +1343,15 @@
       "type": "(panel: string, patch: Partial<Panel>) => void"
      }
     }
+   },
+   "links": {
+    "kind": "const",
+    "members": {
+     "open": {
+      "type": "(url: string) => void"
+     }
+    },
+    "since": "0.9"
    },
    "oidc": {
     "kind": "const",

@@ -482,11 +482,6 @@ impl AppState {
                     tab.loading_since = None;
                     changed = true;
                 }
-                let driven = tab.driven_by.as_ref();
-                if driven.is_some_and(|(_, at)| now.duration_since(*at) >= space::DRIVEN) {
-                    tab.driven_by = None;
-                    changed = true;
-                }
             }
         }
         changed
