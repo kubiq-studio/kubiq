@@ -2336,6 +2336,29 @@ impl AppState {
         cx.notify();
     }
 
+    /// Open Settings on the form of a global definition, by its id. The form waits for the host's
+    /// list, because the window may not have it, and a list that arrives closes the form.
+    pub fn edit_definition(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.workbench.settings.definition_wanted = Some(id.to_string());
+        match self.workbench.settings.open {
+            true => self.bus.send(Message::ListAgentDefinitions),
+            false => self.toggle_settings(cx),
+        }
+        self.set_settings_nav(SettingsSection(crate::ext::ids::SETTINGS_APP_AGENTS), cx);
+    }
+
+    /// The list arrived: take out of it the definition that [`Self::edit_definition`] waits for.
+    pub(super) fn settle_definition_edit(&mut self) {
+        let settings = &mut self.workbench.settings;
+        let Some(id) = settings.definition_wanted.take().filter(|_| settings.open) else {
+            return;
+        };
+        settings.definition_found = settings.definitions.iter().find(|it| it.id == id).cloned();
+        if settings.definition_found.is_none() {
+            tracing::warn!("there is no agent definition \u{201c}{id}\u{201d}");
+        }
+    }
+
     pub fn close_definition_form(&mut self, cx: &mut Context<Self>) {
         self.workbench.settings.definition_form = None;
         cx.notify();

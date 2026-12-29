@@ -2428,18 +2428,15 @@ fn the_agents_entry_remembers_its_tab(cx: &mut TestAppContext) {
         assert_eq!(fixture.mode(cx), expected);
     }
 
-    // With one of the two hidden there are no tabs, and the entry opens the other.
+    // Teams has no switch of its own: it is there whenever Agents is (`D342`).
     fixture.gesture(cx, |state, _, cx| {
         state.toggle_mode(RailMode::TEAMS, cx);
-        assert_eq!(state.rail_tabs(RailMode::AGENTS, cx), [RailMode::AGENTS]);
-    });
-    fixture.switch_to(RailMode::IDE, cx);
-    open(cx);
-    assert_eq!(fixture.mode(cx), RailMode::AGENTS);
-    fixture.gesture(cx, |state, _, cx| {
-        state.toggle_mode(RailMode::AGENTS, cx);
         assert!(!state.on_rail(RailMode::AGENTS, cx));
-        state.toggle_mode(RailMode::TEAMS, cx);
+        state.toggle_mode(RailMode::AGENTS, cx);
         assert!(state.on_rail(RailMode::AGENTS, cx));
+        assert_eq!(
+            state.rail_tabs(RailMode::AGENTS, cx),
+            [RailMode::AGENTS, RailMode::TEAMS]
+        );
     });
 }

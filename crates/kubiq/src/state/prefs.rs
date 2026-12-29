@@ -595,7 +595,9 @@ impl Default for ViewPrefs {
 
 /// Read `ViewPrefs::modes`, dropping every entry keyed by a retired mode id: it described a
 /// different screen, and `decode_id` would otherwise collapse it onto its successor's key where the
-/// winner is arbitrary.
+/// winner is arbitrary. An arrangement of All Teams from before it had the agents explorer goes too
+/// (`D342`): that panel has no close, so a blob that does not name it is an old one, and to restore
+/// it would leave the explorer off screen.
 fn modes_without_retired<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<std::collections::HashMap<RailMode, ModeLayout>, D::Error> {
@@ -605,7 +607,16 @@ fn modes_without_retired<'de, D: serde::Deserializer<'de>>(
         .into_iter()
         .filter(|(key, _)| !crate::ext::rail::is_retired(key))
         .map(|(key, layout)| (RailMode(crate::ext::rail::decode_id(&key)), layout))
+        .filter(|(mode, layout)| *mode != RailMode::TEAMS_ALL || names_agents_explorer(layout))
         .collect())
+}
+
+fn names_agents_explorer(layout: &ModeLayout) -> bool {
+    let name = super::dock::PanelKind::AgentsExplorer.name();
+    layout
+        .layout
+        .as_ref()
+        .is_some_and(|blob| blob.to_string().contains(name))
 }
 
 /// Read a list of hidden modes without the retired ids. To hide a mode that is gone does not hide

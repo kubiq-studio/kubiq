@@ -13,25 +13,31 @@
 //! inside a mission carries a small chip there rather than being lifted out: one conversation is
 //! never listed as two different things, and that rule is the whole point of the section above it.
 //!
+//! **The Kubiq agent is on top**, in every project, because it works over all of them (`D342`). In the
+//! modes over the whole window the list has every open project, each under its own name, and no
+//! Missions section.
+//!
 //! One click reveals: an agent already in a column comes to the front of it, and a benched one
-//! opens a column of its own. A session's row folds it away; a mission's own chevron folds it to
+//! opens a column of its own. In **All Teams** it selects the card. A session's row folds it away; a mission's own chevron folds it to
 //! its roster, and clicking the rest of its row opens the mission panel instead.
 
 use std::collections::HashMap;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Rgba, StatefulInteractiveElement, Styled, div, px, relative,
+    AnyElement, App, Context, ElementId, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Rgba, StatefulInteractiveElement, Styled, div, px, relative,
 };
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, IconName, Sizable as _, Size};
 
+use kubiq_proto::ids::ProjectId;
+use kubiq_proto::messages::KUBIQ_DEFINITION;
 use kubiq_proto::mission::{MissionSnapshot, Phase};
 use kubiq_proto::work::{AgentId, WorkAgent, WorkSession};
 use kubiq_proto::workspace::WorkspaceBinding;
 
-use crate::app::AppState;
+use crate::app::{AppState, KubiqStatus};
 use crate::state::WindowRegistry;
 use crate::state::agents::{AgentsView, WorkspaceGroup, workspace_groups};
 use crate::state::work::WorkProjection;
@@ -43,78 +49,20 @@ use crate::ui::kit::{
     status_dot,
 };
 use crate::ui::mission::panel::{mission_hex, phase_colour};
+use crate::ui::project_face::project_face;
 
 pub fn render(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement {
     let mut rows: Vec<AnyElement> = Vec::new();
-    if let (Some(work), Some(agents)) = (app.work(cx), app.agents(cx)) {
-        rows.extend(missions_section(app, work, agents, cx));
-
-        // Which mission each agent belongs to, by its own active roster — built once here rather
-        // than searched per row, since every agent row asks. A chip rather than a second listing:
-        // the agent stays right where its session already puts it.
-        let chips = mission_chips(app, work, cx);
-
-        // A session nobody is working in is not drawn: the list is about agents, and a header
-        // with nothing under it says only that the session exists.
-        let live = agents.live_agents(work);
-        let drawn: Vec<(&WorkSession, Vec<&WorkAgent>)> = work
-            .sessions
-            .iter()
-            .filter_map(|session| {
-                let members: Vec<&WorkAgent> = live
-                    .iter()
-                    .copied()
-                    .filter(|agent| agent.session == session.id)
-                    .collect();
-                (!members.is_empty()).then_some((session, members))
-            })
-            .collect();
-        let sessions: Vec<&WorkSession> = drawn.iter().map(|(session, _)| *session).collect();
-        let (owner, main_branch) = workspace_context(app, cx);
-
-        // **A workspace heading over its sessions** once a linked workspace has agents (D254).
-        // The groups under it keep their own bar and take no further indent.
-        match workspace_groups(&sessions, owner.as_ref(), main_branch.as_deref()) {
-            None => {
-                for (session, members) in &drawn {
-                    rows.push(session_group(
-                        app, work, agents, session, members, &chips, cx,
-                    ));
-                }
+    if let Some(agents) = app.explorer_agents(cx) {
+        // The agent over every open project is above what belongs to one of them (`D342`).
+        rows.push(kubiq_row(app, agents, cx));
+        if app.workbench.rail_mode.spans_window() {
+            for project in app.teams_projects(cx) {
+                rows.extend(project_section(app, project, agents, cx));
             }
-            Some(groups) => {
-                for group in groups {
-                    let members_of = |session: &WorkSession| {
-                        drawn
-                            .iter()
-                            .find(|(held, _)| held.id == session.id)
-                            .map(|(_, members)| members)
-                    };
-                    let count: usize = group
-                        .sessions
-                        .iter()
-                        .filter_map(|session| members_of(session))
-                        .map(Vec::len)
-                        .sum();
-                    let title = group.binding.and_then(|binding| {
-                        let (WorkspaceBinding::Mission(task) | WorkspaceBinding::Task(task)) =
-                            binding;
-                        work.task(task).map(|task| task.title.clone())
-                    });
-                    let shut = agents.is_workspace_collapsed(&group.key);
-                    rows.push(workspace_heading(&group, title, count, shut, cx));
-                    if shut {
-                        continue;
-                    }
-                    for session in &group.sessions {
-                        if let Some(members) = members_of(session) {
-                            rows.push(session_group(
-                                app, work, agents, session, members, &chips, cx,
-                            ));
-                        }
-                    }
-                }
-            }
+        } else if let (Some(work), Some(project)) = (app.work(cx), app.project(cx)) {
+            rows.extend(missions_section(app, work, agents, cx));
+            rows.extend(session_rows(app, project, work, agents, "", cx));
         }
     }
 
@@ -156,15 +104,261 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement {
         )
 }
 
+/// The Kubiq agent: the row of any agent with its own badge while it runs, else a row that says where
+/// it is. A click shows it, brings it back or starts it.
+fn kubiq_row(app: &AppState, agents: &AgentsView, cx: &mut Context<AppState>) -> AnyElement {
+    let status = app.kubiq_status(cx);
+    if let KubiqStatus::Here(id) = status
+        && let Some(agent) = app.teams_agent(id, cx)
+    {
+        let benched = is_benched(app, agents, id);
+        // The badge takes the place of the identity, which would squeeze the title out. A title that
+        // is still the name of the agent needs no badge.
+        let mut label = app.agent_label(agent);
+        label.identity = Default::default();
+        let badge = (label.title != KUBIQ_DEFINITION)
+            .then(|| (KUBIQ_DEFINITION.to_string(), theme::accent()));
+        return agent_row(app, label, agent, benched, badge, cx);
+    }
+    let error = app.stats.kubiq.error.clone();
+    let (state, tip) = match status {
+        KubiqStatus::Elsewhere => ("in another window", "Go to the window that has it"),
+        KubiqStatus::Starting => ("starting", "The Kubiq agent starts"),
+        KubiqStatus::Stopped => ("stopped", "Restore the Kubiq agent"),
+        _ if error.is_some() => ("failed", ""),
+        _ => ("start", "Start the agent over every open project"),
+    };
+    let tone = match error {
+        Some(_) => theme::danger(),
+        None => theme::text_faint(),
+    };
+    let tip = error.unwrap_or_else(|| tip.to_string());
+    div()
+        .id("agents-kubiq")
+        .h(px(28.))
+        .pl_3()
+        .pr_3()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .cursor_pointer()
+        .hover(|this| this.bg(theme::hover()))
+        .child(
+            Icon::new(IconName::Bot)
+                .with_size(Size::XSmall)
+                .text_color(theme::text_muted()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .truncate()
+                .text_size(theme::font(theme::Family::Conversation, theme::Role::Body))
+                .text_color(theme::text_muted())
+                .child("Kubiq agent"),
+        )
+        .child(
+            mono(state, tone)
+                .text_size(theme::font(theme::Family::Conversation, theme::Role::Meta)),
+        )
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+        })
+        .on_click(cx.listener(|this, _, _, cx| this.wake_kubiq_agent(cx)))
+        .into_any_element()
+}
+
+/// Whether the list draws an agent as one that is not on screen. The canvas has every agent, so
+/// there is no bench beside it.
+fn is_benched(app: &AppState, agents: &AgentsView, id: AgentId) -> bool {
+    app.workbench.rail_mode.is_columns() && !agents.on_screen(id)
+}
+
+/// One project in the list of the window: its name, and its sessions under it. Nothing for a project
+/// with no agents.
+fn project_section(
+    app: &AppState,
+    project: ProjectId,
+    agents: &AgentsView,
+    cx: &mut Context<AppState>,
+) -> Vec<AnyElement> {
+    let Some(open) = app.held_project(project) else {
+        return Vec::new();
+    };
+    let count = listed(app, &open.work, agents, cx).len();
+    if count == 0 {
+        return Vec::new();
+    }
+    let key = project.to_string();
+    let shut = agents.is_workspace_collapsed(&key);
+    let mut rows = vec![project_heading(project, &key, count, shut, cx)];
+    if !shut {
+        rows.extend(session_rows(app, project, &open.work, agents, &key, cx));
+    }
+    rows
+}
+
+/// The heading of a project: a fold chevron, its colour, its name, and how many agents run there.
+fn project_heading(
+    project: ProjectId,
+    key: &str,
+    count: usize,
+    shut: bool,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let face = project_face(project, cx);
+    let tint = face.as_ref().map_or(theme::text_faint(), |face| face.tint);
+    let name = face.map_or_else(|| "Unnamed project".into(), |face| face.name);
+    let key = key.to_string();
+    div()
+        .id(eid("agents-project", project))
+        .h(px(28.))
+        .pl_1()
+        .pr_3()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1p5()
+        .cursor_pointer()
+        .hover(|this| this.bg(theme::hover()))
+        .child(
+            div()
+                .size(px(16.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new(if shut {
+                        IconName::ChevronRight
+                    } else {
+                        IconName::ChevronDown
+                    })
+                    .with_size(Size::XSmall)
+                    .text_color(theme::text_muted()),
+                ),
+        )
+        .child(status_dot(tint, theme::pane_bg()))
+        .child(elided(
+            eid("agents-project-name", project),
+            name,
+            theme::text_strong(),
+            theme::font(theme::Family::Conversation, theme::Role::Body),
+        ))
+        .child(
+            mono(format!("{count}"), theme::text_faint())
+                .text_size(theme::font(theme::Family::Conversation, theme::Role::Meta)),
+        )
+        .on_click(cx.listener(move |this, _, _, cx| this.toggle_agents_workspace(&key, cx)))
+        .into_any_element()
+}
+
+/// The agents of one project that the list draws under a session. The Kubiq agent has a row of its
+/// own.
+fn listed<'a>(
+    app: &AppState,
+    work: &'a WorkProjection,
+    agents: &AgentsView,
+    cx: &App,
+) -> Vec<&'a WorkAgent> {
+    let kubiq = app.kubiq_agent(cx);
+    let mut live = agents.live_agents(work);
+    live.retain(|agent| Some(agent.id) != kubiq);
+    live
+}
+
+/// The sessions of one project, under a heading for each workspace where it has several. `prefix`
+/// goes in front of the fold keys, because two projects can each have a workspace of one name.
+fn session_rows(
+    app: &AppState,
+    project: ProjectId,
+    work: &WorkProjection,
+    agents: &AgentsView,
+    prefix: &str,
+    cx: &mut Context<AppState>,
+) -> Vec<AnyElement> {
+    let mut rows = Vec::new();
+    // Which mission each agent belongs to, by its own active roster — built once here rather
+    // than searched per row, since every agent row asks. A chip rather than a second listing:
+    // the agent stays right where its session already puts it.
+    let chips = mission_chips(app, project, work);
+
+    // A session nobody is working in is not drawn: the list is about agents, and a header
+    // with nothing under it says only that the session exists.
+    let live = listed(app, work, agents, cx);
+    let drawn: Vec<(&WorkSession, Vec<&WorkAgent>)> = work
+        .sessions
+        .iter()
+        .filter_map(|session| {
+            let members: Vec<&WorkAgent> = live
+                .iter()
+                .copied()
+                .filter(|agent| agent.session == session.id)
+                .collect();
+            (!members.is_empty()).then_some((session, members))
+        })
+        .collect();
+    let sessions: Vec<&WorkSession> = drawn.iter().map(|(session, _)| *session).collect();
+    let (owner, main_branch) = workspace_context(app, project, cx);
+
+    // **A workspace heading over its sessions** once a linked workspace has agents (D254).
+    // The groups under it keep their own bar and take no further indent.
+    let Some(groups) = workspace_groups(&sessions, owner.as_ref(), main_branch.as_deref()) else {
+        for (session, members) in &drawn {
+            rows.push(session_group(
+                app, work, agents, session, members, &chips, cx,
+            ));
+        }
+        return rows;
+    };
+    for mut group in groups {
+        let members_of = |session: &WorkSession| {
+            drawn
+                .iter()
+                .find(|(held, _)| held.id == session.id)
+                .map(|(_, members)| members)
+        };
+        let count: usize = group
+            .sessions
+            .iter()
+            .filter_map(|session| members_of(session))
+            .map(Vec::len)
+            .sum();
+        let title = group.binding.and_then(|binding| {
+            let (WorkspaceBinding::Mission(task) | WorkspaceBinding::Task(task)) = binding;
+            work.task(task).map(|task| task.title.clone())
+        });
+        if !prefix.is_empty() {
+            group.key = format!("{prefix}/{}", group.key);
+        }
+        let shut = agents.is_workspace_collapsed(&group.key);
+        rows.push(workspace_heading(&group, title, count, shut, cx));
+        if shut {
+            continue;
+        }
+        for session in &group.sessions {
+            if let Some(members) = members_of(session) {
+                rows.push(session_group(
+                    app, work, agents, session, members, &chips, cx,
+                ));
+            }
+        }
+    }
+    rows
+}
+
 /// The one control in the header: fold every session, or open every one. The Missions section
 /// folds separately, row by row — it is a short list read at a glance, not a wall of sessions this
 /// switch exists to tame.
 fn collapse_all(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     let sessions: Vec<_> = app
-        .work(cx)
-        .map(|work| work.sessions.iter().map(|s| s.id).collect::<Vec<_>>())
-        .unwrap_or_default();
-    let all_shut = app.agents(cx).is_some_and(|agents| {
+        .teams_projects(cx)
+        .into_iter()
+        .filter_map(|project| app.held_project(project))
+        .flat_map(|open| open.work.sessions.iter().map(|session| session.id))
+        .collect();
+    let all_shut = app.explorer_agents(cx).is_some_and(|agents| {
         !sessions.is_empty() && sessions.iter().all(|id| agents.is_collapsed(*id))
     });
 
@@ -185,7 +379,7 @@ fn collapse_all(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         .on_click(cx.listener(move |this, _, _, cx| {
             for id in &sessions {
                 let shut = this
-                    .agents(cx)
+                    .explorer_agents(cx)
                     .is_some_and(|agents| agents.is_collapsed(*id));
                 if shut == all_shut {
                     this.toggle_agents_session(*id, cx);
@@ -423,7 +617,7 @@ fn mission_roster(
                 app,
                 work.label(agent),
                 agent,
-                !agents.on_screen(agent.id),
+                is_benched(app, agents, agent.id),
                 None,
                 cx,
             )
@@ -452,10 +646,10 @@ fn roster_of<'a>(
 /// rather than searched per agent row.
 fn mission_chips(
     app: &AppState,
+    project: ProjectId,
     work: &WorkProjection,
-    cx: &Context<AppState>,
 ) -> HashMap<AgentId, (String, Rgba)> {
-    let Some(open) = app.open_project(cx) else {
+    let Some(open) = app.held_project(project) else {
         return HashMap::new();
     };
     open.missions
@@ -508,7 +702,7 @@ fn session_group(
                     app,
                     work.label(agent),
                     agent,
-                    !agents.on_screen(agent.id),
+                    is_benched(app, agents, agent.id),
                     chips.get(&agent.id).cloned(),
                     cx,
                 )
@@ -524,11 +718,9 @@ fn session_group(
 /// when it is the root on screen.
 fn workspace_context(
     app: &AppState,
+    root: ProjectId,
     cx: &Context<AppState>,
 ) -> (Option<kubiq_proto::projects::ProjectRecord>, Option<String>) {
-    let Some(root) = app.project(cx) else {
-        return (None, None);
-    };
     let owner = app.project_of(root, cx);
     let record = WindowRegistry::read(cx)
         .project(owner)
@@ -538,7 +730,7 @@ fn workspace_context(
         .and_then(|rows| rows.iter().find(|row| row.main))
         .and_then(|row| row.branch.clone())
         .or_else(|| {
-            let open = app.open_project(cx).filter(|_| root == owner)?;
+            let open = app.held_project(root).filter(|_| root == owner)?;
             match &open.git.as_ref()?.head {
                 kubiq_proto::git::GitHead::Branch(name) => Some(name.clone()),
                 _ => None,
@@ -736,7 +928,7 @@ fn agent_row(
     let id = agent.id;
     // The one reading every other agent surface takes (the column's tab, the chat tab, the dock):
     // the live conversation where this window holds one, the host's record where it does not.
-    let conversation = app.conversation(id, cx);
+    let conversation = app.teams_conversation(id, cx);
     let status = crate::state::status::agent_status(agent, conversation);
     let colour = crate::ui::teams::status::card_colour(status);
     // Who the agent works for goes on a line under the row, because the row has no room for words.
@@ -809,7 +1001,7 @@ fn agent_row(
                     cx,
                 ))
         }))
-        .on_click(cx.listener(move |this, _, _, cx| this.reveal_agent(id, cx)));
+        .on_click(cx.listener(move |this, _, _, cx| this.pick_listed_agent(id, cx)));
     match marks {
         None => row.into_any_element(),
         Some(marks) => div()

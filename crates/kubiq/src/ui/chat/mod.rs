@@ -69,8 +69,8 @@ pub(crate) fn view_id(host: ChatHost) -> SharedString {
 /// on the Teams canvas under [`crate::state::TeamsSpan::Window`] attaches the active project's tab
 /// to an agent another held project owns, so the record is read through
 /// [`AppState::teams_conversation`], which resolves the agent's own project. Under the project
-/// span that is the same answer [`AppState::conversation`] gave. A column is always the project
-/// on screen's, and reads its active tab's conversation there.
+/// span that is the same answer [`AppState::conversation`] gave. A column is read the same way: in
+/// All Agents, and for the Kubiq agent, its agent belongs to another project than the one on screen.
 fn attached<'a>(app: &'a AppState, host: ChatHost, cx: &App) -> Option<(&'a Conversation, usize)> {
     let open = app.open_project(cx)?;
     match host {
@@ -80,8 +80,9 @@ fn attached<'a>(app: &'a AppState, host: ChatHost, cx: &App) -> Option<(&'a Conv
                 .map(|conv| (conv, tab.slot))
         }
         ChatHost::Column(slot) => {
-            let column = open.agents.columns.iter().find(|c| c.slot == slot)?;
-            app.conversation(column.active_agent()?, cx)
+            let agents = app.agents(cx)?;
+            let column = agents.columns.iter().find(|c| c.slot == slot)?;
+            app.teams_conversation(column.active_agent()?, cx)
                 .map(|conv| (conv, slot))
         }
     }

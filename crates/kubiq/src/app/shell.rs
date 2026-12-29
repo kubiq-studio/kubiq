@@ -84,12 +84,19 @@ impl AppState {
             .copied()
             .filter(|id| !held.contains(id) && !self.kept_in_background(*id))
             .collect();
+        let lost = !gone.is_empty();
         for id in gone {
             self.drop_project(id, cx);
         }
 
         for id in held {
             self.open_root(id, cx);
+        }
+        // The columns that span projects lose the agents of a project that left the window.
+        if lost {
+            self.settle_guests();
+            self.settle_window_layout(false, cx);
+            self.refill_columns = true;
         }
 
         // The tree's first row is the project's name, and the registry is where the window has it
@@ -552,9 +559,76 @@ impl AppState {
         });
     }
 
-    /// The agents screen's view of that work: the columns and the bench.
+    /// The agents screen's view of that work: the columns and the bench. The window's own in
+    /// `AGENTS_ALL`, and the active project's in every other mode, `TEAMS_ALL` included: the
+    /// composers of the chat tabs keep their drafts in it.
     pub fn agents(&self, cx: &App) -> Option<&AgentsView> {
-        self.open_project(cx).map(|open| &open.agents)
+        match self.workbench.rail_mode {
+            RailMode::AGENTS_ALL => {
+                (!self.teams_projects(cx).is_empty()).then_some(&self.agents_window)
+            }
+            _ => self.open_project(cx).map(|open| &open.agents),
+        }
+    }
+
+    /// The view whose folds the agents explorer reads: the window's own in the two modes that span
+    /// the window, and the active project's in Agents.
+    pub fn explorer_agents(&self, cx: &App) -> Option<&AgentsView> {
+        match self.teams_span() {
+            TeamsSpan::Project => self.agents(cx),
+            TeamsSpan::Window => Some(&self.agents_window),
+        }
+    }
+
+    pub(super) fn explorer_agents_mut(&mut self, cx: &App) -> Option<&mut AgentsView> {
+        match self.teams_span() {
+            TeamsSpan::Project => self.agents_mut(cx),
+            TeamsSpan::Window => Some(&mut self.agents_window),
+        }
+    }
+
+    /// The work behind [`Self::agents`]: the active project's, or in `AGENTS_ALL` every open
+    /// project's as one.
+    pub fn agents_work(&self, cx: &App) -> Option<Cow<'_, WorkProjection>> {
+        match self.workbench.rail_mode {
+            RailMode::AGENTS_ALL => self.teams_work(cx).map(Cow::Owned),
+            _ => self.work(cx).map(Cow::Borrowed),
+        }
+    }
+
+    /// The columns view on screen, for a caller with no [`App`]: [`Self::agents`], read off the
+    /// project the window last settled on.
+    pub(super) fn columns_view(&self) -> Option<&AgentsView> {
+        match self.workbench.rail_mode {
+            RailMode::AGENTS_ALL => Some(&self.agents_window),
+            _ => self
+                .active_seen
+                .and_then(|id| self.projects.get(&id))
+                .map(|open| &open.agents),
+        }
+    }
+
+    /// Whether a column on screen has this agent in front. It can be an agent of a project that is
+    /// not on screen: the Kubiq agent in a project's column, and every agent in `AGENTS_ALL`.
+    pub(super) fn column_on_screen(&self, agent: AgentId) -> bool {
+        self.workbench.rail_mode.is_columns()
+            && self
+                .columns_view()
+                .is_some_and(|view| view.columns.iter().any(|c| c.active_agent() == Some(agent)))
+    }
+
+    /// Take out of every column the guests whose conversation the window no longer holds.
+    pub(super) fn settle_guests(&mut self) {
+        let held: HashSet<AgentId> = self
+            .projects
+            .values()
+            .flat_map(|open| open.conversations.keys().copied())
+            .collect();
+        for open in self.projects.values_mut() {
+            if open.agents.keep_guests(&held) {
+                self.refill_columns = true;
+            }
+        }
     }
 
     /// One live agent's conversation, if the project on screen is running it.
@@ -774,7 +848,13 @@ impl AppState {
         self.projects.get_mut(&id).map(|open| &mut open.work)
     }
 
+    /// The same view [`Self::agents`] reads, to write.
     pub fn agents_mut(&mut self, cx: &App) -> Option<&mut AgentsView> {
+        if self.workbench.rail_mode == RailMode::AGENTS_ALL {
+            return (!self.teams_projects(cx).is_empty())
+                .then_some(())
+                .map(|()| &mut self.agents_window);
+        }
         let id = self.project(cx)?;
         self.projects.get_mut(&id).map(|open| &mut open.agents)
     }
@@ -929,6 +1009,12 @@ impl AppState {
         let same_layout = mode.layout_slot() == self.workbench.rail_mode.layout_slot();
         if self.workbench.rail_mode == RailMode::TEAMS_ALL {
             self.restore_teams_chats(cx);
+        }
+        // `AGENTS_ALL` has its own columns over the same composers, so the fields are filled again
+        // and focus mode does not follow a slot from one set of columns to the other.
+        if [self.workbench.rail_mode, mode].contains(&RailMode::AGENTS_ALL) {
+            self.workbench.chat_focus = None;
+            self.refill_columns = true;
         }
         self.workbench.rail_mode = mode;
         self.workbench.open_menu = None;
@@ -1286,15 +1372,14 @@ impl AppState {
             (Layer::Discovery, self.discovery.form.is_some()),
             (
                 Layer::ChatFocus,
-                w.chat_focus.is_some_and(|host| {
-                    self.active_seen
+                w.chat_focus.is_some_and(|host| match host {
+                    ChatHost::Tab(id) => self
+                        .active_seen
                         .and_then(|p| self.projects.get(&p))
-                        .is_some_and(|open| match host {
-                            ChatHost::Tab(id) => open.chats.iter().any(|tab| tab.id == id),
-                            ChatHost::Column(slot) => {
-                                open.agents.columns.iter().any(|column| column.slot == slot)
-                            }
-                        })
+                        .is_some_and(|open| open.chats.iter().any(|tab| tab.id == id)),
+                    ChatHost::Column(slot) => self
+                        .columns_view()
+                        .is_some_and(|view| view.columns.iter().any(|c| c.slot == slot)),
                 }),
             ),
             (
@@ -1932,8 +2017,10 @@ impl AppState {
     ///   with no project.
     /// - [`Availability::When`] asks the contribution, and the project may still hide it.
     ///
-    /// A mode nothing is registered under is not on the rail at all.
+    /// A mode nothing is registered under is not on the rail at all. A tab of another mode has no
+    /// answer of its own: it is on screen exactly while its entry is (`D342`).
     pub fn mode_enabled(&self, mode: RailMode, cx: &App) -> bool {
+        let mode = mode.entry();
         let Some(spec) = mode.spec() else {
             return false;
         };
@@ -1959,6 +2046,7 @@ impl AppState {
     /// [`Self::mode_enabled`] for a project-group mode as the creation dialog's draft has it —
     /// the same three answers over `create_modes` instead of the open project's prefs.
     pub fn create_mode_enabled(&self, mode: RailMode, cx: &App) -> bool {
+        let mode = mode.entry();
         let Some(spec) = mode.spec() else {
             return false;
         };
@@ -1974,11 +2062,12 @@ impl AppState {
     /// draft rides on the `AddProject` and lands on the new project when it opens. The last
     /// enabled mode cannot be turned off, as in [`Self::toggle_mode`].
     pub fn toggle_create_mode(&mut self, mode: RailMode, cx: &mut Context<Self>) {
+        let mode = mode.entry();
         let Some(spec) = mode.spec() else {
             return;
         };
         let enabled_now = RailMode::every()
-            .filter(|m| !m.is_app() && self.create_mode_enabled(*m, cx))
+            .filter(|m| m.entry() == *m && !m.is_app() && self.create_mode_enabled(*m, cx))
             .count();
         let list = if matches!(spec.availability, Availability::OptIn) {
             &mut self.create_modes.1
@@ -2009,8 +2098,9 @@ impl AppState {
     /// a project-group one is the active project's. The rail never empties: the last enabled
     /// `Always` app-group mode cannot be hidden (the only modes every project shows), nor the
     /// last enabled mode of the project. Hiding the mode the window is in moves it to the first
-    /// one still visible.
+    /// one still visible. A tab is switched with its entry.
     pub fn toggle_mode(&mut self, mode: RailMode, cx: &mut Context<Self>) {
+        let mode = mode.entry();
         let availability = mode.spec().map(|spec| spec.availability);
         let app_wide = mode.is_app() && !matches!(availability, Some(Availability::OptIn));
         let opt_in = matches!(availability, Some(Availability::OptIn));
@@ -2019,11 +2109,12 @@ impl AppState {
         // spare room (found by the kitchen sink's demo mode, M4). The app's: the other `Always`
         // app-group modes still shown, since those are the only ones every project draws.
         let enabled_now = RailMode::every()
-            .filter(|m| self.mode_enabled(*m, cx))
+            .filter(|m| m.entry() == *m && self.mode_enabled(*m, cx))
             .count();
         let other_app_modes = RailMode::every()
             .filter(|m| {
                 *m != mode
+                    && m.entry() == *m
                     && m.is_app()
                     && matches!(
                         m.spec().map(|spec| spec.availability),
@@ -2034,7 +2125,8 @@ impl AppState {
             .count();
         let project = self.project(cx);
         let finish = |this: &mut Self, cx: &mut Context<Self>| {
-            if this.workbench.rail_mode == mode
+            if this.workbench.rail_mode.entry() == mode
+                && !this.mode_enabled(mode, cx)
                 && let Some(next) = RailMode::every().find(|m| this.mode_enabled(*m, cx))
             {
                 // Hiding the mode the window is in moves the window; the user asked for the mode
@@ -2274,6 +2366,9 @@ impl Render for AppState {
             self.restore_teams_chats(cx);
         }
         self.sync_composer_drafts(window, cx);
+        if let Some(definition) = self.workbench.settings.definition_found.take() {
+            self.open_definition_form(Some(definition), None, window, cx);
+        }
         self.fill_project_form(window, cx);
         self.fill_ask_fields(window, cx);
         self.settle_publish(window, cx);

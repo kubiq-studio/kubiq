@@ -121,6 +121,7 @@ pub const RAIL_GIT: SlotId = SlotId::new("kubiq.rail.git");
 pub const RAIL_AGENTS: SlotId = SlotId::new("kubiq.rail.agents");
 pub const RAIL_TEAMS: SlotId = SlotId::new("kubiq.rail.teams");
 pub const RAIL_TEAMS_ALL: SlotId = SlotId::new("kubiq.rail.teams-all");
+pub const RAIL_AGENTS_ALL: SlotId = SlotId::new("kubiq.rail.agents-all");
 pub const RAIL_KB: SlotId = SlotId::new("kubiq.rail.kb");
 pub const RAIL_DB: SlotId = SlotId::new("kubiq.rail.db");
 pub const RAIL_STORAGE: SlotId = SlotId::new("kubiq.rail.storage");

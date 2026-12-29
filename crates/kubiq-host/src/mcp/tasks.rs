@@ -223,11 +223,12 @@ fn create_task(
     let link = opt_str(arguments, "link")?.map(str::to_string);
     let labels = opt_str_list(arguments, "labels")?;
     let attachments = opt_attachments(arguments, "attachments")?;
-    let prerequisites = opt_task_id_list(arguments, "prerequisites")?;
+    let board = load_tasks(access, project)?;
+    let prerequisites = opt_task_id_list(arguments, "prerequisites", &board)?;
     let shape = opt_str(arguments, "shape")?.map(parse_shape).transpose()?;
     let level = opt_str(arguments, "level")?.map(parse_level).transpose()?;
-    let parent = opt_clearable_task_id(arguments, "parent")?;
-    let references = opt_task_id_list(arguments, "references")?;
+    let parent = opt_clearable_task_id(arguments, "parent", &board)?;
+    let references = opt_task_id_list(arguments, "references", &board)?;
 
     let work_error: RefCell<Option<String>> = RefCell::new(None);
     let messages = mutate(access, |work| {
@@ -297,7 +298,7 @@ fn update_task(
     project: ProjectId,
     access: &WorkAccess,
 ) -> Result<Value, String> {
-    let id = parse_task_id(required_str(arguments, "task_id")?)?;
+    let id = task_id_arg(arguments, project, access)?;
     let title = opt_str(arguments, "title")?.map(str::to_string);
     let description = opt_str(arguments, "description")?.map(str::to_string);
     let status = opt_str(arguments, "status")?
@@ -315,11 +316,12 @@ fn update_task(
     let link = opt_str(arguments, "link")?.map(str::to_string);
     let labels = opt_str_list(arguments, "labels")?;
     let attachments = opt_attachments(arguments, "attachments")?;
-    let prerequisites = opt_task_id_list(arguments, "prerequisites")?;
+    let board = load_tasks(access, project)?;
+    let prerequisites = opt_task_id_list(arguments, "prerequisites", &board)?;
     let shape = opt_str(arguments, "shape")?.map(parse_shape).transpose()?;
     let level = opt_str(arguments, "level")?.map(parse_level).transpose()?;
-    let parent = opt_clearable_task_id(arguments, "parent")?;
-    let references = opt_task_id_list(arguments, "references")?;
+    let parent = opt_clearable_task_id(arguments, "parent", &board)?;
+    let references = opt_task_id_list(arguments, "references", &board)?;
 
     let work_error: RefCell<Option<String>> = RefCell::new(None);
     let messages = mutate(access, |work| {
@@ -400,7 +402,7 @@ fn delete_task(
     project: ProjectId,
     access: &WorkAccess,
 ) -> Result<Value, String> {
-    let id = parse_task_id(required_str(arguments, "task_id")?)?;
+    let id = task_id_arg(arguments, project, access)?;
     mutate(access, |work| work.delete(project, id))?;
     Ok(json!({"deleted": true, "task_id": id.to_string()}))
 }
@@ -412,21 +414,54 @@ fn get_task(arguments: &Value, project: ProjectId, access: &WorkAccess) -> Resul
     Ok(json!({"task": task_json(task, &tasks)}))
 }
 
-/// `task_id` read either way a model might have it in hand: the host's own id, or the user-set
-/// [`TaskRecord::key`] (`T-166`) — the same value [`task_ref`] hands back for a prerequisite or a
-/// parent, so a round trip through `get_task` never needs the raw id at all. The id is tried
-/// first (cheap and unambiguous — a key is never a valid ULID), the key second.
+/// The task that a model names: by the host's own id, or by the user-set [`TaskRecord::key`]
+/// (`T-166`), which [`task_ref`] answers for a prerequisite or a parent. The id comes first. A key
+/// matches in any ASCII case, and an exact-case match wins. Keys can repeat, so a key of two tasks
+/// is an error and not a choice.
 fn find_task<'a>(tasks: &'a [TaskRecord], raw: &str) -> Result<&'a TaskRecord, String> {
     let raw = raw.trim();
-    if let Ok(id) = parse_task_id(raw)
+    if let Ok(id) = raw.parse::<TaskId>()
         && let Some(task) = tasks.iter().find(|task| task.id == id)
     {
         return Ok(task);
     }
-    tasks
+    let mut found: Vec<&TaskRecord> = tasks
         .iter()
-        .find(|task| task.key.as_deref() == Some(raw))
-        .ok_or_else(|| "no such task".to_string())
+        .filter(|task| {
+            task.key
+                .as_deref()
+                .is_some_and(|key| key.trim().eq_ignore_ascii_case(raw))
+        })
+        .collect();
+    let exact = |task: &&TaskRecord| task.key.as_deref().is_some_and(|key| key.trim() == raw);
+    if found.iter().any(exact) {
+        found.retain(exact);
+    }
+    match found.as_slice() {
+        [task] => Ok(task),
+        [] => Err(format!(
+            "no task '{raw}': give the id or the key of a task in this project"
+        )),
+        many => {
+            let ids: Vec<String> = many.iter().map(|task| task.id.to_string()).collect();
+            Err(format!(
+                "more than one task has the key '{raw}'. Give the id of one: {}",
+                ids.join(", ")
+            ))
+        }
+    }
+}
+
+/// The real id of the task that the `task_id` argument names. The board is read and its lock is
+/// released here, so the caller can lock it again.
+fn task_id_arg(
+    arguments: &Value,
+    project: ProjectId,
+    access: &WorkAccess,
+) -> Result<TaskId, String> {
+    let raw = required_str(arguments, "task_id")?;
+    let tasks = load_tasks(access, project)?;
+    Ok(find_task(&tasks, raw)?.id)
 }
 
 /// What an agent reads beside each comment of a plugin.
@@ -438,7 +473,7 @@ fn add_comment(
     project: ProjectId,
     access: &WorkAccess,
 ) -> Result<Value, String> {
-    let task_id = parse_task_id(required_str(arguments, "task_id")?)?;
+    let task_id = task_id_arg(arguments, project, access)?;
     let text = required_str(arguments, "text")?;
     let messages = mutate(access, |work| {
         work.add_comment(project, task_id, CommentAuthor::Agent, text.to_string())
@@ -459,7 +494,7 @@ fn change_state(
     project: ProjectId,
     access: &WorkAccess,
 ) -> Result<Value, String> {
-    let id = parse_task_id(required_str(arguments, "task_id")?)?;
+    let id = task_id_arg(arguments, project, access)?;
     let status = parse_status(required_str(arguments, "status")?)?;
     let messages = mutate(access, |work| work.move_task(project, id, status, None))?;
     // **This is how a worker finishes**, so it is the event a mission's runner most needs.
@@ -539,7 +574,7 @@ fn submit_review(
 }
 
 fn add_todo(arguments: &Value, project: ProjectId, access: &WorkAccess) -> Result<Value, String> {
-    let task_id = parse_task_id(required_str(arguments, "task_id")?)?;
+    let task_id = task_id_arg(arguments, project, access)?;
     let title = required_str(arguments, "title")?;
     let messages = mutate(access, |work| {
         work.add_step(project, task_id, title.to_string())
@@ -557,7 +592,7 @@ fn update_todo(
     project: ProjectId,
     access: &WorkAccess,
 ) -> Result<Value, String> {
-    let task_id = parse_task_id(required_str(arguments, "task_id")?)?;
+    let task_id = task_id_arg(arguments, project, access)?;
     let todo_id = parse_step_id(required_str(arguments, "todo_id")?)?;
     let title = opt_str(arguments, "title")?.map(str::to_string);
     let done = opt_bool(arguments, "done")?;
@@ -595,7 +630,7 @@ fn delete_todo(
     project: ProjectId,
     access: &WorkAccess,
 ) -> Result<Value, String> {
-    let task_id = parse_task_id(required_str(arguments, "task_id")?)?;
+    let task_id = task_id_arg(arguments, project, access)?;
     let todo_id = parse_step_id(required_str(arguments, "todo_id")?)?;
     mutate(access, |work| work.remove_step(project, task_id, todo_id))?;
     Ok(json!({
@@ -1006,33 +1041,42 @@ fn opt_attachments(arguments: &Value, key: &str) -> Result<Option<Vec<Attachment
     }
 }
 
-/// A list of task ids, in either shape [`opt_str_list`] accepts. `task_id` elsewhere in this file
-/// is a raw id too, never a key — this matches that, rather than inventing a second convention.
-fn opt_task_id_list(arguments: &Value, key: &str) -> Result<Option<Vec<TaskId>>, String> {
+/// A list of tasks, in either shape [`opt_str_list`] accepts. Each entry is an id or a key, as
+/// [`find_task`] reads it.
+fn opt_task_id_list(
+    arguments: &Value,
+    key: &str,
+    tasks: &[TaskRecord],
+) -> Result<Option<Vec<TaskId>>, String> {
     opt_str_list(arguments, key)?
-        .map(|values| values.iter().map(|value| parse_task_id(value)).collect())
+        .map(|values| {
+            values
+                .iter()
+                .map(|value| find_task(tasks, value).map(|task| task.id))
+                .collect()
+        })
         .transpose()
 }
 
 /// `parent`, read the same way [`opt_str`]'s other clearable fields (`assigned_to`, `key`,
-/// `link`) are: omitted or null leaves it alone (`None`), a task id sets it (`Some(Some(id))`),
+/// `link`) are: omitted or null leaves it alone (`None`), a task id or key sets it (`Some(Some(id))`),
 /// and an empty string clears it (`Some(None)`) — the same distinction `labels: []` and
 /// `prerequisites: []` draw with an empty array, spelled the only way a single id can.
-fn opt_clearable_task_id(arguments: &Value, key: &str) -> Result<Option<Option<TaskId>>, String> {
+fn opt_clearable_task_id(
+    arguments: &Value,
+    key: &str,
+    tasks: &[TaskRecord],
+) -> Result<Option<Option<TaskId>>, String> {
     opt_str(arguments, key)?
         .map(|value| {
             let trimmed = value.trim();
             if trimmed.is_empty() {
                 Ok(None)
             } else {
-                parse_task_id(trimmed).map(Some)
+                find_task(tasks, trimmed).map(|task| Some(task.id))
             }
         })
         .transpose()
-}
-
-fn parse_task_id(value: &str) -> Result<TaskId, String> {
-    value.parse().map_err(|_| format!("not a task id: {value}"))
 }
 
 fn parse_step_id(value: &str) -> Result<StepId, String> {
@@ -1512,6 +1556,91 @@ mod tests {
 
         let missing = manage_call("get_task", &json!({"task_id": "T-999"}), &facts, &access);
         assert!(missing.is_err());
+    }
+
+    fn create_keyed(access: &WorkAccess, title: &str, key: &str) -> String {
+        let arguments = json!({"title": title, "key": key});
+        task_id(&manage_call("create_task", &arguments, &facts(), access).unwrap())
+    }
+
+    #[test]
+    fn a_key_matches_in_any_case_and_an_exact_case_wins() {
+        let (access, _hub, _host) = access();
+        let get = |name: &str| {
+            use_call("get_task", &json!({"task_id": name}), &facts(), &access).unwrap()
+        };
+
+        let upper = create_keyed(&access, "a", "T-166");
+        assert_eq!(get(" t-166 ")["task"]["id"], json!(upper));
+
+        let lower = create_keyed(&access, "b", "t-166");
+        assert_eq!(get("T-166")["task"]["id"], json!(upper));
+        assert_eq!(get("t-166")["task"]["id"], json!(lower));
+    }
+
+    #[test]
+    fn a_repeated_key_is_an_error_that_lists_the_ids() {
+        let (access, _hub, _host) = access();
+        let a = create_keyed(&access, "a", "DUP-1");
+        let b = create_keyed(&access, "b", "DUP-1");
+
+        for name in ["DUP-1", "dup-1"] {
+            let arguments = json!({"task_id": name, "status": "done"});
+            let error = use_call("change_state", &arguments, &facts(), &access).unwrap_err();
+            assert!(error.contains(&a) && error.contains(&b), "{error}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_key_is_named_in_the_error() {
+        let (access, _hub, _host) = access();
+        let arguments = json!({"task_id": "T-999", "text": "x"});
+        let error = use_call("add_comment", &arguments, &facts(), &access).unwrap_err();
+        assert!(error.contains("'T-999'"), "{error}");
+        assert!(error.contains("id or the key"), "{error}");
+    }
+
+    #[test]
+    fn the_write_tools_take_a_key_and_answer_the_id() {
+        let (access, _hub, _host) = access();
+        let facts = facts();
+        let id = create_keyed(&access, "a", "ABC-1");
+
+        let arguments = json!({"task_id": "abc-1", "status": "in progress"});
+        let moved = use_call("change_state", &arguments, &facts, &access).unwrap();
+        assert_eq!(moved["task"]["id"], json!(id));
+
+        let arguments = json!({"task_id": "abc-1", "title": "renamed"});
+        let updated = manage_call("update_task", &arguments, &facts, &access).unwrap();
+        assert_eq!(updated["task"]["id"], json!(id));
+
+        let arguments = json!({"task_id": "abc-1", "text": "hello"});
+        let commented = use_call("add_comment", &arguments, &facts, &access).unwrap();
+        assert_eq!(commented["task_id"], json!(id));
+
+        let arguments = json!({"task_id": "abc-1", "title": "step"});
+        let todo = use_call("add_todo", &arguments, &facts, &access).unwrap();
+        assert_eq!(todo["task_id"], json!(id));
+    }
+
+    #[test]
+    fn prerequisites_references_and_parent_take_keys() {
+        let (access, _hub, _host) = access();
+        let facts = facts();
+        let arguments = json!({"title": "m", "key": "M-1", "level": "mission"});
+        manage_call("create_task", &arguments, &facts, &access).unwrap();
+        create_keyed(&access, "a", "A-1");
+
+        let arguments = json!({
+            "title": "b",
+            "parent": "m-1",
+            "prerequisites": ["a-1"],
+            "references": ["A-1"],
+        });
+        let child = manage_call("create_task", &arguments, &facts, &access).unwrap();
+        assert_eq!(child["task"]["parent"], json!("M-1"));
+        assert_eq!(child["task"]["prerequisites"], json!(["A-1"]));
+        assert_eq!(child["task"]["references"], json!(["A-1"]));
     }
 
     /// An agent can tell the words of a plugin from those of the user (`D310`).

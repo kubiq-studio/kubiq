@@ -27,7 +27,7 @@ back to a mode finds it as you left it.
 | **KB** | The project's [documents](kb-overview), read from wherever they live |
 | **Tasks** | A board of cards, one column per status; see [Tasks](tasks-overview) |
 | **Dashboard** | What Kubiq is doing and what your agents have spent, across every project; see [The Dashboard](workbench-control) |
-| **All Teams** | Every open project's agents on one canvas, with the same screen as **Teams** |
+| **All Teams** | Every open project's agents on one canvas, with the same screen as **Teams**. Its second tab, **All Agents**, shows them as columns |
 | **Spaces** | Small applications that run in the window; see [Spaces](workbench-spaces) |
 
 **Explorer** is the mode a new project opens in. **Explorer**, **IDE**, **KB** and **DB** share one

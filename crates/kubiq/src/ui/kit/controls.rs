@@ -1249,6 +1249,23 @@ pub fn keycap(binding: &'static str) -> AnyElement {
     }
 }
 
+/// A tooltip with a key badge after its text, for a button that has a shortcut. A binding that does
+/// not parse draws no badge.
+pub fn key_tooltip(
+    text: &'static str,
+    binding: &'static str,
+) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+    move |window, cx| {
+        gpui_component::tooltip::Tooltip::new(text)
+            .key_binding(
+                gpui::Keystroke::parse(binding)
+                    .ok()
+                    .map(gpui_component::kbd::Kbd::new),
+            )
+            .build(window, cx)
+    }
+}
+
 /// A [`primary_button`] that can be switched off. With `enabled` false it takes no listener and no
 /// hover, is drawn in the disabled tokens, and its tooltip is `reason`.
 pub fn primary_button_if(

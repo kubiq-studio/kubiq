@@ -246,6 +246,7 @@ pub const RAIL_MODE_GIT: UiId = UiId::new("rail.mode.git");
 pub const RAIL_MODE_AGENTS: UiId = UiId::new("rail.mode.agents");
 pub const RAIL_MODE_TEAMS: UiId = UiId::new("rail.mode.teams");
 pub const RAIL_MODE_TEAMS_ALL: UiId = UiId::new("rail.mode.teams-all");
+pub const RAIL_MODE_AGENTS_ALL: UiId = UiId::new("rail.mode.agents-all");
 pub const RAIL_MODE_KB: UiId = UiId::new("rail.mode.kb");
 pub const RAIL_MODE_DB: UiId = UiId::new("rail.mode.db");
 pub const RAIL_MODE_STORAGE: UiId = UiId::new("rail.mode.storage");
@@ -313,6 +314,7 @@ pub const CATALOGUE: &[UiId] = &[
     RAIL_MODE_AGENTS,
     RAIL_MODE_TEAMS,
     RAIL_MODE_TEAMS_ALL,
+    RAIL_MODE_AGENTS_ALL,
     RAIL_MODE_KB,
     RAIL_MODE_DB,
     RAIL_MODE_STORAGE,
@@ -467,6 +469,14 @@ const DESCRIPTIONS: &[(UiId, TargetInfo)] = &[
             label: "All Teams",
             blurb: "The same view as Teams, across every open project at once, so agents from \
                     all of them sit side by side.",
+        },
+    ),
+    (
+        RAIL_MODE_AGENTS_ALL,
+        TargetInfo {
+            label: "All Agents",
+            blurb: "The same view as Agents, across every open project at once: one column for \
+                    each conversation.",
         },
     ),
     (

@@ -46,6 +46,7 @@ use crate::theme::ThemeId;
 /// project's agents and sits in the PROJECT group with the other views onto one project;
 /// `TeamsAll` draws every open project's agents on one canvas, which is a fact about the window
 /// rather than about any project, so it sits in the APP group beside `Control` and `Sink`.
+/// `AgentsAll` is its second tab, the columns over the same agents (`D342`).
 /// A `Copy` newtype over a [`SlotId`] rather than a closed enum (`D184`): the icon, the `UiId`,
 /// the destination, the centre screen, the default layout, the default regions and both tables of
 /// furniture that used to be matched here are fields on
@@ -74,6 +75,8 @@ impl RailMode {
     pub const AGENTS: RailMode = RailMode(ids::RAIL_AGENTS);
     pub const TEAMS: RailMode = RailMode(ids::RAIL_TEAMS);
     pub const TEAMS_ALL: RailMode = RailMode(ids::RAIL_TEAMS_ALL);
+    /// The columns of the agents of every open project, a tab of `TEAMS_ALL` (`D342`).
+    pub const AGENTS_ALL: RailMode = RailMode(ids::RAIL_AGENTS_ALL);
     pub const KB: RailMode = RailMode(ids::RAIL_KB);
     /// The database explorer: opt-in, after the IDE in the PROJECT group.
     pub const DB: RailMode = RailMode(ids::RAIL_DB);
@@ -103,6 +106,16 @@ impl RailMode {
     /// that draws everything IDE does.
     pub fn is_editor(self) -> bool {
         self == RailMode::IDE || self == RailMode::EXPLORER
+    }
+
+    /// Whether the centre of this mode is the agents columns, of one project or of every open one.
+    pub fn is_columns(self) -> bool {
+        self == RailMode::AGENTS || self == RailMode::AGENTS_ALL
+    }
+
+    /// Whether this mode is about the agents of every open project and not of the one on screen.
+    pub fn spans_window(self) -> bool {
+        self == RailMode::TEAMS_ALL || self == RailMode::AGENTS_ALL
     }
 
     /// Whether this mode is a lens of the Explore workbench rather than a full mode.

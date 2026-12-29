@@ -115,18 +115,51 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             // In the APP group but still wanting a project: a canvas about every open project has
             // nothing to draw when there are none.
             needs_project: true,
-            opens_left: false,
+            // The agents explorer, which names the project of each agent (`D342`).
+            opens_left: true,
             opens_right: false,
             centre: Some(|app, window, cx| {
                 crate::ui::teams::render(app, window, cx).into_any_element()
             }),
             default_layout: None,
             destination: Some(teams_destination),
-            furniture: None,
-            side_furniture: None,
+            furniture: Some(|app| app.queue_furniture(PanelKind::AgentsExplorer)),
+            side_furniture: Some(|region| {
+                (region == Region::Left).then_some(PanelKind::AgentsExplorer)
+            }),
             on_enter: None,
             lens: None,
             tab_of: None,
+        },
+    );
+    // The columns over the same agents. The graph is the entry, so it is the tab that opens first.
+    register(
+        reg,
+        RailModeSpec {
+            id: ids::RAIL_AGENTS_ALL,
+            group: ids::RAIL_APP,
+            label: "All Agents",
+            note: "Every open project's agents, one column each.",
+            slug: "agentsall",
+            icon: || Icon::new(KubiqIcon::ModeAgents),
+            ui_id: uid::RAIL_MODE_AGENTS_ALL,
+            availability: Availability::Always,
+            has_pane_region: true,
+            needs_project: true,
+            opens_left: true,
+            opens_right: false,
+            centre: Some(|app, window, cx| {
+                crate::ui::agents::render(app, window, cx).into_any_element()
+            }),
+            default_layout: None,
+            destination: Some(agents_destination),
+            furniture: Some(|app| app.queue_furniture(PanelKind::AgentsExplorer)),
+            side_furniture: Some(|region| {
+                (region == Region::Left).then_some(PanelKind::AgentsExplorer)
+            }),
+            on_enter: Some(|app, cx| app.settle_window_layout(false, cx)),
+            lens: None,
+            tab_of: Some(ids::RAIL_TEAMS_ALL),
         },
     );
     register(
@@ -384,12 +417,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
                 crate::ui::agents::render(app, window, cx).into_any_element()
             }),
             default_layout: None,
-            destination: Some(|app, _project, cx| {
-                let agents = app.agents(cx)?;
-                Some(View::Agents {
-                    agent: agents.columns.get(agents.focus)?.active_agent()?,
-                })
-            }),
+            destination: Some(agents_destination),
             furniture: Some(|app| app.queue_furniture(PanelKind::AgentsExplorer)),
             side_furniture: Some(|region| {
                 (region == Region::Left).then_some(PanelKind::AgentsExplorer)
@@ -487,6 +515,21 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             tab_of: None,
         },
     );
+}
+
+/// The agent in front of the focused column, in the project that owns it. The Kubiq agent can be in
+/// a column of any project, but its own place is its page on the Dashboard, so it is no destination
+/// of this screen.
+fn agents_destination(app: &AppState, project: &mut ProjectId, cx: &App) -> Option<View> {
+    let agents = app.agents(cx)?;
+    let agent = agents.columns.get(agents.focus)?.active_agent()?;
+    if app.kubiq_agent(cx) == Some(agent) {
+        return None;
+    }
+    if let Some(owner) = app.project_of_agent(agent, cx) {
+        *project = owner;
+    }
+    Some(View::Agents { agent })
 }
 
 /// Teams and All Teams are the same screen over two spans, so they are the same destination.

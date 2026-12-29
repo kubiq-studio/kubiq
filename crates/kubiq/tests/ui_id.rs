@@ -146,6 +146,7 @@ fn every_rail_mode_has_a_catalogued_name() {
         RailMode::AGENTS,
         RailMode::TEAMS,
         RailMode::TEAMS_ALL,
+        RailMode::AGENTS_ALL,
         RailMode::KB,
         RailMode::DB,
         RailMode::STORAGE,

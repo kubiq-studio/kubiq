@@ -41,11 +41,11 @@ use kubiq_proto::work::{AgentId, WorkAgent};
 
 use crate::app::AppState;
 use crate::state::agents::{BenchRow, COLUMN_MIN_WIDTH};
-use crate::state::work;
 use crate::state::{ChatHost, MenuId};
 use crate::theme;
 use crate::ui::agents::DraggedTab;
 use crate::ui::kit::{Picker, PickerStyle, mono};
+use crate::ui::project_face::project_face;
 use crate::ui::work::{activity_colour, role_mark};
 use crate::ui::{eid, handler, indexed};
 
@@ -55,7 +55,7 @@ pub fn render(
     window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let (Some(work), Some(agents)) = (app.work(cx), app.agents(cx)) else {
+    let Some(agents) = app.agents(cx) else {
         return div().into_any_element();
     };
     let Some(held) = agents.columns.get(column) else {
@@ -64,7 +64,7 @@ pub fn render(
     let slot = held.slot;
     // A column always has an active tab: `prune` keeps the index inside the strip, and a column
     // with no tabs is removed rather than drawn empty.
-    let Some(agent) = held.active_agent().and_then(|id| work.agent(id)) else {
+    let Some(agent) = held.active_agent().and_then(|id| app.teams_agent(id, cx)) else {
         return div().into_any_element();
     };
     let colour = activity_colour(agent.activity);
@@ -113,7 +113,7 @@ pub fn render(
     // the Teams and IDE screens: its lifecycle row and focus button, the conversation, the
     // composer on this column's slot, and the `Focused` placeholder while focus mode is up.
     root.child(strip)
-        .child(header(app, agent, held.tabs.len(), work, colour))
+        .child(header(app, agent, held.tabs.len(), colour, cx))
         .child(crate::ui::chat::render(
             app,
             ChatHost::Column(slot),
@@ -137,7 +137,7 @@ fn tab(
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let view = cx.entity();
-    let Some(agent) = app.work(cx).and_then(|work| work.agent(id)) else {
+    let Some(agent) = app.teams_agent(id, cx) else {
         return div().into_any_element();
     };
     let label = app.agent_label(agent);
@@ -150,7 +150,7 @@ fn tab(
     // The same reading the title carries, so a grouped column's tabs and its title agree. A
     // record with no live conversation behind it reads `agent_status`'s own record fallback
     // rather than nothing — the hexagon draws whatever the record can say either way.
-    let status = crate::state::status::agent_status(agent, app.conversation(id, cx));
+    let status = crate::state::status::agent_status(agent, app.teams_conversation(id, cx));
 
     let mut row = div()
         .id(eid("agents-tab", id))
@@ -243,9 +243,10 @@ fn add_tab(
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let view = cx.entity();
-    let Some((work, agents)) = app.work(cx).zip(app.agents(cx)) else {
+    let Some((work, agents)) = app.agents_work(cx).zip(app.agents(cx)) else {
         return div().into_any_element();
     };
+    let work = &*work;
     if agents.bench_rows(column, work, "").is_empty() {
         return div().into_any_element();
     }
@@ -339,19 +340,27 @@ fn header(
     app: &AppState,
     agent: &WorkAgent,
     tabs: usize,
-    work: &work::WorkProjection,
     colour: gpui::Rgba,
+    cx: &App,
 ) -> AnyElement {
-    let worktree = work
-        .session(agent.session)
+    let owner = app.project_of_agent(agent.id, cx);
+    let worktree = owner
+        .and_then(|owner| app.held_project(owner))
+        .and_then(|open| open.work.session(agent.session))
         .is_some_and(|session| session.worktree);
+    // The columns of the window hold the agents of every project, so each one says its own.
+    let project = owner
+        .filter(|owner| app.workbench.rail_mode.spans_window() || app.project(cx) != Some(*owner))
+        .and_then(|owner| project_face(owner, cx))
+        .map(|face| face.name.to_string());
 
     let label = app.agent_label(agent);
     let summary: Option<SharedString> = (!label.tooltip.is_empty()).then_some(label.tooltip);
 
-    // Who it is first, then where it is working: identity · branch · worktree · N grouped.
-    let mut place: Vec<String> = [label.identity.to_string(), agent.branch.clone()]
+    // Who it is first, then where it is working: project · identity · branch · worktree · N grouped.
+    let mut place: Vec<String> = project
         .into_iter()
+        .chain([label.identity.to_string(), agent.branch.clone()])
         .filter(|part| !part.is_empty())
         .collect();
     if worktree {

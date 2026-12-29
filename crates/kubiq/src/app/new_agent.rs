@@ -996,6 +996,13 @@ impl AppState {
             .find(|id| projects.contains(id))
     }
 
+    /// The Kubiq agent is no start of this form: close it, and show the agent on the Dashboard.
+    pub fn pick_new_agent_kubiq(&mut self, cx: &mut Context<Self>) {
+        let prompt = self.new_agent_initial_prompt.read(cx).value().to_string();
+        self.close_new_agent(cx);
+        self.pick_kubiq_agent(prompt, cx);
+    }
+
     /// Aim the start at another project from the dialog's **Project** row.
     ///
     /// The form opens again for that project, because most of its answers belong to the project:

@@ -98,9 +98,11 @@ impl AppState {
             .filter(|tab| tab.attached.is_some())
             .map(|tab| (ChatHost::Tab(tab.id), tab.slot))
             .collect();
-        if self.workbench.rail_mode == RailMode::AGENTS {
+        if self.workbench.rail_mode.is_columns()
+            && let Some(agents) = self.agents(cx)
+        {
             attached.extend(
-                open.agents
+                agents
                     .columns
                     .iter()
                     .filter(|column| column.active_agent().is_some())

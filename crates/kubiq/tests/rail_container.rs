@@ -34,6 +34,7 @@ fn the_rail_draws_the_same_ten_modes_in_the_same_order() {
             // APP
             "Dashboard",
             "All Teams",
+            "All Agents",
             "Spaces",
             "Sink",
             "Extensions demo",
@@ -64,6 +65,7 @@ fn the_two_groups_hold_what_they_always_held() {
         [
             "Dashboard",
             "All Teams",
+            "All Agents",
             "Spaces",
             "Sink",
             "Extensions demo"
@@ -82,14 +84,15 @@ fn the_two_groups_hold_what_they_always_held() {
     assert_eq!(slots, project, "`ctrl-1` is the Explorer lens");
 }
 
-/// Teams is a tab of Agents (`D316`), and the only one: every other mode is its own rail entry.
+/// Teams is a tab of Agents, and All Agents a tab of All Teams (`D316`, `D342`). Every other mode is
+/// its own rail entry. The first tab is what an entry opens on: the graph, over the window.
 #[test]
-fn teams_is_a_tab_of_agents_and_nothing_else_is_a_tab() {
+fn the_agents_and_the_graph_are_tabs_of_one_entry() {
     for mode in RailMode::every() {
-        let expected = if mode == RailMode::TEAMS {
-            RailMode::AGENTS
-        } else {
-            mode
+        let expected = match mode {
+            RailMode::TEAMS => RailMode::AGENTS,
+            RailMode::AGENTS_ALL => RailMode::TEAMS_ALL,
+            mode => mode,
         };
         assert_eq!(mode.entry(), expected, "{}", mode.as_str());
     }
@@ -99,6 +102,10 @@ fn teams_is_a_tab_of_agents_and_nothing_else_is_a_tab() {
             [RailMode::AGENTS, RailMode::TEAMS]
         );
     }
+    assert_eq!(
+        RailMode::TEAMS_ALL.tabs().collect::<Vec<_>>(),
+        [RailMode::TEAMS_ALL, RailMode::AGENTS_ALL]
+    );
     let unknown = RailMode(kubiq::ext::SlotId::new("studio.rail.portfolio"));
     assert_eq!(unknown.entry(), unknown);
 }
@@ -111,8 +118,22 @@ fn every_slug_is_the_one_a_help_page_already_claims() {
     assert_eq!(
         slugs,
         [
-            "control", "teamsall", "spaces", "sink", "ext-demo", "explorer", "ide", "git", "db",
-            "storage", "api", "agents", "teams", "kb", "tasks",
+            "control",
+            "teamsall",
+            "agentsall",
+            "spaces",
+            "sink",
+            "ext-demo",
+            "explorer",
+            "ide",
+            "git",
+            "db",
+            "storage",
+            "api",
+            "agents",
+            "teams",
+            "kb",
+            "tasks",
         ]
     );
 }
@@ -136,11 +157,12 @@ fn a_first_visit_opens_the_same_regions() {
     assert_eq!(regions(RailMode::STORAGE), (true, false, false));
     assert_eq!(regions(RailMode::API), (true, false, false));
     assert_eq!(regions(RailMode::AGENTS), (true, false, false));
+    assert_eq!(regions(RailMode::TEAMS_ALL), (true, false, false));
+    assert_eq!(regions(RailMode::AGENTS_ALL), (true, false, false));
     assert_eq!(regions(RailMode::TASKS), (false, false, true));
     for mode in [
         RailMode::CONTROL,
         RailMode::TEAMS,
-        RailMode::TEAMS_ALL,
         RailMode::SPACES,
         RailMode::SINK,
     ] {
@@ -389,6 +411,7 @@ fn a_schema_five_blob_reads_its_modes_under_the_old_names() {
             || spec.id == ids::RAIL_API
             || spec.id == ids::RAIL_EXPLORER
             || spec.id == ids::RAIL_SPACES
+            || spec.id == ids::RAIL_AGENTS_ALL
         {
             continue;
         }

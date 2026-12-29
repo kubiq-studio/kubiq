@@ -5,7 +5,7 @@ kind: help
 status: draft
 summary: The living table of every interface area, the help page that covers it, its context key and its state.
 read_when: you are choosing which help page to write next, or recording that one is written
-updated: 2026-12-26
+updated: 2026-12-29
 verified: 2026-12-15
 code_anchors: [help/manifest.toml, _tools/helpbundle.py, crates/kubiq/src/state/ui_id.rs]
 depends_on: [wip-help]
@@ -170,6 +170,7 @@ This table is also the screenshot-rot index: when an interface area changes, its
 | rail.mode.agents | §4.1 (rail) | agents/starting | rail.agents | done | — |
 | rail.mode.teams | §4.1 (rail) | teams/overview | rail.teams | done | — |
 | rail.mode.teamsall | §4.1 (rail; not in §4) | teams/overview | rail.teamsall | done | — |
+| rail.mode.agents-all | added | teams/overview | rail.agentsall | done | — |
 | rail.mode.tasks | §4.1 (rail) | tasks/overview | rail.tasks | done | — |
 | rail.mode.control | §4.1 (rail) | workbench/control | rail.control | done | — |
 

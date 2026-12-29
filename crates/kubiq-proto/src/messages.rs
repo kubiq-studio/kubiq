@@ -1595,7 +1595,7 @@ pub enum Message {
         project_id: ProjectId,
         error: Option<String>,
     },
-    /// UI → host: the user opened the page of the Kubiq agent, or pressed its Start (`D329`). The
+    /// UI → host: the user opened the panel of the Kubiq agent, or pressed its Start (`D329`). The
     /// host makes the system project and the definition when they are absent. With `start` it also
     /// starts the agent, so the window must hold the project first. Answered with
     /// [`Message::KubiqAgent`].
@@ -6497,6 +6497,9 @@ pub struct LocalAgent {
     #[serde(default)]
     pub folders: Vec<String>,
 }
+
+/// The id of the definition that the Kubiq agent runs (`D329`).
+pub const KUBIQ_DEFINITION: &str = "Kubiq";
 
 /// The tag a definition carries to run the coordinator side of a mission or a task.
 pub const TAG_COORDINATOR: &str = "coordinator";

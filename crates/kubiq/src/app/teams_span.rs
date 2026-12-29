@@ -2,9 +2,9 @@
 //! off the rail rather than stored.
 //!
 //! There are two rail entries over the one screen: `Teams` in the PROJECT group and `TeamsAll` in
-//! the APP group, so the span is already written down as "where the window is", and a second copy
-//! of it on [`AppState`] could only ever disagree with the rail. A file of its own rather than a
-//! corner of [`super::teams`], because every reader of the span is one of the accessors in
+//! the APP group, with `AgentsAll` as its second tab. So the span is already written down as "where
+//! the window is", and a second copy of it on [`AppState`] could only ever disagree with the rail.
+//! A file of its own rather than a corner of [`super::teams`], because every reader of the span is one of the accessors in
 //! [`super::shell`] and this is the one line they all ask. Nothing here touches a view: the span
 //! decides which [`crate::state::teams::TeamsView`] those accessors hand back, and each span keeps
 //! its own arrangement over its own set of cards.
@@ -14,9 +14,9 @@ use super::*;
 impl AppState {
     /// Which span the canvas is drawing, which is only ever a question about the rail.
     pub fn teams_span(&self) -> TeamsSpan {
-        match self.workbench.rail_mode {
-            RailMode::TEAMS_ALL => TeamsSpan::Window,
-            _ => TeamsSpan::Project,
+        match self.workbench.rail_mode.spans_window() {
+            true => TeamsSpan::Window,
+            false => TeamsSpan::Project,
         }
     }
 
