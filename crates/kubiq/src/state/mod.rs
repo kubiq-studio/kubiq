@@ -89,6 +89,7 @@ pub mod teams;
 pub mod teamsim;
 pub mod tests;
 pub mod token_usage;
+pub mod tool_names;
 pub mod transcript_find;
 pub mod tree;
 pub mod ui_id;

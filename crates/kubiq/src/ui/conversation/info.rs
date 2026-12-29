@@ -20,6 +20,7 @@ use kubiq_proto::work::{AgentInspection, WorkAgent};
 
 use crate::app::AppState;
 use crate::state::conversation::Conversation;
+use crate::state::tool_names::plain_title;
 use crate::theme;
 use crate::theme::{Family, Role};
 use crate::ui::handler;
@@ -93,7 +94,7 @@ fn now(it: &AgentInspection) -> AnyElement {
     let mut section = group("Now").child(row("info-state", "State", state));
     for (at, tool) in it.open_tools.iter().enumerate() {
         let who = if tool.by_subagent { ", subagent" } else { "" };
-        let title = tool.title.lines().next().unwrap_or_default();
+        let title = plain_title(tool.title.lines().next().unwrap_or_default());
         section = section.child(row(
             ("info-tool", at),
             "Runs",

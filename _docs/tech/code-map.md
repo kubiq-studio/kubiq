@@ -578,6 +578,7 @@ crates/kubiq/src/
 │   ├── workspace.rs
 │   ├── references.rs
 │   ├── token_usage.rs
+│   ├── tool_names.rs
 │   ├── item.rs
 │   ├── node.rs
 │   ├── tree.rs

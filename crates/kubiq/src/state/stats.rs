@@ -19,6 +19,7 @@ use kubiq_proto::work::AgentId;
 
 use crate::state::conversation::{ConvBlock, Conversation, Run};
 use crate::state::status::{Doing, Lifecycle, Status};
+use crate::state::tool_names::plain_title;
 
 /// One page of the Control screen.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -473,7 +474,7 @@ pub fn current_task(conversation: &Conversation) -> Option<String> {
         .rev()
         .find_map(|block| match block {
             ConvBlock::Tool { call, .. } if !call.title.trim().is_empty() => {
-                Some(call.title.clone())
+                Some(plain_title(&call.title))
             }
             _ => None,
         })
@@ -535,6 +536,7 @@ pub fn pending_title(conversation: &Conversation) -> Option<String> {
             }
         })
         .filter(|title| !title.trim().is_empty())
+        .map(|title| plain_title(&title))
 }
 
 #[cfg(test)]

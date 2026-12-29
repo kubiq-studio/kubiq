@@ -940,7 +940,7 @@ impl Conversation {
             .filter(|block| !block.is_product())
             .find(|block| block.subagent_id() == Some(id))
             .and_then(|block| match block {
-                ConvBlock::Tool { call, .. } => Some(call.title.clone()),
+                ConvBlock::Tool { call, .. } => Some(super::tool_names::plain_title(&call.title)),
                 ConvBlock::Thought { body, .. } => {
                     Some(last_line(body).unwrap_or_else(|| "Thinking".to_string()))
                 }

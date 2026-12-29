@@ -5,9 +5,9 @@ kind: feature
 status: draft
 summary: Editor-like chat tabs — many, movable to any dockable region, each a view onto a host-owned conversation or onto none, drawn by the composer, transcript and tool blocks the whole window shares.
 read_when: you are changing a chat tab, the control that starts or attaches a conversation, or which conversation a tab shows
-updated: 2026-12-27
+updated: 2026-12-29
 verified: 2026-12-15
-code_anchors: [crates/kubiq/src/ui/chat/mod.rs, crates/kubiq/src/ui/chat/sidebar.rs, crates/kubiq/src/state/chat.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/app/chat.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/boot.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/conversation/info.rs, crates/kubiq/src/ui/conversation/lineage.rs, crates/kubiq/src/ui/conversation/find.rs, crates/kubiq/src/ui/conversation/figure.rs, crates/kubiq/src/ui/conversation/fence.rs, crates/kubiq/src/ui/conversation/canvas.rs, crates/kubiq/src/state/canvas.rs, crates/kubiq/src/app/canvas.rs, crates/kubiq/tests/canvas.rs, crates/kubiq/src/state/figures.rs, crates/kubiq/src/app/figures.rs, crates/kubiq/tests/figures.rs, crates/kubiq/src/state/transcript_find.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/ask.rs, crates/kubiq/src/app/ask.rs, crates/kubiq/src/ui/ask.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq/src/state/html_engine.rs, crates/kubiq/src/state/html_engine/takumi.rs, crates/kubiq/src/state/html_engine/raster.rs]
+code_anchors: [crates/kubiq/src/ui/chat/mod.rs, crates/kubiq/src/ui/chat/sidebar.rs, crates/kubiq/src/state/chat.rs, crates/kubiq/src/state/tool_names.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/app/chat.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/boot.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/conversation/info.rs, crates/kubiq/src/ui/conversation/lineage.rs, crates/kubiq/src/ui/conversation/find.rs, crates/kubiq/src/ui/conversation/figure.rs, crates/kubiq/src/ui/conversation/fence.rs, crates/kubiq/src/ui/conversation/canvas.rs, crates/kubiq/src/state/canvas.rs, crates/kubiq/src/app/canvas.rs, crates/kubiq/tests/canvas.rs, crates/kubiq/src/state/figures.rs, crates/kubiq/src/app/figures.rs, crates/kubiq/tests/figures.rs, crates/kubiq/src/state/transcript_find.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/ask.rs, crates/kubiq/src/app/ask.rs, crates/kubiq/src/ui/ask.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq/src/state/html_engine.rs, crates/kubiq/src/state/html_engine/takumi.rs, crates/kubiq/src/state/html_engine/raster.rs]
 depends_on: [feat-workbench]
 review_cycle: monthly
 ---
@@ -247,6 +247,16 @@ no ask is waiting, three dots pulsing a third of a cycle apart, in `Activity`'s 
 them — movement is the only honest thing to draw in a minute of silence, since a spinner claims progress
 nothing measures. It is not drawn while an ask is up. Its appearance scrolls the tail into view like a new
 block.
+
+**A known tool is drawn by its plain name.** `mcp__kubiq-agents__agent_list` reads *Get agent list*, and the
+exact name is the tooltip of the title. `crates/kubiq/src/state/tool_names.rs` holds the names: one table for the
+tools of Kubiq's servers and one for the harness tools whose own name is not plain (`Bash cargo test` reads
+*Run cargo test*). `alias()` reads the spelling of each harness (`mcp__server__tool`, `server: tool`,
+`server_tool`, `tool (server MCP Server)`). The target after the name stays. A tool of an edition's `kubiq-*`
+server that has no entry is its own name in words, and any other unknown tool keeps its title. The tool card, the
+permission prompt, the *needs you* strip, the agent's current activity and the information dialog use it. The
+full-request dialog keeps the exact text, because an answer rests on it. A test in `kubiq-app` fails when a tool
+of the catalogue has no plain name.
 
 **Two things fold, with different rules.** Both judge runs over the blocks *on screen*, so another
 subagent's blocks do not break a run; a sentence or tool call between two thoughts does.
