@@ -91,6 +91,9 @@ pub struct HostOptions {
     pub lines: &'static [Line],
     /// Where a runtime lives. The default is a process for each one.
     pub worker: WorkerMode,
+    /// Refuse a space with a need that this build does not meet (`Manifest::unmet`). The tests of a
+    /// space draw nothing, so they turn it off.
+    pub needs: bool,
     /// The share of one processor for each instance, and what it may use at once before that.
     pub cpu_share: f64,
     pub cpu_burst: Duration,
@@ -114,6 +117,7 @@ impl HostOptions {
             watch: true,
             lines: api::lines(),
             worker: WorkerMode::default(),
+            needs: true,
             cpu_share: CPU_SHARE,
             cpu_burst: CPU_BURST,
             workbench: None,
@@ -866,6 +870,9 @@ impl Instance {
             // A folder is work in progress. A package would change under its user with each Kubiq.
             if api.is_none() && bundle.source() == Source::Package {
                 anyhow::bail!(api::missing(line));
+            }
+            if let Some(why) = manifest.unmet().filter(|_| self.common.options.needs) {
+                anyhow::bail!(why);
             }
             Ok((bundle, manifest, line))
         })();

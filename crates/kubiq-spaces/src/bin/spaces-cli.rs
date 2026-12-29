@@ -482,6 +482,8 @@ fn run(raw: &[String], inspect: bool) -> Result<bool, String> {
         .map(PathBuf::from)
         .unwrap_or_else(|| scratch.clone());
     let mut options = HostOptions::new(&data);
+    // No interface draws here, so no engine is there to need.
+    options.needs = false;
     options.grants = Policy::Ask;
     options.project = args.value("--project").map(PathBuf::from);
     options.watch = args.has("--watch");

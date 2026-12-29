@@ -2,7 +2,8 @@
 //!
 //! The view has no power of its own. It speaks to the program of the space and to nothing else. The
 //! process of the space compiles its files, and the interface runs the result and reads no file. A
-//! build without the feature `nsh` has these types and no compiler, and `ui.nsh` throws [`NEEDS`].
+//! build without the feature `nsh` has these types and no compiler. It does not load a space with
+//! `[ui] nsh = true` (`Manifest::unmet`), and in a test of such a space `ui.nsh` throws [`NEEDS`].
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

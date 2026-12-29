@@ -108,9 +108,11 @@ engine = [
     "dep:libc",
     "dep:landlock",
 ]
+# The interface draws on GPUI Fast. A fact for `Manifest::unmet`, with no dependency behind it.
+gpui-fast = []
 # Compile the views of `ui.nsh`. The interface draws them on GPUI Fast only, so `kubiq-app` turns this
 # on together with its own feature `nsh`. These crates name no GPUI.
-nsh = ["engine", "dep:nsh-bundler", "dep:nsh-base", "dep:nsh-core"]
+nsh = ["engine", "gpui-fast", "dep:nsh-bundler", "dep:nsh-base", "dep:nsh-core"]
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }

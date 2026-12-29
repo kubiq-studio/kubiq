@@ -289,7 +289,12 @@ const OFF: &str = "Off in the settings";
 /// Does the play button of a space work? One that does not read can still be mended in the editor,
 /// and not from a package.
 pub fn opens(s: &Listed, off: bool) -> bool {
-    !off && (s.error.is_none() || s.editable)
+    !off && unmet(s).is_none() && (s.error.is_none() || s.editable)
+}
+
+/// Why this build of Kubiq does not load the space (`requires` in its manifest).
+fn unmet(s: &Listed) -> Option<&'static str> {
+    s.manifest.as_ref().and_then(|m| m.unmet())
 }
 
 /// Does this space run from the folder in which it is written? A published one never changes.
@@ -329,7 +334,10 @@ fn space_card(
     let tags = tags.filter(|tags| !tags.is_empty());
     let reads = !broken || s.editable;
     let opens = opens(s, off);
-    let ink = |colour| if off { theme::text_faint() } else { colour };
+    let unmet = unmet(s);
+    let faint = off || unmet.is_some();
+    let ink = |colour| if faint { theme::text_faint() } else { colour };
+    let words = s.error.clone().or(unmet.map(Into::into));
     let edge = match broken {
         true => theme::danger(),
         false => theme::border_focus(),
@@ -375,7 +383,7 @@ fn space_card(
                 })
                 .line_clamp(if tags.is_some() { 1 } else { 2 })
                 .text_ellipsis()
-                .child(s.error.clone().unwrap_or_else(|| s.description.clone())),
+                .child(words.unwrap_or_else(|| s.description.clone())),
         )
         .children(tags.map(|tags| {
             div()
@@ -416,7 +424,11 @@ fn space_card(
                         Some(IconName::Play),
                         "",
                         false,
-                        if off { OFF } else { "Package not readable" },
+                        match unmet {
+                            _ if off => OFF,
+                            Some(why) => why,
+                            None => "Package not readable",
+                        },
                         |_, _, _| {},
                     )
                     .into_any_element()
@@ -497,6 +509,21 @@ mod tests {
             editable: true,
             forgettable: false,
         }
+    }
+
+    #[test]
+    fn a_space_with_a_need_opens_only_where_the_build_meets_it() {
+        let toml =
+            "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1\"\napi = \"0.7\"\n";
+        let read = |more: &str| Listed {
+            manifest: kubiq_spaces::manifest::Manifest::parse(&format!("{toml}{more}")).ok(),
+            ..listed(Kind::Mine)
+        };
+        assert!(opens(&read(""), false));
+        let fast = opens(&read("requires = [\"gpui-fast\"]\n"), false);
+        assert_eq!(fast, cfg!(feature = "gpui-fast"));
+        let nsh = opens(&read("[ui]\nnsh = true\n"), false);
+        assert_eq!(nsh, cfg!(feature = "nsh"));
     }
 
     #[test]

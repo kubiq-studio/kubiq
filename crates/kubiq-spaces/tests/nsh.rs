@@ -6,6 +6,7 @@ mod common;
 use common::*;
 use kubiq_spaces::host::Policy;
 use kubiq_spaces::nsh::NEEDS;
+use kubiq_spaces::proto::Event;
 
 const NSH: &str = "[ui]\nnsh = true\n";
 
@@ -59,17 +60,37 @@ fn a_view_needs_its_key_its_api_and_the_permission() {
     let why = h.crashed(2);
     assert!(why.contains("ui.nsh needs API 0.7"), "{why}");
 
-    let mut h = Harness::new(Policy::DenyAll);
+    let dir = view(&fast(&toml(NSH)).replace("0.7", "0.6"), VIEW);
+    h.open(3, dir.path());
+    let why = h.crashed(3);
+    assert!(why.contains("space.requires needs API 0.7"), "{why}");
+
+    let mut h = Harness::with(Policy::DenyAll, |o| o.needs = false);
     let dir = view(&toml(NSH), VIEW);
     h.open(1, dir.path());
     let line = h.line("failed").text;
     assert!(line.contains("PermissionError ui:nsh"), "{line}");
 }
 
+fn fast(toml: &str) -> String {
+    toml.replace("[space]\n", "[space]\nrequires = [\"gpui-fast\"]\n")
+}
+
 #[cfg(not(feature = "nsh"))]
 #[test]
-fn a_build_without_nsh_says_what_the_view_needs() {
+fn a_build_without_nsh_does_not_load_the_space() {
     let mut h = Harness::new(Policy::AllowAll);
+    for (id, toml) in [(1, toml(NSH)), (2, fast(&toml(""))), (3, fast(&toml(NSH)))] {
+        let dir = view(&toml, VIEW);
+        h.open(id, dir.path());
+        let why = h.crashed(id);
+        assert!(why.contains("requires"), "{why}");
+        let ran =
+            |e: &Event| matches!(e, Event::Console { line, .. } if line.text.contains("open"));
+        assert!(!h.seen.iter().any(ran), "code of the space ran");
+    }
+    // A test of the space draws nothing, so it runs, and the call says what is missing.
+    let mut h = Harness::with(Policy::AllowAll, |o| o.needs = false);
     let dir = view(&toml(NSH), VIEW);
     h.open(1, dir.path());
     let line = h.line("failed").text;
@@ -80,7 +101,7 @@ fn a_build_without_nsh_says_what_the_view_needs() {
 mod built {
     use super::*;
     use kubiq_spaces::nsh::{BRIDGE, Said, Told};
-    use kubiq_spaces::proto::{Event, Request};
+    use kubiq_spaces::proto::Request;
     use serde_json::json;
 
     fn say(h: &Harness, said: Said) {

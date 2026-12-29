@@ -189,7 +189,7 @@ declare module "kubiq" {
     /**
      * `file` is a path inside the space, for example `ui/App.tsx`. The view may import other files of
      * the space and its `[libs]`. It needs `nsh = true` under `[ui]` and the permission `ui:nsh`, or a
-     * `PermissionError` comes. A build of Kubiq on the stock GPUI has no NSH, and the call throws there.
+     * `PermissionError` comes. Kubiq on the stock GPUI has no NSH and does not load such a space.
      * @since 0.7
      */
     nsh(id: string, file: string, options?: { data?: unknown }): NshSurface;

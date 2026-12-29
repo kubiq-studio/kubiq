@@ -22,7 +22,7 @@ The complete source is on this page. Read [nsh.md](../reference/nsh.md) first.
 * **The program holds the jobs, the view holds the filter.** The filter is only a matter of the screen.
 * **The view gets the jobs with `call`.** `data` keeps its first value, and a `call` gives the current one.
 * **One event, `jobs`, with the whole list.** The list is short, and the view cannot miss a change.
-* **A form stands in for the view.** The space runs on the stock GPUI and without the permission.
+* **A form stands in for the view.** The space runs without the permission, and a test sees the form.
 
 ## Files
 
@@ -50,6 +50,7 @@ name = "NSH queue"
 version = "0.1.0"
 api = "0.7"
 entry = "src/main.tsx"
+requires = ["gpui-fast"]
 [ui]
 nsh = true
 ```

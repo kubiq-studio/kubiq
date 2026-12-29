@@ -514,6 +514,7 @@ manifest = 1
 tags = ["a"]
 pane = "left"
 scope = "app"
+requires = ["gpui-fast"]
 id = "a.b"
 name = "B"
 version = "1.0.0"

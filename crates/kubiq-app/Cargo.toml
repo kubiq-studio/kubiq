@@ -64,6 +64,7 @@ gpui-fast = [
     "kubiq/gpui-fast",
     "gpui-component/gpui-fast",
     "gpui-kit-assets/gpui-fast",
+    "kubiq-host/gpui-fast",
 ]
 
 # Views of a space in TSX (`ui.nsh`, D341). The host compiles them and the interface draws them, so

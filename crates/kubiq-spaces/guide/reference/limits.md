@@ -39,7 +39,7 @@ Read this before you promise a screen. Each row has a way that works now. The sh
 
 | Not possible | Do this |
 |---|---|
-| A view needs Kubiq on GPUI Fast. On the stock GPUI `ui.nsh` throws | Catch the error and open a form: [nsh.md](nsh.md#errors) |
+| Kubiq on the stock GPUI does not load a space with a view | Use a form for a space that must run on each build: [nsh.md](nsh.md#choose-the-surface) |
 | A view has no file, program, network, window or clipboard | Call a function of the program |
 | A view does not import `kubiq`, a picture or a CSS file, and has no `import()` | [nsh.md](nsh.md#imports-of-a-view) |
 | A test does not run a view | [testing.md](testing.md#a-space-with-an-nsh-view) |

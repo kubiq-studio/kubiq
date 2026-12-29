@@ -90,7 +90,7 @@ try {
   view.expose("add", (by: number) => (count += by));
   layout.set({ centre: view });
 } catch (error) {
-  // Kubiq on the stock GPUI has no NSH, and the user can refuse the permission.
+  // The user can refuse the permission, and a view can have an error.
   const form = ui.a2ui("main");
   form.render(() => <Text text={String(error)} tone="muted" />);
   layout.set({ centre: form });
@@ -176,12 +176,12 @@ pub fn files(template: &str, id: &str, name: &str) -> Result<Vec<(&'static str, 
     };
     let line = api::newest(api::lines());
     let types = |name: &str| line.types.iter().find(|(n, _)| *n == name).unwrap().1;
-    let ui = match template {
-        "nsh" => "[ui]\nnsh = true\n\n",
-        _ => "",
+    let (requires, ui) = match template {
+        "nsh" => ("requires = [\"gpui-fast\"]\n", "[ui]\nnsh = true\n\n"),
+        _ => ("", ""),
     };
     let manifest = format!(
-        "manifest = 1\n\n[space]\nid = {}\nname = {}\nversion = \"0.1.0\"\napi = \"{}\"\nentry = \"{entry}\"\ndescription = \"\"\n\n# A space has no power without an entry here. The manifest editor and `space.schema.json` have the keys.\n# [permissions.http]\n# hosts = [\"api.example.com\"]\n\n{ui}[limits]\nmemory_mb = 64\nstep_ms = 2000\n",
+        "manifest = 1\n\n[space]\nid = {}\nname = {}\nversion = \"0.1.0\"\napi = \"{}\"\nentry = \"{entry}\"\ndescription = \"\"\n{requires}\n# A space has no power without an entry here. The manifest editor and `space.schema.json` have the keys.\n# [permissions.http]\n# hosts = [\"api.example.com\"]\n\n{ui}[limits]\nmemory_mb = 64\nstep_ms = 2000\n",
         quoted(id),
         quoted(name),
         line.short()

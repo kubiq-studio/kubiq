@@ -10,7 +10,10 @@ Views in TSX that Kubiq draws with NSH.
 - **NSH views.** `ui.nsh(id, file, options)` opens a surface from a `.tsx` file of the space. The view imports
   `nsh` and `nsh/base`, and it speaks to the program with `kubiq/nsh`: `space.data`, `on`, `emit` and `call`.
   The surface has `emit`, `on` and `expose`, as a page does. It needs `nsh = true` under `[ui]`, the
-  permission `ui:nsh` and the scope `ui-nsh`. Only Kubiq on GPUI Fast has NSH. The call throws elsewhere.
+  permission `ui:nsh` and the scope `ui-nsh`. Only Kubiq on GPUI Fast has NSH. Another build does not load a
+  space with `nsh = true`.
+- **Requirements.** `requires = ["gpui-fast"]` under `[space]` names what the build of Kubiq must have. Another
+  build does not load the space, and says why.
 
 `Surface.kind` has the new value `nsh`, and `PermissionError.permission` the new value `ui:nsh`.
 No name changed and nothing went away, so a space moves from 0.6 with one edit: `api = "0.7"`.

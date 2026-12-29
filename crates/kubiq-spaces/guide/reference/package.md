@@ -40,6 +40,7 @@ license = "MIT"
 tags = ["kubernetes", "logs"] # words that the list of spaces shows, 12 at most
 pane = "right"                # where the space opens: centre (default), left, right or bottom
 scope = "project"             # what it runs in: project (default) or app, see "Project or application"
+requires = ["gpui-fast"]      # from api 0.7: only a build of Kubiq on GPUI Fast loads the space
 
 [libs]                        # see "Libraries" below
 dagre = { path = "vendor/dagre.mjs", version = "3.1.5", license = "MIT", sha256 = "<64 hex digits>" }

@@ -7873,8 +7873,9 @@ one config root, because two hosts on one root corrupt `projects.toml`.
 `ui.nsh(id, file)` is a fourth kind of surface beside a form, a canvas and a page. The host compiles the
 `.tsx` files with the compiler of NSH, and the interface mounts the result with `nsh-platform-gpui`. The view
 exchanges messages with the program of its space, as a page does. The feature `nsh` turns it on and brings
-`gpui-fast`, because NSH draws on GPUI Fast only (`D340`). In a stock build `ui.nsh` throws an error that
-names the reason. The NSH crates are `=0.11.1`, and all of them move together.
+`gpui-fast`, because NSH draws on GPUI Fast only (`D340`). A stock build does not load a space with
+`[ui] nsh = true`: `Manifest::unmet` refuses it before any code of it runs. A space without a view can ask
+for the same with `requires = ["gpui-fast"]`. The NSH crates are `=0.11.1`, and all of them move together.
 
 **Why:** an author gets signals, virtual lists, Tailwind classes and about 60 components, drawn by Kubiq itself
 with no browser. The logic and the powers of a space stay in its worker process, and so does the compiler of the
@@ -7897,7 +7898,7 @@ view. NSH as the program of a space, because its engine has no process of its ow
 interface, because the interface reads no file of a space.
 
 **Cost:** a defect of QuickJS or NSH is a defect of the interface process. NSH is young and each version can
-change. A bump needs a new vendored copy. A space with a view needs a second screen for a stock build. The
+change. A bump needs a new vendored copy. A space with a view does not run on a stock build. The
 binary of a Fast build is larger.
 
 ## Related docs

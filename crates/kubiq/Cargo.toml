@@ -37,6 +37,7 @@ gpui-fast = [
     "gpui-terminal/gpui-fast",
     "gpui-kit/gpui-fast",
     "gpui-webview/gpui-fast",
+    "kubiq-spaces/gpui-fast",
 ]
 # The views of `ui.nsh` in a space (D341). NSH draws on GPUI Fast only, so it brings that engine.
 nsh = ["gpui-fast", "dep:nsh-platform-gpui", "dep:nsh-engine", "dep:nsh-core", "dep:nsh-base"]
@@ -362,7 +363,9 @@ objc2-core-video = { version = "0.3.2", default-features = false, features = [
 # frame can be decoded. The same crates.io release `gpui` resolves to — a skew would be two
 # `scap` crates and a match that never fires. macOS decodes `CVImageBuffer` through `objc2-core-video`.
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
-zed-scap = { version = "0.3.0", default-features = false }
+# The features are those that stock GPUI gives it: a build on GPUI Fast has no other source of them,
+# and the crate does not compile on Linux without one.
+zed-scap = { version = "0.3.0", default-features = false, features = ["x11"] }
 
 # Pin windows-capture to the 1.4 line on Windows: zed-scap 0.3.0 asks for `^1.3.6` and needs
 # the 1.4 API (`Context`, `as_nopadding_buffer`) but predates the 1.5 `Settings::new` breakage

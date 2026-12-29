@@ -522,6 +522,7 @@ impl Remote {
                     .life
                     .ended()
                     .unwrap_or_else(|| "its pipe closed".into());
+                let how = how.trim_end_matches('.');
                 self.fail(format!("The process of the space ended: {how}."));
                 return None;
             }

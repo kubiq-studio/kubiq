@@ -207,7 +207,8 @@ yes of the user (`D323`).
 - The view has the colours of the theme and follows a change of it.
 - Its console lines and its errors are in the Console of the space.
 - A call into the view that is too long ends. A view that cannot continue shows a note, and the program goes on.
-- A build on the stock GPUI throws an error at `ui.nsh`. The template `nsh` shows a form there.
+- `requires = ["gpui-fast"]` under `[space]` names a need of the space. `[ui] nsh = true` includes it. A build
+  that does not meet it does not load the space: the card has the reason and no Play, and no code of it runs.
 
 ### More of Kubiq
 
@@ -450,7 +451,9 @@ four tools of `kubiq-spaces` (`D339`):
 | The harness of an own agent does not start | `agents.start` fails with a sentence. The harness error stays in the transcript |
 | No keychain, or it is locked | `secrets` fails and says so. A secret is kept nowhere else |
 | No browser on the machine | A page of an HTML surface is a picture that says so |
-| A build has no NSH, a view does not compile, or the user refused `ui:nsh` | `ui.nsh` throws. The program can open a form |
+| A build does not meet `requires`, or has no NSH for `[ui] nsh = true` | The space does not load, and its card has the reason |
+| The process of a space does not start, or ends by a signal | The crash card has the error of the system, or the signal and the first error output |
+| A view does not compile, or the user refused `ui:nsh` | `ui.nsh` throws. The program can open a form |
 | An NSH view fails when it starts, or its program stops | The view ends and its surface shows a note. The Console has the reason |
 | An NSH view sends too much | A call rejects. Other messages are lost, and the Console says so once |
 | The window gives no picture for an agent | The tool answers the reason, and what the user can do |

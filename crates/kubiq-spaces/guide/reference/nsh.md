@@ -16,8 +16,8 @@ nsh.dev is also Markdown at its address plus `.md`.
 | An NSH view, `ui.nsh` | A custom layout or control, direct feedback to the pointer, a long list with rows of your own design, motion |
 | An HTML page, `ui.html` | A library that needs the DOM, such as d3. A space that needs a picture on the stock GPUI: [html.md](html.md) |
 
-An NSH view needs Kubiq on GPUI Fast. A form works on each build of Kubiq. Keep the main content and the
-controls in forms, and use a view for the one part that needs it.
+Only Kubiq on GPUI Fast loads a space with an NSH view. For a space that must run on each build of Kubiq,
+use a form. Keep the main content and the controls in forms, and use a view for the one part that needs it.
 
 ## How it works in a space
 
@@ -33,12 +33,17 @@ A space with a view has two programs.
 Do all heavy work and all input and output in the program. The view cannot read a file, run a program, use the
 network, open a window or read the clipboard.
 
-The manifest needs `api = "0.7"` and this table:
+The manifest needs `api = "0.7"` and these keys:
 
 ```toml
+[space]
+requires = ["gpui-fast"]
+
 [ui]
 nsh = true
 ```
+
+`nsh = true` includes the requirement. Write `requires` too, so that a reader sees it.
 
 The user allows the permission `ui:nsh` on the consent card. The user can turn off the scope `ui-nsh`,
 "NSH views": [scopes.md](scopes.md).
@@ -55,6 +60,7 @@ name = "NSH hello"
 version = "0.1.0"
 api = "0.7"
 entry = "src/main.ts"
+requires = ["gpui-fast"]
 [ui]
 nsh = true
 ```
@@ -154,12 +160,12 @@ The types of `kubiq/nsh` are in `view.d.ts`. A new space from the template
 | Case | Error |
 |---|---|
 | No permission, or the scope is off | `PermissionError` with `.permission === "ui:nsh"` |
-| Kubiq on the stock GPUI | `Error`: `An NSH surface requires Kubiq on GPUI Fast. This build uses the stock GPUI.` |
+| A test (`space_test`) in Kubiq on the stock GPUI | `Error`: `An NSH surface requires Kubiq on GPUI Fast. This build uses the stock GPUI.` |
 | No `nsh = true` under `[ui]` | `Error` |
 | The view does not compile, or an import is refused | `Error` with the file name |
 
-A space that must run on each build of Kubiq opens a form in the `catch`, as the example does. Show the text of
-the error in the form. A compile error of your view then stays visible.
+Kubiq on the stock GPUI does not load the space, so there the program does not start. Open a form in the
+`catch`, as the example does, and show the text of the error in it. A compile error of your view then stays visible.
 
 An error that comes while the view runs goes to the console. After a fatal error the surface shows
 `The view stopped. The console has the reason.` A save of a file reloads the space, and the view starts again.

@@ -60,8 +60,8 @@ card has the row **Run views of the space inside Kubiq** at medium risk. A view 
 programs or the network. It gives less protection than a form or an HTML page, so allow it only for a space
 that you trust. To turn views off, turn off **NSH views** in [Spaces settings](settings-spaces).
 
-NSH views need a Kubiq that is built on GPUI Fast. On another build, the space shows a note or a simpler
-screen in that place.
+A space can require a Kubiq that is built on GPUI Fast. Each space with an NSH view does. On another build,
+its card shows **This space requires Kubiq on GPUI Fast**, and it does not open.
 
 ### The files of a space
 
