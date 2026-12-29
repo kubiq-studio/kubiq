@@ -867,6 +867,15 @@ fn the_kubiq_agent_lives_beside_the_dashboard_and_in_no_list(cx: &mut TestAppCon
         assert!(state.agents(cx).unwrap().on_screen(second));
         assert!(state.agents_work(cx).unwrap().agent(second).is_some());
     });
+    // Focus mode finds the columns of the window, and not those of the project on screen.
+    fixture.state.update(cx, |state, cx| {
+        state.set_rail_mode(RailMode::AGENTS, cx);
+        state.close_all_conversations(cx);
+        state.set_rail_mode(RailMode::AGENTS_ALL, cx);
+        let slot = state.agents(cx).unwrap().columns[0].slot;
+        let host = kubiq::state::ChatHost::Column(slot);
+        assert_eq!(state.chat_host_slot(host, cx), Some(slot));
+    });
 }
 
 /// One click starts the agent in a window that does not hold its project yet. The start waits for
@@ -952,4 +961,20 @@ fn one_click_starts_the_kubiq_agent_with_no_project_yet(cx: &mut TestAppContext)
     assert_eq!(asked(fixture.said()), [true]);
     tell(cx, preferences());
     assert_eq!(asked(fixture.said()), Vec::<bool>::new(), "one start");
+}
+
+/// The panel asks for the project alone. A click before the answer is still a start (`D342`).
+#[gpui::test]
+fn a_click_while_the_panel_asks_for_the_project_starts_the_agent(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture
+        .state
+        .update(cx, |state, cx| state.show_kubiq_agent(cx));
+    cx.run_until_parked();
+    fixture.state.update(cx, |state, cx| {
+        assert_eq!(state.kubiq_status(cx), KubiqStatus::Starting);
+        assert!(!state.stats.kubiq.wake, "the panel starts nothing");
+        state.wake_kubiq_agent(cx);
+        assert!(state.stats.kubiq.wake, "the start waits for the project");
+    });
 }

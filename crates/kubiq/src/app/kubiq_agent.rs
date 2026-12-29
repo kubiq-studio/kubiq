@@ -91,7 +91,7 @@ impl AppState {
     /// The conversation that waits for the user to restore it, because automatic restore is off.
     pub fn stopped_kubiq_agent(&self, cx: &App) -> Option<AgentId> {
         let open = self.projects.get(&self.kubiq_project(cx)?)?;
-        let agent = open.chats.first()?.attached?;
+        let agent = open.chats.iter().find_map(|tab| tab.attached)?;
         open.stopped_chats.contains(&agent).then_some(agent)
     }
 
@@ -129,7 +129,11 @@ impl AppState {
         match self.kubiq_status(cx) {
             KubiqStatus::Here(agent) => self.reveal_kubiq_agent(agent, cx),
             KubiqStatus::Elsewhere => self.show_kubiq_agent_elsewhere(cx),
-            KubiqStatus::Starting => self.stats.kubiq.reveal = true,
+            KubiqStatus::Starting => {
+                self.stats.kubiq.reveal = true;
+                // The panel may have asked for the project alone. Then this click is the start.
+                self.stats.kubiq.wake |= self.kubiq_project(cx).is_none();
+            }
             KubiqStatus::Stopped => {
                 self.stats.kubiq.reveal = true;
                 self.restore_kubiq_agent(cx);
@@ -173,7 +177,9 @@ impl AppState {
     }
 
     /// Open the definition of the agent. What the user saves there applies at the next start.
+    /// The definition is on the host of this machine, so Settings goes to that host.
     pub fn edit_kubiq_prompt(&mut self, cx: &mut Context<Self>) {
+        self.bus.set_active(HostRef::Local);
         self.edit_definition(KUBIQ_DEFINITION, cx);
     }
 
@@ -298,8 +304,10 @@ impl AppState {
         self.bus
             .send_to(HostRef::Local, Message::OpenKubiqAgent { start });
         // The panel offers the prompt only when there is a definition. A list that arrives closes
-        // the definition form, so an open form stops the ask.
-        if self.workbench.settings.definition_form.is_none() {
+        // the definition form, so an open form stops the ask. Settings on another host has the list
+        // of that host.
+        if self.workbench.settings.definition_form.is_none() && self.bus.active() == HostRef::Local
+        {
             self.bus
                 .send_to(HostRef::Local, Message::ListAgentDefinitions);
         }

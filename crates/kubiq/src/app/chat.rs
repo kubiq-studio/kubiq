@@ -51,16 +51,16 @@ impl AppState {
     /// The composer slot of a chat panel that has something attached, or `None` — a tab attached
     /// to nothing, or a column that is gone.
     pub fn chat_host_slot(&self, host: ChatHost, cx: &App) -> Option<usize> {
-        let open = self.open_project(cx)?;
         match host {
-            ChatHost::Tab(id) => open
+            ChatHost::Tab(id) => self
+                .open_project(cx)?
                 .chats
                 .iter()
                 .find(|tab| tab.id == id)
                 .filter(|tab| tab.attached.is_some())
                 .map(|tab| tab.slot),
-            ChatHost::Column(slot) => open
-                .agents
+            ChatHost::Column(slot) => self
+                .agents(cx)?
                 .columns
                 .iter()
                 .find(|column| column.slot == slot)
