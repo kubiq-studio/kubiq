@@ -60,7 +60,7 @@ mod with {
     use nsh_platform_gpui::{App as Runs, AppOptions, AppView, Appearance, Bundle, Limits};
     use serde_json::{Value, json};
 
-    use crate::theme::{self, ThemeId};
+    use crate::theme::{self, Family, Role};
     use crate::ui::spaces::surface::{Chain, note};
     use crate::ui::spaces::view::SpaceView;
 
@@ -166,7 +166,8 @@ mod with {
         calls: HashMap<u64, HostCall>,
         /// Why the view does not run.
         over: Option<String>,
-        theme: Option<ThemeId>,
+        /// The tokens that the view has, and whether they are dark.
+        theme: Option<(String, bool)>,
         scale: f32,
         _hear: Task<()>,
     }
@@ -288,25 +289,28 @@ mod with {
             if let Some(why) = &self.over {
                 return note(why, IconName::TriangleAlert);
             }
-            let theme = theme::Theme::current().id;
-            if self.theme.replace(theme) != Some(theme) {
+            // The user can change the accent, a colour or a size with no other theme.
+            let theme = (tokens(), theme::Theme::current().is_dark());
+            if self.theme.as_ref() != Some(&theme) {
                 self.view.update(cx, |view, cx| {
-                    let set = view.set_theme_overrides(Some(&tokens()), cx);
+                    let set = view.set_theme_overrides(Some(&theme.0), cx);
                     debug_assert!(set.is_ok(), "the tokens are ours, so they parse: {set:?}");
                     view.set_appearance(
-                        match theme::Theme::current().is_dark() {
+                        match theme.1 {
                             true => Appearance::Dark,
                             false => Appearance::Light,
                         },
                         cx,
                     );
                 });
+                self.theme = Some(theme);
             }
-            // The view follows the zoom of a board, as text does.
-            if (self.scale - chain.scale).abs() > 0.001 {
-                self.scale = chain.scale;
+            // The view follows the size of the interface and the zoom of a board, as text does.
+            let scale = chain.scale * theme::ui_scale();
+            if (self.scale - scale).abs() > 0.001 {
+                self.scale = scale;
                 self.view
-                    .update(cx, |view, cx| view.set_ui_scale(chain.scale, cx));
+                    .update(cx, |view, cx| view.set_ui_scale(scale, cx));
             }
             div()
                 .size_full()
@@ -400,7 +404,9 @@ mod with {
     }
 
     /// The palette as the tokens of shadcn/ui, which the classes of a view name: `bg-primary`,
-    /// `text-muted-foreground`. The view has the palette of the window in light and in dark.
+    /// `text-muted-foreground`. The view has the palette of the window in light and in dark. The steps of
+    /// Tailwind get the look of Kubiq too: `rounded-*` is square, but not `rounded-full`, and `text-xs` to
+    /// `text-lg` are the type sizes of the chrome.
     fn tokens() -> String {
         let css = |c: Rgba| {
             let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
@@ -421,13 +427,19 @@ mod with {
             ("popover-foreground", theme::text()),
             ("primary", theme::accent()),
             ("primary-foreground", theme::on_accent()),
+            ("primary-muted", theme::accent_muted()),
+            ("primary-soft", theme::accent_soft()),
             ("secondary", theme::surface_raised()),
             ("secondary-foreground", theme::text()),
             ("muted", theme::surface()),
             ("muted-foreground", theme::text_muted()),
+            ("faint-foreground", theme::text_faint()),
+            ("disabled", theme::disabled_fill()),
+            ("disabled-foreground", theme::disabled_text()),
             ("accent", theme::hover()),
             ("accent-foreground", theme::text()),
             ("destructive", theme::danger()),
+            ("destructive-soft", theme::danger_soft()),
             ("border", theme::border()),
             ("input", theme::border()),
             ("ring", theme::border_focus()),
@@ -442,6 +454,23 @@ mod with {
         .into_iter()
         .map(|(name, colour)| (name.to_string(), css(colour).into()))
         .collect();
-        json!({"cssVars": {"light": all, "dark": all}}).to_string()
+        let mut steps = serde_json::Map::new();
+        steps.insert("radius".into(), "0px".into());
+        for step in ["xs", "sm", "md", "lg", "xl", "2xl", "3xl", "4xl"] {
+            steps.insert(format!("radius-{step}"), "0px".into());
+        }
+        // The scale of the interface goes to the whole view, so it is not in a size here.
+        for (step, role) in [
+            ("xs", Role::Meta),
+            ("sm", Role::Label),
+            ("base", Role::Body),
+            ("lg", Role::Title),
+        ] {
+            let size = f32::from(theme::font(Family::Chrome, role)) / theme::ui_scale();
+            steps.insert(format!("text-{step}"), format!("{size}px").into());
+        }
+        let mono = format!("\"{}\", monospace", theme::MONO_FONT);
+        steps.insert("font-mono".into(), mono.into());
+        json!({"cssVars": {"theme": steps, "light": all, "dark": all}}).to_string()
     }
 }

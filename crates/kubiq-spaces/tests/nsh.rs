@@ -100,7 +100,7 @@ fn a_build_without_nsh_does_not_load_the_space() {
 #[cfg(feature = "nsh")]
 mod built {
     use super::*;
-    use kubiq_spaces::nsh::{BRIDGE, Said, Told};
+    use kubiq_spaces::nsh::{BRIDGE, KIT, Said, Told};
     use kubiq_spaces::proto::Request;
     use serde_json::json;
 
@@ -117,6 +117,26 @@ mod built {
             Event::NshTold { told, .. } => told,
             _ => unreachable!(),
         }
+    }
+
+    #[test]
+    fn the_kit_comes_with_a_view_of_api_0_8() {
+        let app = VIEW.replace(
+            "import { Button } from \"nsh/base\";",
+            "import { Button } from \"kubiq/nsh/kit\";",
+        );
+        let mut h = Harness::new(Policy::AllowAll);
+        let dir = view(&toml(NSH).replace("0.7", "0.8"), &app);
+        h.open(1, dir.path());
+        let Event::Nsh { modules, .. } = h.wait(|e| matches!(e, Event::Nsh { .. })) else {
+            unreachable!()
+        };
+        assert!(modules.iter().any(|m| m.name == KIT));
+
+        let dir = view(&toml(NSH), &app);
+        h.open(2, dir.path());
+        let line = h.line("failed").text;
+        assert!(line.contains("needs API 0.8"), "{line}");
     }
 
     #[test]

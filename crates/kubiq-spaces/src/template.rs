@@ -99,21 +99,22 @@ try {
 
 const TEMPLATE_VIEW: &str = r#"/// <reference path="view.d.ts" />
 // A view has no `kubiq` API. It speaks to the script with `space`.
-import { mount, signal, Text, View } from "nsh";
-import { Button } from "nsh/base";
+// The controls of `kubiq/nsh/kit` have the look of Kubiq.
+import { mount, signal, Text } from "nsh";
 import { space } from "kubiq/nsh";
+import { Button, Card, Panel } from "kubiq/nsh/kit";
 
 function App() {
   const count = signal(0);
   const add = async () => count.set(await space.call<number>("add", 1));
   return (
-    <View class="flex-1 gap-3 p-4">
-      <Text class="text-xl text-foreground">{space.data.title}</Text>
-      <Text class="text-muted-foreground">{count()} clicks</Text>
-      <Button onPress={add} class="self-start rounded bg-primary px-3 py-2 active:opacity-60">
-        <Text class="text-primary-foreground">Click</Text>
-      </Button>
-    </View>
+    <Panel class="gap-3 p-4">
+      <Text class="text-lg">{space.data.title}</Text>
+      <Card tone="accent" class="p-3">
+        <Text class="text-muted-foreground">{count()} clicks</Text>
+      </Card>
+      <Button variant="primary" onPress={add} class="self-start">Click</Button>
+    </Panel>
   );
 }
 

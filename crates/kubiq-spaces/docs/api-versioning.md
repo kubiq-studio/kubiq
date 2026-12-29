@@ -7,7 +7,7 @@ without a break of existing spaces.
 
 | Contract | Version | Reader |
 |---|---|---|
-| The API: `kubiq`, `kubiq/a2ui`, `kubiq/jsx-runtime`, `window.space`, `page.css`, the meaning of the powers | Semver, one number for all | `space.api` in the manifest |
+| The API: `kubiq`, `kubiq/a2ui`, `kubiq/jsx-runtime`, `window.space`, `page.css`, `kubiq/nsh`, `kubiq/nsh/kit`, the meaning of the powers | Semver, one number for all | `space.api` in the manifest |
 | The manifest and the package | A whole number, `manifest = 1` | The host, first |
 | `__host`, `proto.rs` | None, they are private | Kubiq only |
 

@@ -7,6 +7,7 @@ use crate::api::{File, Line};
 use crate::bundle::Bundle;
 use crate::grants::sha256_hex;
 use crate::manifest::{self, Manifest};
+use crate::nsh::KIT;
 use crate::paths;
 use crate::runtime::transpile::{self, Map};
 
@@ -105,6 +106,15 @@ pub fn resolve(
     if let Some((_, file)) = line.modules.iter().find(|(name, _)| *name == spec) {
         return Ok(format!("{INTERNAL}{file}"));
     }
+    if spec == KIT {
+        return match (line.version.major, line.version.minor) >= (0, 8) {
+            true => Ok(KIT.into()),
+            false => Err(format!(
+                "`{KIT}` needs API 0.8, and space.api is `{}`.",
+                line.short()
+            )),
+        };
+    }
     if spec.starts_with("kubiq:") || spec.starts_with("kubiq/") {
         return Err(format!(
             "`{spec}` is not a module of the space API. The modules are `kubiq`, `kubiq/a2ui` and `kubiq/jsx-runtime`."
@@ -192,6 +202,10 @@ impl Sdk {
 pub fn read(bundle: &Bundle, manifest: &Manifest, name: &str) -> Result<String, String> {
     if name.starts_with(INTERNAL) {
         return Err(format!("`{name}` is not a file of the space."));
+    }
+    // The compile of a view has the kit and does not read it here.
+    if name == KIT {
+        return Err(format!("Only an NSH view can import `{KIT}`."));
     }
     let bytes = bundle
         .read(name)

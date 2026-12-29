@@ -5,8 +5,8 @@ kind: feature
 status: current
 summary: Spaces, the small TypeScript applications that run inside Kubiq — the Spaces mode that runs them, the project in which each one is written, the registry of signed versions, the consent card and the scopes that the settings turn off, the manifest editor, the tests of a space, and the `kubiq-spaces` tools of an agent.
 read_when: you are changing how a space runs, what it may do, the Spaces mode, how a space is edited or published, the settings of spaces, the manifest editor, the space API, a space test or the `kubiq-spaces` tools
-updated: 2026-12-28
-verified: 2026-12-28
+updated: 2026-12-29
+verified: 2026-12-29
 code_anchors: [crates/kubiq-spaces/src/lib.rs, crates/kubiq-spaces/src/host.rs, crates/kubiq-spaces/src/nsh.rs, crates/kubiq/src/ui/spaces/nsh.rs, crates/kubiq-spaces/src/scopes.rs, crates/kubiq-spaces/src/testing.rs, crates/kubiq-spaces/src/work.rs, crates/kubiq-spaces/src/workshop.rs, crates/kubiq-spaces/src/manifest_edit.rs, crates/kubiq-spaces/src/assets.rs, crates/kubiq-proto/src/spaces.rs, crates/kubiq-host/src/spaces/mod.rs, crates/kubiq-host/src/spaces/bench.rs, crates/kubiq-host/src/mcp/spaces.rs, crates/kubiq-host/src/mcp/space_channel.rs, crates/kubiq-host/src/mcp/format.rs, crates/kubiq-host/src/spaces/talk.rs, crates/kubiq-host/src/spaces/listen.rs, crates/kubiq-spaces/src/channel.rs, crates/kubiq/src/app/spaces.rs, crates/kubiq/src/app/space_picture.rs, crates/kubiq/src/ui/spaces/places.rs, crates/kubiq/src/ui/spaces/hub.rs, crates/kubiq/src/ui/spaces/code.rs, crates/kubiq/src/ui/spaces/docks.rs, crates/kubiq/src/ui/spaces/settings.rs, crates/kubiq/src/ui/spaces/manifest.rs, crates/kubiq-spaces/src/picks.rs, crates/kubiq-spaces/src/connections.rs, crates/kubiq-spaces/src/secrets.rs, crates/kubiq-spaces/src/shell.rs, crates/kubiq-spaces/src/tools.rs, crates/kubiq-spaces/src/agent_runs.rs, crates/kubiq-spaces/src/grants.rs, crates/kubiq-host/src/spaces/connections.rs, crates/kubiq-host/src/spaces/secrets.rs, crates/kubiq-host/src/spaces/tools.rs, crates/kubiq-host/src/spaces/agent_runs.rs, crates/kubiq/src/ui/spaces/pick.rs, crates/kubiq/src/ui/spaces/setup.rs, crates/kubiq/src/ui/spaces/step.rs, crates/kubiq-spaces/src/dialogs.rs, crates/kubiq-spaces/src/instances.rs, crates/kubiq-host/src/spaces/instances.rs, crates/kubiq-host/src/mcp/space_user.rs, crates/kubiq-host/src/mcp/sql/space.rs, crates/kubiq-host/src/mcp/store/space.rs, crates/kubiq-host/src/mcp/browser/space.rs, crates/kubiq/src/app/browser/space.rs, crates/kubiq-spaces/src/oidc.rs, crates/kubiq-spaces/src/editor.rs, crates/kubiq/src/ui/spaces/view.rs, crates/kubiq/src/ui/spaces/surface.rs]
 depends_on: [tech-transport, tech-architecture, feat-workbench]
 review_cycle: monthly
@@ -204,7 +204,9 @@ yes of the user (`D323`).
   network, no process, no clipboard, no window and no file dialog.
 - It draws only inside its surface. It gets the keys after a press in it or the Tab key, and not by its own code.
 - The manifest needs `[ui] nsh = true`. The consent card has a row for it, and the scope is `ui-nsh`.
-- The view has the colours of the theme and follows a change of it.
+- The view has the look of the theme and follows a change of it: the colours, square corners, the type sizes and
+  the interface size. `kubiq/nsh/kit` (API 0.8) has the controls of Kubiq, with the coloured left edge. The
+  template and the guide use it. A view can still draw its own look.
 - Its console lines and its errors are in the Console of the space.
 - A call into the view that is too long ends. A view that cannot continue shows a note, and the program goes on.
 - `requires = ["gpui-fast"]` under `[space]` names a need of the space. `[ui] nsh = true` includes it. A build
@@ -424,7 +426,8 @@ four tools of `kubiq-spaces` (`D339`):
   back. `workshop.rs` does the publish.
 - **NSH views.** `kubiq-spaces/src/nsh.rs` has the messages, and `build()` compiles a view and each file that it
   imports (feature `nsh`), in the worker. `Ask::NshOpen` brings the call of the worker to the host, which checks the manifest
-  and the grant again. `sdk/v0/view.js` is the module `kubiq/nsh` of a view. `ui/spaces/nsh.rs` mounts it, with the
+  and the grant again. `sdk/v0/view.js` is the module `kubiq/nsh` of a view, and
+  `sdk/v0/view-kit.tsx` is `kubiq/nsh/kit`, which `build()` compiles with a view that imports it. `ui/spaces/nsh.rs` mounts it, with the
   policy, the limits and the theme. `crates/kubiq/tests/spaces_nsh.rs` tests it in a window. The reduced NSH
   reference for authors and agents is `crates/kubiq-spaces/guide/reference/nsh.md`. The index of the full
   documentation is <https://nsh.dev/llms.txt>.

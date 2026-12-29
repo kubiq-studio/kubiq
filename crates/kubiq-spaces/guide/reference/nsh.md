@@ -27,13 +27,13 @@ A space with a view has two programs.
 |---|---|---|
 | Runs | In the process of the space | In the interface process, on a thread of its own |
 | Holds | The data, `state`, all calls with a permission | What the screen shows at this time |
-| Imports | `kubiq`, `kubiq/a2ui`, files, `[libs]` | `nsh`, `nsh/*`, `nsh/base`, `kubiq/nsh`, files, `[libs]` |
+| Imports | `kubiq`, `kubiq/a2ui`, files, `[libs]` | `nsh`, `nsh/*`, `nsh/base`, `kubiq/nsh`, `kubiq/nsh/kit`, files, `[libs]` |
 | Speaks | `s.emit`, `s.on`, `s.expose` | `space.emit`, `space.on`, `space.call` |
 
 Do all heavy work and all input and output in the program. The view cannot read a file, run a program, use the
 network, open a window or read the clipboard.
 
-The manifest needs `api = "0.7"` and these keys:
+The manifest needs `api = "0.7"`, or `"0.8"` for [the kit](#the-look-of-kubiq), and these keys:
 
 ```toml
 [space]
@@ -58,7 +58,7 @@ manifest = 1
 id = "example.nsh-hello"
 name = "NSH hello"
 version = "0.1.0"
-api = "0.7"
+api = "0.8"
 entry = "src/main.ts"
 requires = ["gpui-fast"]
 [ui]
@@ -100,20 +100,18 @@ try {
 `ui/App.tsx`:
 
 ```tsx
-import { mount, signal, Text, View } from "nsh";
-import { Button } from "nsh/base";
+import { mount, signal, Text } from "nsh";
 import { space } from "kubiq/nsh";
+import { Button, Panel } from "kubiq/nsh/kit";
 
 function App() {
   const count = signal<number>(space.data.count);
   const add = async () => count.set(await space.call<number>("add", 1));
   return (
-    <View class="flex-1 gap-3 p-4">
-      <Text class="text-xl text-foreground">Count: {count()}</Text>
-      <Button onPress={add} class="self-start bg-primary px-3 py-2 active:opacity-60">
-        <Text class="text-primary-foreground">Add one</Text>
-      </Button>
-    </View>
+    <Panel class="gap-3 p-4">
+      <Text class="text-lg">Count: {count()}</Text>
+      <Button variant="primary" onPress={add} class="self-start">Add one</Button>
+    </Panel>
   );
 }
 
@@ -146,11 +144,11 @@ https://nsh.dev/modules/nsh#mount
 * Files of the space, by a relative path: `.ts`, `.tsx`, `.js`, `.json`. The view and the program can share a
   file that imports neither `kubiq` nor `nsh`.
 * The libraries of `[libs]`. A library that needs the DOM does not work.
-* `nsh`, `nsh/base` and the other `nsh/*` modules that NSH has. `kubiq/nsh`.
+* `nsh`, `nsh/base` and the other `nsh/*` modules that NSH has. `kubiq/nsh` and `kubiq/nsh/kit`.
 * Not `kubiq` and not `kubiq/a2ui`. Not `import()`. Not a picture or a CSS file.
 * There is no npm.
 
-The types of `kubiq/nsh` are in `view.d.ts`. A new space from the template
+The types of `kubiq/nsh` and `kubiq/nsh/kit` are in `view.d.ts`. A new space from the template
 `nsh` has it in `ui/`. The `tsconfig.json` of a new space does not include `ui/`.
 
 ## Errors
@@ -224,6 +222,7 @@ https://nsh.dev/elements/control-flow
 ## Elements and components
 
 * From `nsh`: `View`, `Text`, `Scroll`, `List`, `Canvas`, `Overlay`. https://nsh.dev/elements
+* From `kubiq/nsh/kit`: the controls of Kubiq. Take these first: [the look of Kubiq](#the-look-of-kubiq).
 * From `nsh/base`: components with behaviour, focus and accessibility, and no look. You give the look.
 
 | Group | Components |
@@ -258,6 +257,40 @@ The engine is flexbox, grid and block. Lengths are points. Percent strings work.
 
 https://nsh.dev/docs/layout
 
+## The look of Kubiq
+
+Use `kubiq/nsh/kit` (from `api = "0.8"`), so that the view looks like the rest of Kubiq. A surface is square. A
+coloured edge on its left says what it is, and a field with the keyboard has a bottom edge too.
+
+```tsx
+<Panel class="gap-3 p-4">
+  <Label text="Jobs" />
+  <Choice options={[{ value: "all", label: "All" }, { value: "failed", label: "Failed" }]}
+    value={filter()} onChange={(value) => filter.set(value)} />
+  <Field value={name()} onChange={(value) => name.set(value)} placeholder="Name" />
+  <Card tone="danger" selected={open()} onPress={() => open.set(true)} class="p-3">
+    <Text>Build web</Text>
+    <Chip tone="danger" label="failed" />
+  </Card>
+  <Button variant="primary" onPress={retry} class="self-start">Retry</Button>
+</Panel>
+```
+
+| Control | Properties |
+|---|---|
+| `Panel` | The root of the view: ground, text colour and text size. A `Text` in it needs no colour class |
+| `Card` | `tone`, `selected`, `onPress`. With `onPress` it is a button |
+| `Button` | `variant`: `primary`, `secondary` (the default), `ghost`, `danger`. `disabled`, `onPress` |
+| `Choice` | `options` of `{ value, label }`, `value`, `onChange(value)` |
+| `Field` | `value`, `onChange(value)`, `onSubmit`, `placeholder`, `masked`, `tone` |
+| `Chip` | `label`, `tone`. A dot and a word for a state |
+| `Label` | `text`. The heading of a group |
+
+* `tone` is `neutral`, `accent`, `success`, `warning`, `danger` or `info`.
+* All but `Label` take `class` and `style`, for a place or a size. `Label` takes `class`.
+* For your own surface, write `border-l-2 border-primary bg-card`. For a field, add
+  `focus-within:border-b-2 focus-within:border-ring`.
+
 ## Style and theme
 
 Classes of Tailwind 4 work, with no CSS output. `style` is an object with camelCase names, and it wins over
@@ -281,8 +314,14 @@ follows the light and the dark theme.
 | `border`, `input`, `ring` | Lines and focus |
 | `destructive`, `success`, `warning`, `info` | State |
 | `chart-1` … `chart-4` | Marks of a chart. They match the native tones |
+| `primary-soft`, `primary-muted`, `destructive-soft` | A selected ground, the hover of the main action, the hover of a dangerous one |
+| `faint-foreground`, `disabled`, `disabled-foreground` | Headings of groups, and a control that is off |
 
-* The default text of NSH is black. Put `text-foreground` or `text-muted-foreground` on each `Text`.
+* Each view gets the shape of Kubiq with no work: `rounded` and `rounded-md` are square, `text-xs` to `text-lg`
+  are the type sizes of Kubiq, and `font-mono` is its font. `rounded-full` stays round, for a dot.
+* A view follows the interface size that the user set.
+* The default text of NSH is black. A `Panel` gives its colour to all text in it. Without one, put
+  `text-foreground` on the root.
 * Variants: `hover:`, `active:`, `focus-visible:`, `disabled:`, `selected:`, `dark:`. Not `peer-*`,
   `before:` or `after:`.
 * `token("chart-1")` from `nsh` gives the colour of a token as a string, for a canvas.

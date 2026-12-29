@@ -63,7 +63,7 @@ impl Fixture {
     /// Give the surface `main` this view, compiled as the host does it.
     fn view(&self, app: &str, cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let toml = "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1.0.0\"\napi = \"0.7\"\n[ui]\nnsh = true\n";
+        let toml = "manifest = 1\n[space]\nid = \"a.b\"\nname = \"A\"\nversion = \"1.0.0\"\napi = \"0.8\"\n[ui]\nnsh = true\n";
         std::fs::create_dir_all(dir.path().join("ui")).unwrap();
         std::fs::write(dir.path().join("space.toml"), toml).unwrap();
         std::fs::write(dir.path().join("ui/App.tsx"), app).unwrap();
@@ -248,6 +248,72 @@ fn views_in_a_window(cx: &mut TestAppContext) {
     a_view_stays_in_its_surface(cx);
     the_views_of_the_guide_and_the_template_run(cx);
     the_components_that_the_guide_names_draw(cx);
+    a_view_has_the_look_of_kubiq(cx);
+}
+
+/// The theme gives the steps of Tailwind the look of Kubiq, a change of the accent or of the size arrives, and
+/// each control of the kit draws and answers.
+fn a_view_has_the_look_of_kubiq(cx: &mut TestAppContext) {
+    use kubiq::theme;
+    let f = Fixture::open(cx);
+    f.view(
+        r#"
+import { effect, mount, signal, Text, token, View } from "nsh";
+import { space } from "kubiq/nsh";
+import { Button, Card, Chip, Choice, Field, Label, Panel } from "kubiq/nsh/kit";
+const TONES = ["neutral", "accent", "success", "warning", "danger", "info"];
+function App() {
+  const pick = signal("a");
+  effect(() => space.emit("look " + token("primary") + " " + token("radius-md") + " " + token("text-base"), 1));
+  effect(() => space.emit("pick " + pick(), 1));
+  const size = (name) => ({ width, height }) => space.emit(name, [Math.round(width), Math.round(height)]);
+  return (
+    <Panel>
+      <Button variant="primary" onPress={() => space.emit("pressed", 1)} style={{ width: 400, height: 100 }}>Go</Button>
+      <Button disabled>Off</Button><Button variant="ghost">Ghost</Button><Button variant="danger">Drop</Button>
+      <View class="self-start" onLayout={size("text")}><Text class="text-base leading-none">A</Text></View>
+      <Label text="Group" />
+      {TONES.map((tone) => <Chip tone={tone} label={tone} />)}
+      <Card tone="warning" class="p-2"><Text>Plain</Text></Card>
+      <Card selected onPress={() => pick.set("b")}><Text>Press</Text></Card>
+      <Choice options={[{ value: "a", label: "A" }, { value: "b" }]} value={pick()} onChange={(v) => pick.set(v)} />
+      <Field value={pick()} onChange={(v) => pick.set(v)} placeholder="Name" />
+    </Panel>
+  );
+}
+mount(App);
+"#,
+        cx,
+    );
+    let look = |f: &Fixture, cx: &mut TestAppContext, old: &str| {
+        let said = f.said(cx, |s| {
+            matches!(s, Said::Emit { name, .. } if name.starts_with("look ") && name != old && name.contains(" 0 "))
+        });
+        match said {
+            Said::Emit { name, .. } => name,
+            _ => unreachable!(),
+        }
+    };
+    let first = look(&f, cx, "");
+    f.event("pick a", cx);
+    f.event("text", cx);
+    let mut window = gpui::VisualTestContext::from_window(f.window.into(), cx);
+    window.simulate_click(
+        gpui::point(gpui::px(100.), gpui::px(50.)),
+        Default::default(),
+    );
+    f.event("pressed", cx);
+
+    let accent = theme::Theme::current().accent;
+    let other = theme::AccentId::all().find(|id| Some(*id) != accent && id.slug() != "blue");
+    f.heard.borrow_mut().clear();
+    cx.update(|cx| theme::set_theme(theme::Theme::current().id, other, cx));
+    f.window
+        .update(cx, |_, window, _| window.refresh())
+        .unwrap();
+    look(&f, cx, &first);
+    cx.update(|cx| theme::set_theme(theme::Theme::current().id, accent, cx));
+    assert_eq!(f.lines(cx), [""; 0]);
 }
 
 /// A view has no grant, and what draws on top or draws marks still works in it.

@@ -48,7 +48,7 @@ manifest = 1
 id = "example.nsh-queue"
 name = "NSH queue"
 version = "0.1.0"
-api = "0.7"
+api = "0.8"
 entry = "src/main.tsx"
 requires = ["gpui-fast"]
 [ui]
@@ -110,52 +110,43 @@ try {
 
 ```tsx
 import { cleanup, List, mount, signal, Text, View } from "nsh";
-import { Button } from "nsh/base";
 import { space } from "kubiq/nsh";
+import { Button, Choice, Chip, Panel } from "kubiq/nsh/kit";
 import type { Job } from "../src/jobs";
+
+const TONE = { queued: "neutral", failed: "danger", done: "success" } as const;
 
 function App() {
   const jobs = signal<Job[]>([]);
-  const failedOnly = signal(false);
+  const filter = signal("all");
   const problem = signal("");
-  const shown = () => (failedOnly() ? jobs().filter((j) => j.status === "failed") : jobs());
+  const shown = () => (filter() === "failed" ? jobs().filter((j) => j.status === "failed") : jobs());
 
   cleanup(space.on("jobs", (next: Job[]) => jobs.set(next)));
   const run = (name: string, ...args: unknown[]) =>
     space.call(name, ...args).catch((e) => problem.set(String(e)));
   run("list").then((first) => first && jobs.set(first));
 
-  const Filter = (props: { label: string; on: boolean }) => (
-    <Button onPress={() => failedOnly.set(props.on)} class="rounded px-3 py-1 hover:bg-accent"
-      classList={{ "bg-secondary": failedOnly() === props.on }}>
-      <Text class="text-foreground">{props.label}</Text>
-    </Button>
-  );
-
   return (
-    <View class="flex-1 gap-2 p-3">
+    <Panel class="gap-2 p-3">
       <View class="flex-row items-center gap-2">
-        <Filter label="All" on={false} />
-        <Filter label="Failed" on={true} />
+        <Choice options={[{ value: "all", label: "All" }, { value: "failed", label: "Failed" }]}
+          value={filter()} onChange={(value) => filter.set(value)} />
         <Text class="ml-auto text-muted-foreground">{jobs().length} jobs</Text>
       </View>
       <Text class="text-destructive">{problem()}</Text>
       <List each={shown()} keyExtractor={(j) => j.id} estimatedItemSize={40} style={{ flex: 1 }}>
         {(job) => (
           <View class="flex-row items-center gap-3 border-b border-border px-2 py-2">
-            <Text class="flex-1 text-foreground" numberOfLines={1}>{job().title}</Text>
-            <Text classList={{ "text-destructive": job().status === "failed", "text-muted-foreground": job().status !== "failed" }}>
-              {job().status}
-            </Text>
+            <Text class="flex-1" numberOfLines={1}>{job().title}</Text>
+            <Chip tone={TONE[job().status]} label={job().status} />
             <If when={job().status === "failed"}>
-              <Button onPress={() => run("retry", job().id)} class="rounded bg-primary px-3 py-1 active:opacity-60">
-                <Text class="text-primary-foreground">Retry</Text>
-              </Button>
+              <Button onPress={() => run("retry", job().id)}>Retry</Button>
             </If>
           </View>
         )}
       </List>
-    </View>
+    </Panel>
   );
 }
 
@@ -178,7 +169,7 @@ mount(App);
 
 ## Traps
 
-* **`Text` with no colour class is black.** It is not readable in the dark theme.
+* **`Text` outside a `Panel` is black.** It is not readable in the dark theme.
 * **The row function of `List` runs for a cell, not for a job.** Read `job()` in the JSX.
 * **`data` does not change.** A view that reads only `space.data` shows old jobs.
 * **A view cannot import `kubiq`.** Put shared types and functions in a file with no `kubiq` import.

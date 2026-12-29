@@ -146,7 +146,7 @@ fn a_space_without_the_key_runs_from_a_folder_and_not_from_a_package() {
         })
         .unwrap();
     assert!(
-        line.contains("has no `space.api`. Add `api = \"0.7\"`"),
+        line.contains("has no `space.api`. Add `api = \"0.8\"`"),
         "{line}"
     );
     let out = dir.path().join("x.kubiqspace");
