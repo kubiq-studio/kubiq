@@ -13,6 +13,13 @@ export KUBIQ_VERSION := if os_family() == "windows" { `powershell -NoLogo -NoPro
 nsh := "on"
 fast := if nsh == "on" { "nsh" } else if nsh == "off" { "gpui-fast" } else { error("nsh must be 'on' or 'off'") }
 
+# The scripts that a build can do without run through `uv`: the help content, the licence list and the
+# macOS icon. `auto` skips them when `uv` is not on PATH, and `off` always skips them: `just uv=off build`.
+# The environment carries the value to a nested `just` and to the scripts.
+uv := env("KUBIQ_UV", "auto")
+export KUBIQ_UV := if uv =~ '^(auto|off)$' { uv } else { error("uv must be 'auto' or 'off'") }
+uv_run := if os_family() == "windows" { "powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File _devops/scripts/uv-run.ps1" } else { "_devops/scripts/uv-run.sh" }
+
 # List the recipes
 default:
     @just --list
@@ -55,18 +62,18 @@ bundle-fast: build-fast (_mac-app "target/Kubiq Fast.app")
 
 # Put target/release/kubiq in a macOS .app
 _mac-app app:
-    uv run _tools/icns.py
+    {{uv_run}} "the application icon" _tools/icns.py
     rm -rf "{{app}}"
     mkdir -p "{{app}}/Contents/MacOS" "{{app}}/Contents/Resources"
     cp target/release/kubiq "{{app}}/Contents/MacOS/kubiq"
-    cp target/AppIcon.icns "{{app}}/Contents/Resources/AppIcon.icns"
+    [ ! -f target/AppIcon.icns ] || cp target/AppIcon.icns "{{app}}/Contents/Resources/AppIcon.icns"
     cp _tools/Info.plist "{{app}}/Contents/Info.plist"
     # Stamp the version: short = X.Y.Z core (kept as-is for dev-… builds), build = the full string
     v="{{KUBIQ_VERSION}}"; v="${v#v}"; core="${v%%[-+]*}"; \
         case "$v" in dev-*) ;; *) /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $core" "{{app}}/Contents/Info.plist";; esac; \
         /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $v" "{{app}}/Contents/Info.plist"
     # The help bundle ships inside the .app, where `help::resolve` looks first after the override
-    cp target/help/help.bundle "{{app}}/Contents/Resources/help.bundle"
+    [ ! -f target/help/help.bundle ] || cp target/help/help.bundle "{{app}}/Contents/Resources/help.bundle"
     @echo "Done at $(date)"
 
 # Assemble the Windows release in target/kubiq-windows-x86_64/ — the .exe, help.bundle and WebView2Loader.dll
@@ -89,7 +96,7 @@ _win-dir dir:
     if (Test-Path {{dir}}) { Remove-Item -Recurse -Force {{dir}} }
     New-Item -ItemType Directory -Force {{dir}} | Out-Null
     Copy-Item target/release/kubiq.exe {{dir}}/kubiq.exe
-    Copy-Item target/help/help.bundle {{dir}}/help.bundle
+    if (Test-Path target/help/help.bundle) { Copy-Item target/help/help.bundle {{dir}}/help.bundle }
     Get-ChildItem target/release/build -Recurse -Filter WebView2Loader.dll | Where-Object { $_.FullName -match 'x64' } | Select-Object -First 1 | Copy-Item -Destination {{dir}}/
 
 # Assemble the Linux release in target/kubiq-linux-x86_64/ — the binary, help.bundle beside it
@@ -98,7 +105,7 @@ bundle-linux: help-bundle
     rm -rf target/kubiq-linux-x86_64
     mkdir -p target/kubiq-linux-x86_64
     cp target/release/kubiq target/kubiq-linux-x86_64/kubiq
-    cp target/help/help.bundle target/kubiq-linux-x86_64/help.bundle
+    [ ! -f target/help/help.bundle ] || cp target/help/help.bundle target/kubiq-linux-x86_64/help.bundle
     cp assets/logo-white-on-blue.png target/kubiq-linux-x86_64/kubiq.png
 
 # ── the harness library ────────────────────────────────────────────
@@ -354,9 +361,9 @@ help-check:
 help-icons *names:
     uv run _tools/icons.py export {{names}}
 
-# Validate help/, then write target/help/help.bundle
+# Validate help/, then write target/help/help.bundle. Skipped with no `uv`
 help-bundle:
-    uv run _tools/helpbundle.py bundle
+    {{uv_run}} "the help content" _tools/helpbundle.py bundle
 
 # Remove target/help/
 help-clean:
@@ -364,9 +371,9 @@ help-clean:
 
 # ── licences ───────────────────────────────────────────────────────
 
-# Regenerate assets/third-party.json — the About modal's Open source list — from Cargo.lock
+# Regenerate assets/third-party.json — the About modal's Open source list — from Cargo.lock. Skipped with no `uv`: the committed file stays
 licenses:
-    uv run _tools/licenses.py generate
+    {{uv_run}} "the licence list" _tools/licenses.py generate
 
 # Fail if assets/third-party.json is stale against Cargo.lock
 licenses-check:

@@ -5,9 +5,9 @@ kind: tech
 status: current
 summary: Prerequisites, the complete command reference, what a first build costs, the checks a change has to pass before it lands, and the runbook for a tool an agent cannot run.
 read_when: you are setting the project up, running or testing it, adding a command, or an agent reports that it cannot run a tool
-updated: 2026-12-29
-verified: 2026-12-29
-code_anchors: [Justfile, _tools/ux-shots.py, crates/kubiq/src/app/tour.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/canvas-walls.mjs, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, _devops/scripts/bundle-version.ps1, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, .github/workflows/postgres-live.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
+updated: 2026-12-30
+verified: 2026-12-30
+code_anchors: [Justfile, _tools/ux-shots.py, crates/kubiq/src/app/tour.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/canvas-walls.mjs, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, _devops/scripts/bundle-version.ps1, _devops/scripts/uv-run.sh, _devops/scripts/uv-run.ps1, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, .github/workflows/postgres-live.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
 depends_on: [tech-structure]
 review_cycle: monthly
 ---
@@ -20,12 +20,19 @@ review_cycle: monthly
 |---|---|---|
 | Rust toolchain | Everything | Edition 2024, so a recent stable |
 | [`just`](https://just.systems) | Every command below | The Justfile is the command surface |
-| [`uv`](https://docs.astral.sh/uv/) | The `_tools/` scripts | Each script declares its own dependencies inline; no environment to create |
+| [`uv`](https://docs.astral.sh/uv/) | The `_tools/` scripts | Each script declares its own dependencies inline; no environment to create. A build does not need it (below) |
 | A C toolchain and system graphics libraries | GPUI | Xcode command line tools on macOS; on Linux, the X11 and Wayland development packages |
 
 GPUI is the `gpui` crate from crates.io, compiled from the patched copies in `vendor/`. The first build
 compiles Zed's rendering stack, which takes a long time and a lot of disk. Later builds are
 incremental.
+
+**A build runs without `uv`.** The build, run and bundle recipes use it for three things: the help content,
+the licence list and the macOS icon. When `uv` is not on `PATH`, each one prints `skipped:` and the
+build continues. `just uv=off <recipe>`, or `KUBIQ_UV=off` in the environment, skips them with `uv`
+installed. The result has the last `target/help/help.bundle`, or no help content, the committed
+`assets/third-party.json`, and the last or no macOS icon. When `uv` runs and a script fails, the build
+fails. `_devops/scripts/uv-run.sh` and its PowerShell port `uv-run.ps1` do this.
 
 ## The command surface
 
