@@ -10,6 +10,7 @@ default = []
 # The five engines and the `driver` module: the host only. The interface builds without it, so it
 # cannot open a connection.
 drivers = [
+    "dep:kubiq-process",
     "dep:rusqlite",
     "dep:mysql",
     "dep:tiberius",
@@ -27,6 +28,8 @@ drivers = [
 ]
 
 [dependencies]
+# A child with no console window on Windows.
+kubiq-process = { path = "../kubiq-process", optional = true }
 serde = { version = "1.0", features = ["derive"] }
 # `unbounded_depth`: a deep `EXPLAIN` plan passes serde_json's 128 levels (`pg::plan::read_json`).
 serde_json = { version = "1", features = ["unbounded_depth"] }

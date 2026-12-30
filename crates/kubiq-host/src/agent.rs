@@ -3717,12 +3717,7 @@ pub(crate) fn check_command(command: &str) -> (bool, String) {
     // The user is only asked for a first line of output, never a screen — a console-subsystem
     // child would otherwise flash a window on Windows, since the app that spawns it has already
     // freed its own console (`kubiq_app::detach_console`).
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    kubiq_process::no_window(&mut cmd);
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(_) => return (false, "not found on PATH".to_string()),
@@ -3802,12 +3797,7 @@ pub(crate) fn run_to_end(launch: &Launch) -> Result<()> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    kubiq_process::no_window(&mut cmd);
     let mut child = cmd
         .spawn()
         .with_context(|| format!("starting {}", launch.program))?;

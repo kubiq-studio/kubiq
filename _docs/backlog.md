@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Every open question, known gap and deferred item across the project, in one register.
 read_when: you are planning the next piece of work, or you hit something unresolved and need somewhere to put it
-updated: 2026-12-29
+updated: 2026-12-30
 verified: 2026-12-27
 review_cycle: monthly
 ---
@@ -601,6 +601,7 @@ change what Kubiq does (here), or where a document lives (there)?
 | G695 | Two instances of one space (`D344`) do not share a worker process, so each one uses the memory of its own. The lock, the memory limit, the pause, the end and the answers of the consent card belong to one process and one project. A shared process needs each of them for a part of a process | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
 | G700 | The Kubiq agent has no **Restart** that applies its changed definition (`D345`). `UpdateConversationSetup` restarts in the same session, but it does not carry the prompt, the harness, the account, the delegates or the token budget. The user closes the conversation and starts the agent again | [`features/stats.md`](./features/stats.md) |
 | G701 | A page of a space with `render: "live"` runs in a browser that sends the host no press, so a script there can open the dialog **Open link** with no click (`D346`), one time a second. After the user keeps the answer for a site, the links to that site open with no dialog for one hour | [`features/workbench-spaces.md`](./features/workbench-spaces.md) |
+| G702 | On Windows some children can still open a console window (`D349`). The kernel of a notebook and the cell of a runbook start through `kubiq_cells::process::spawn`, which has no `CREATE_NO_WINDOW`. A child with that flag has a console of its own, so `CTRL_BREAK_EVENT` does not reach it, and the interrupt of a cell needs another way first. In `agent-manager`, `git` (`registry/remote.rs`, `policy.rs`) and the archive tool (`acp_registry.rs`) also have no flag | [`tech/operations.md`](./tech/operations.md) |
 
 ## Related docs
 

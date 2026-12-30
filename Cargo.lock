@@ -6205,6 +6205,7 @@ dependencies = [
  "kubiq-http",
  "kubiq-md",
  "kubiq-notebook",
+ "kubiq-process",
  "kubiq-proto",
  "kubiq-runbook",
  "kubiq-spaces",
@@ -6300,6 +6301,7 @@ dependencies = [
 name = "kubiq-cells"
 version = "0.1.0"
 dependencies = [
+ "kubiq-process",
  "libc",
  "serde",
  "windows-sys 0.61.2",
@@ -6333,6 +6335,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "hmac",
+ "kubiq-process",
  "mongodb",
  "mysql",
  "quick-xml 0.42.0",
@@ -6373,6 +6376,7 @@ dependencies = [
  "flume",
  "ignore",
  "kubiq-host",
+ "kubiq-process",
  "kubiq-proto",
  "kubiq-tunnel",
  "serde",
@@ -6422,6 +6426,7 @@ dependencies = [
  "kubiq-figure",
  "kubiq-http",
  "kubiq-notebook",
+ "kubiq-process",
  "kubiq-proto",
  "kubiq-runbook",
  "kubiq-spaces",
@@ -6499,6 +6504,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kubiq-process"
+version = "0.1.0"
+
+[[package]]
 name = "kubiq-proto"
 version = "0.1.0"
 dependencies = [
@@ -6509,6 +6518,7 @@ dependencies = [
  "kubiq-figure",
  "kubiq-http",
  "kubiq-notebook",
+ "kubiq-process",
  "kubiq-runbook",
  "kubiq-spaces",
  "kubiq-store",
@@ -6552,6 +6562,7 @@ dependencies = [
  "ed25519-dalek",
  "flume",
  "getrandom 0.4.4",
+ "kubiq-process",
  "landlock",
  "libc",
  "notify 8.2.0",
@@ -6581,6 +6592,7 @@ dependencies = [
  "base64 0.22.1",
  "hmac",
  "httpdate",
+ "kubiq-process",
  "quick-xml 0.42.0",
  "serde",
  "serde_json",

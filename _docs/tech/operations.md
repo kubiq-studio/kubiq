@@ -5,9 +5,9 @@ kind: tech
 status: current
 summary: Prerequisites, the complete command reference, what a first build costs, the checks a change has to pass before it lands, and the runbook for a tool an agent cannot run.
 read_when: you are setting the project up, running or testing it, adding a command, or an agent reports that it cannot run a tool
-updated: 2026-12-29
+updated: 2026-12-30
 verified: 2026-12-29
-code_anchors: [Justfile, _tools/ux-shots.py, crates/kubiq/src/app/tour.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/canvas-walls.mjs, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, _devops/scripts/bundle-version.ps1, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, .github/workflows/postgres-live.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
+code_anchors: [Justfile, _tools/ux-shots.py, crates/kubiq/src/app/tour.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, crates/kubiq-process/src/lib.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/canvas-walls.mjs, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, _devops/scripts/bundle-version.ps1, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, .github/workflows/postgres-live.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
 depends_on: [tech-structure]
 review_cycle: monthly
 ---
@@ -84,11 +84,18 @@ See `D141`.
 **The same detachment means every console-subsystem child Kubiq spawns headlessly would otherwise
 get a console of its own — a freestanding window flashing up beside the interface, or staying up
 for as long as the child runs — because a child with no console to inherit gets Windows to create
-one.** A harness's own `--version`/model/thinking probe, the DPAPI calls behind credential storage,
+one.** `crates/kubiq-process` is the one place that prevents this (`D349`): `kubiq_process::command(program)` makes a
+command with `CREATE_NO_WINDOW`, and `kubiq_process::no_window(&mut command)` adds the flag to a command that exists.
+Use one of them for each child that talks over pipes or an exit code. `kubiq_cells::process::spawn_hidden` does the
+same for a child that also needs a process group. `agent-manager` names no Kubiq crate, so it has its own
+`harness/shared.rs::no_window`. The children that still have no flag are in `G702`.
+
+A harness's own `--version`/model/thinking probe, the DPAPI calls behind credential storage,
 the search fallback, `ssh`/`scp` and `taskkill` in `crates/kubiq/src/app/ssh_connect.rs`, the `cmd
-/C start` shim `open_url` uses, and the confine shim a structured bridge spawns
+/C start` shim `open_url` uses, and the worker process of a space and the
+programs that a space starts, and the confine shim a structured bridge spawns
 (`crates/agent-manager/src/io/structured.rs`'s `spawn_piped`) all ask Windows for `CREATE_NO_WINDOW`
-instead, every one of them, rather than leaving this to a process-by-process fix. `spawn_piped`'s
+instead. `spawn_piped`'s
 spawn failure also names the program, its arguments and the working directory, because the
 operating system's own message for that shape of failure — `os error 50`, seen above — names none of
 them. See `agent-manager.md` for the confine shim's own case, where the same flag decides which

@@ -1,0 +1,8 @@
+[package]
+name = "kubiq-process"
+version = "0.1.0"
+edition = "2024"
+description = "How Kubiq starts a child that has no screen: no console window on Windows. A leaf with no dependency."
+publish = false
+
+[dependencies]

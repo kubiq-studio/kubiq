@@ -5,7 +5,7 @@ kind: feature
 status: current
 summary: Spaces, the small TypeScript applications that run inside Kubiq — the Spaces mode that runs them, the project in which each one is written, the registry of signed versions, the consent card and the scopes that the settings turn off, the manifest editor, the tests of a space, and the `kubiq-spaces` tools of an agent.
 read_when: you are changing how a space runs, what it may do, the Spaces mode, how a space is edited or published, the settings of spaces, the manifest editor, the space API, a space test or the `kubiq-spaces` tools
-updated: 2026-12-29
+updated: 2026-12-30
 verified: 2026-12-29
 code_anchors: [crates/kubiq-spaces/src/lib.rs, crates/kubiq-spaces/src/host.rs, crates/kubiq-spaces/src/nsh.rs, crates/kubiq/src/ui/spaces/nsh.rs, crates/kubiq-spaces/src/scopes.rs, crates/kubiq-spaces/src/testing.rs, crates/kubiq-spaces/src/work.rs, crates/kubiq-spaces/src/workshop.rs, crates/kubiq-spaces/src/check.rs, crates/kubiq-spaces/src/runtime/lint.rs, crates/kubiq-spaces/src/runtime/compile.rs, crates/kubiq-host/src/spaces/trace.rs, crates/kubiq-spaces/src/manifest_edit.rs, crates/kubiq-spaces/src/assets.rs, crates/kubiq-proto/src/spaces.rs, crates/kubiq-host/src/spaces/mod.rs, crates/kubiq-host/src/spaces/bench.rs, crates/kubiq-host/src/mcp/spaces.rs, crates/kubiq-host/src/mcp/space_channel.rs, crates/kubiq-host/src/mcp/format.rs, crates/kubiq-host/src/spaces/talk.rs, crates/kubiq-host/src/spaces/listen.rs, crates/kubiq-spaces/src/channel.rs, crates/kubiq/src/app/spaces.rs, crates/kubiq/src/app/space_picture.rs, crates/kubiq/src/ui/spaces/places.rs, crates/kubiq/src/ui/spaces/hub.rs, crates/kubiq/src/ui/spaces/code.rs, crates/kubiq/src/ui/spaces/docks.rs, crates/kubiq/src/ui/spaces/settings.rs, crates/kubiq/src/ui/spaces/manifest.rs, crates/kubiq-spaces/src/picks.rs, crates/kubiq-spaces/src/connections.rs, crates/kubiq-spaces/src/secrets.rs, crates/kubiq-spaces/src/shell.rs, crates/kubiq-spaces/src/tools.rs, crates/kubiq-spaces/src/agent_runs.rs, crates/kubiq-spaces/src/grants.rs, crates/kubiq-host/src/spaces/connections.rs, crates/kubiq-host/src/spaces/secrets.rs, crates/kubiq-host/src/spaces/tools.rs, crates/kubiq-host/src/spaces/agent_runs.rs, crates/kubiq/src/ui/spaces/pick.rs, crates/kubiq/src/ui/spaces/setup.rs, crates/kubiq/src/ui/spaces/step.rs, crates/kubiq-spaces/src/dialogs.rs, crates/kubiq-spaces/src/instances.rs, crates/kubiq-host/src/spaces/instances.rs, crates/kubiq-host/src/mcp/space_user.rs, crates/kubiq-host/src/mcp/sql/space.rs, crates/kubiq-host/src/mcp/store/space.rs, crates/kubiq-host/src/mcp/browser/space.rs, crates/kubiq/src/app/browser/space.rs, crates/kubiq-spaces/src/oidc.rs, crates/kubiq-spaces/src/editor.rs, crates/kubiq-spaces/src/links.rs, crates/kubiq/src/ui/spaces/view.rs, crates/kubiq/src/ui/spaces/surface.rs]
 depends_on: [tech-transport, tech-architecture, feat-workbench]
@@ -401,7 +401,7 @@ four tools of `kubiq-spaces` (`D339`):
 - **Engine.** `crates/kubiq-spaces`. Its default half is pure: the messages, the manifest, the scopes and the
   manifest editing. The feature `engine` adds the runtime and is for the host only (`D312`).
 - **Worker.** Each runtime is a process that locks itself before it reads a script. The process is the same
-  executable, so `kubiq_app::run` calls `main_if_worker()` first.
+  executable, so `kubiq_app::run` calls `main_if_worker()` first. The worker and the programs of `proc` start through `kubiq_process::command`, so Windows opens no console window (`D349`).
 - **Host.** `kubiq-host/src/spaces/mod.rs`: `Spaces` holds one engine for each window, from its first request
   until `client_gone()`. `Shared` is the engine's `House`: it answers rules and project folders. It asks the
   run loop through `SpacesAsk`. `bench.rs` gives projects, tasks and agents.
@@ -490,7 +490,7 @@ four tools of `kubiq-spaces` (`D339`):
 ## Related docs
 
 - [Transport contract](../tech/transport-contract.md) — the message rows
-- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314`, `D317` to `D323`, `D337` to `D339`, `D341`, `D344`, `D346` to `D348`
+- [Decisions](../tech/decisions.md) — `D312`, `D313`, `D314`, `D317` to `D323`, `D337` to `D339`, `D341`, `D344`, `D346` to `D349`
 - [Workbench](./workbench.md) — the modes and the panels
 
 ## Next steps

@@ -6,7 +6,8 @@ pane, under one window. Think tmux, with the panes specialised for agent harness
 Four crates make the application: `crates/kubiq-proto` (the contract, the bus, the log sink),
 `crates/kubiq-host` (the headless host: processes, pseudo-terminals, the project catalogue),
 `crates/kubiq` (the GPUI interface) and `crates/kubiq-app` (the binary, the only thing that names both
-halves). `crates/kubiq-drone` serves one machine's terminal, files and facts over a byte stream, and
+halves). `crates/kubiq-process` starts a child with no console window on Windows, and each crate can name it.
+`crates/kubiq-drone` serves one machine's terminal, files and facts over a byte stream, and
 `crates/kubiq-tunnel` forwards ports to it. Thirteen engine crates name no GPUI and neither half:
 `kubiq-db` (databases), `kubiq-store` (object stores: S3, Azure Blob and SFTP), `kubiq-http` (HTTP
 requests and OpenCollection files), `kubiq-md` (markdown), `kubiq-code` (symbols from text),
@@ -91,6 +92,8 @@ tool answers. No space, agent, tool, plugin or file "wants", "asks", "says" or "
 - **The UI never assumes the pseudo-terminal is local.** No path, no process handle, no file
   descriptor crosses into UI code. A pane is an ID plus a byte stream.
 - **The coordinator renders nothing** and has no opinion about layout or colour.
+- **A child that has no screen starts through `kubiq_process::command` or `no_window`.** A bare
+  `Command::new` opens a console window on Windows, and it stays open while the child runs (`D349`).
 - **Every message carries a pane ID**, including in the single-pane case.
 - **Terminal bytes stay opaque.** Kubiq writes no VT parser and no terminal state engine.
 - **One host per process**, started by the binary before the first window. A window attaches to it

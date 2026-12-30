@@ -1505,6 +1505,7 @@ the documents in its row.
 | `crates/kubiq-notebook/src/lib.rs` | [`features/workbench-cells.md`](../features/workbench-cells.md) |
 | `crates/kubiq-notebook/src/nbformat.rs` | [`features/workbench-cells.md`](../features/workbench-cells.md) |
 | `crates/kubiq-notebook/src/wire.rs` | [`features/workbench-cells.md`](../features/workbench-cells.md) |
+| `crates/kubiq-process/src/lib.rs` | [`operations.md`](./operations.md) |
 | `crates/kubiq-proto/Cargo.toml` | [`project-structure.md`](./project-structure.md) |
 | `crates/kubiq-proto/src/api.rs` | [`features/workbench-api.md`](../features/workbench-api.md), [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-proto/src/ask.rs` | [`features/chat.md`](../features/chat.md), [`agent-manager.md`](./agent-manager.md), [`transport-contract.md`](./transport-contract.md) |

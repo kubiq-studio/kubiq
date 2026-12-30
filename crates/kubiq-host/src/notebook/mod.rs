@@ -913,7 +913,7 @@ impl Worker {
             let mut ok = true;
             for step in steps {
                 log.push_str(&format!("$ {}\n", step.join(" ")));
-                let out = std::process::Command::new(&step[0])
+                let out = kubiq_process::command(&step[0])
                     .args(&step[1..])
                     .current_dir(&root)
                     .stdin(std::process::Stdio::null())

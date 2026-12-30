@@ -9,7 +9,7 @@
 //! the closure `compile_with` takes, bound to one `--repo-root`.
 
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use kubiq_archify::diag::Diagnostic;
 use kubiq_archify::evidence::{self, Entry, Git, GitRun, RootError};
@@ -84,7 +84,7 @@ impl Git for ProcessGit {
         // The configuration of the repository is a text that anybody can write into a folder. It must
         // start no command, so nothing is fetched, no hook runs, and a folder that only looks like a
         // bare repository is none.
-        let output = Command::new("git")
+        let output = kubiq_process::command("git")
             .args(["--no-replace-objects", "-C", root])
             .args(["-c", "core.fsmonitor=false"])
             .args(["-c", "core.hooksPath=/dev/null"])
@@ -134,6 +134,8 @@ impl Git for ProcessGit {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use std::process::Command;
+
     use super::*;
 
     const COMMIT: &str = "1111111111111111111111111111111111111111";

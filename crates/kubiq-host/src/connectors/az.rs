@@ -40,7 +40,7 @@ pub struct Az {
 impl Az {
     /// The CLI on the configuration folder `home`, with no arguments yet.
     pub fn command(&self, home: &Path) -> Command {
-        let mut command = Command::new(&self.program);
+        let mut command = kubiq_process::command(&self.program);
         command.envs(self.env.iter()).env(AZURE_CONFIG_DIR, home);
         command
     }

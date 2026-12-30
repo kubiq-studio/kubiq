@@ -478,12 +478,7 @@ pub(crate) fn tool_command(bin: &Path) -> Command {
             cmd.env_remove(&key);
         }
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW: no console flashes up.
-        cmd.creation_flags(0x0800_0000);
-    }
+    kubiq_process::no_window(&mut cmd);
     cmd
 }
 

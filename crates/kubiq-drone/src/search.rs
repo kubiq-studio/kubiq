@@ -438,12 +438,7 @@ fn build_command(found: &Found, query: &Query, start: &Path) -> Command {
     // console output for a user to read. On Windows a console-subsystem child (`rg.exe`, `grep.exe`)
     // spawned with none of its own would otherwise flash a fresh console window, so this asks for
     // none.
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    kubiq_process::no_window(&mut command);
     match found.tool {
         Tool::Rg => {
             // `--json` is the reason `rg` is tried first: submatch byte ranges, not a whole line
@@ -501,11 +496,7 @@ impl Found {
     /// reads. Read back with [`parse_grep_line`].
     pub fn grep_command(&self, pattern: &str, case_insensitive: bool, start: &Path) -> Command {
         let mut command = Command::new(&self.program);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt as _;
-            command.creation_flags(0x0800_0000);
-        }
+        kubiq_process::no_window(&mut command);
         match self.tool {
             Tool::Rg => {
                 command.args(["--no-heading", "--with-filename", "--line-number", "--color", "never"]);

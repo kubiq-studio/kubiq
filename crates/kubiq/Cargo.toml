@@ -53,6 +53,8 @@ gpui-fast-test = [
 nsh-test = ["nsh", "gpui-fast-test", "kubiq-spaces/nsh"]
 
 [dependencies]
+# A child with no console window on Windows.
+kubiq-process = { path = "../kubiq-process" }
 # The contract, the bus and the log sink. The interface names this and never the host.
 kubiq-proto = { path = "../kubiq-proto" }
 

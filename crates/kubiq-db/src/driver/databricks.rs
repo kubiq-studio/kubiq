@@ -244,15 +244,13 @@ pub(crate) fn azure_cli_token(resource: &str) -> std::result::Result<(String, Du
     ];
     #[cfg(windows)]
     let mut cmd = {
-        use std::os::windows::process::CommandExt;
-        let mut c = std::process::Command::new("cmd");
+        let mut c = kubiq_process::command("cmd");
         c.arg("/C").arg("az").args(args);
-        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         c
     };
     #[cfg(not(windows))]
     let mut cmd = {
-        let mut c = std::process::Command::new("az");
+        let mut c = kubiq_process::command("az");
         c.args(args);
         c
     };

@@ -9,6 +9,8 @@ publish = false
 # Nothing here draws and nothing here touches disk. Both halves depend on this crate, so anything
 # that arrives in this list becomes a dependency of the interface and the host alike.
 [dependencies]
+# A child with no console window on Windows.
+kubiq-process = { path = "../kubiq-process" }
 # The database model the contract's records are made of (`db.rs` re-exports it). Default features
 # only: no driver and no async runtime enter the interface's graph through here.
 kubiq-db = { path = "../kubiq-db" }

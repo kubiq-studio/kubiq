@@ -3,7 +3,7 @@ name = "kubiq-spaces"
 version = "0.1.0"
 edition = "2024"
 license-file = "../../LICENSE"
-description = "The engine of spaces: manifest, scopes, messages, canvas and, behind `engine`, the runtime, the powers and the packages. A leaf — no Kubiq crate, no GPUI."
+description = "The engine of spaces: manifest, scopes, messages, canvas and, behind `engine`, the runtime, the powers and the packages. A leaf — no Kubiq crate but `kubiq-process`, no GPUI."
 publish = false
 
 [[bin]]
@@ -92,6 +92,7 @@ default = []
 # The half that does I/O. `kubiq-host` turns it on, and nothing else does: the contract and the
 # interface use the plain half.
 engine = [
+    "dep:kubiq-process",
     "dep:anyhow",
     "dep:percent-encoding",
     "dep:base64",
@@ -115,6 +116,8 @@ gpui-fast = []
 nsh = ["engine", "gpui-fast", "dep:nsh-bundler", "dep:nsh-base", "dep:nsh-core"]
 
 [dependencies]
+# A child with no console window on Windows.
+kubiq-process = { path = "../kubiq-process", optional = true }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1"
 toml = "1.1"

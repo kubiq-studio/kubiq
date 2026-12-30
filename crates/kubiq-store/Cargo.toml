@@ -10,6 +10,7 @@ publish = false
 default = []
 # The drivers: the host only. The interface builds without it, so it cannot open a store.
 drivers = [
+    "dep:kubiq-process",
     "dep:ureq",
     "dep:sha2",
     "dep:hmac",
@@ -20,6 +21,8 @@ drivers = [
 ]
 
 [dependencies]
+# A child with no console window on Windows.
+kubiq-process = { path = "../kubiq-process", optional = true }
 serde = { version = "1.0", features = ["derive"] }
 thiserror = "2"
 # The S3 and Azure REST calls, blocking. The build agent-manager already uses: rustls, no tokio.

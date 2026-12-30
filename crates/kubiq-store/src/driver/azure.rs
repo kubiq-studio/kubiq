@@ -638,12 +638,7 @@ fn cli_token() -> Result<(String, i64)> {
         "json",
     ]);
     cmd.stdin(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    kubiq_process::no_window(&mut cmd);
     let out = cmd
         .output()
         .map_err(|e| StoreError::Config(format!("cannot run the Azure CLI (az): {e}")))?;

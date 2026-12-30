@@ -246,14 +246,15 @@ pub fn rss_of(pid: u32) -> Option<u64> {
 }
 
 fn process(program: Option<PathBuf>) -> std::io::Result<Link> {
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     let program = match program {
         Some(p) => p,
         // The file of this process, also when an update has replaced it on the disk.
         None if cfg!(target_os = "linux") => PathBuf::from("/proc/self/exe"),
         None => std::env::current_exe()?,
     };
-    let mut command = Command::new(&program);
+    // Without this, Windows opens a console window that stays for the life of the worker.
+    let mut command = kubiq_process::command(&program);
     command
         .arg(FLAG)
         .env_clear()

@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Every folder in the workspace, what belongs in it, what must never go in it, and the two crates' division of labour.
 read_when: you are adding a file and are not certain where it goes, or you are new to the repository
-updated: 2026-12-29
+updated: 2026-12-30
 verified: 2026-12-29
 code_anchors: [crates/kubiq-host/src/trust.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq/src/app/browser.rs, Cargo.toml, crates/kubiq-host/src/store/usage.rs, crates/kubiq-host/src/store/project_dir.rs, crates/kubiq-host/src/kb/mod.rs, crates/kubiq-host/src/lib.rs, crates/kubiq/Cargo.toml, crates/kubiq-proto/Cargo.toml, crates/kubiq-host/Cargo.toml, crates/kubiq-app/Cargo.toml, crates/kubiq-drone/Cargo.toml, crates/kubiq-tunnel/Cargo.toml, vendor/gpui-terminal/Cargo.toml, _tools/icns.py]
 depends_on: [tech-architecture]
@@ -36,6 +36,7 @@ vendored third-party crates, and everything else is documentation or tooling.
 | `crates/kubiq-test/` | the test engine: the test model, one adapter for each tool, the report parsers, a leaf |
 | `crates/kubiq-draw/` | the drawing engine: one diagram model, Excalidraw and draw.io onto it, a leaf |
 | `crates/kubiq-tunnel/` | forwarded ports over the tunnel channel: the mux, the window's listeners, the drone's dialer |
+| `crates/kubiq-process/` | how a child with no screen starts: no console window on Windows, a leaf with no dependency |
 | `crates/kubiq-cells/` | what the notebook and the runbook share: who made a change, how a run ended, staleness, a leaf |
 | `crates/kubiq-notebook/` | the notebook engine: the `.ipynb` file, the live notebook, the Jupyter wire, a leaf |
 | `crates/kubiq-runbook/` | the runbook engine: markdown cells, their graph and their run evidence, a leaf |
@@ -462,6 +463,7 @@ interface does not depend on the host, so a module in the wrong crate does not c
 | `kubiq-host/src/exec/` | The execution model (`D275`): `mod.rs` (`ExecKind`, `Registry`, the `install` service and `plan_for`), `user.rs` (the `user` kind), `store.rs` (`exec.toml`), `env.rs` (the environment layers) | A launch that skips `plan_for` for a channel it governs |
 | `kubiq-host/src/mcp/testing.rs`, `mcp/discovery.rs` | The `kubiq-tests` server (run, results, cancel) and the `kubiq-discovery` server (propose, withdraw, note, done) | A tool that saves a discovery |
 | `kubiq-http/src/` | The HTTP request engine: OpenCollection files, variables, masking, curl, and behind `client` the blocking client | A GPUI type or a Kubiq crate |
+| `kubiq-process/src/` | `command` and `no_window` for a child that has no screen (`D349`) | A process group, a pane or a dependency |
 | `kubiq-cells/src/` | The shared layer of the cell documents: `Origin`, `RunStatus`, `RunMarks`, `CellDocument`, and behind `process` the process control | A common document type |
 | `kubiq-notebook/src/` | The notebook engine: the `.ipynb` file, the live notebook, outputs, the Jupyter wire | A GPUI type, another Kubiq crate than `kubiq-cells`, or I/O |
 | `kubiq-runbook/src/` | The runbook engine: format, model, lint, graph, evidence, and behind `service` the worker | A GPUI type or a stored derived state |

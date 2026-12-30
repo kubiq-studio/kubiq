@@ -1255,7 +1255,7 @@ pub(crate) fn proc_row<'a>(
 
 /// The program of a row, ready to start with a clean environment and in a group of its own.
 pub(crate) fn proc_command(env: &Env, spec: &Proc, given: &[String]) -> Command {
-    let mut command = Command::new(&spec.program);
+    let mut command = kubiq_process::command(&spec.program);
     command.args(given).stdin(Stdio::null());
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     // The program sees where to find programs, the variables that the row names, and nothing else

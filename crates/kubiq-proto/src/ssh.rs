@@ -226,14 +226,7 @@ pub fn put_in_own_session(command: &mut Command) {
 /// `ssh`/`scp`/`taskkill` here all talk over pipes or exit codes, never a screen. Windows would
 /// still pop a console window for a console-subsystem child like these: the app has already freed
 /// its own console (`kubiq_app::detach_console`), and a child with none to inherit gets a new one.
-#[cfg(windows)]
-pub fn no_window(command: &mut Command) {
-    use std::os::windows::process::CommandExt as _;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    command.creation_flags(CREATE_NO_WINDOW);
-}
-#[cfg(not(windows))]
-pub fn no_window(_command: &mut Command) {}
+pub use kubiq_process::no_window;
 
 /// The argv of a local port forward: `ssh … -N -T -L 127.0.0.1:<local_port>:<remote_host>:<remote_port>
 /// <target>`, over the same [`apply_connection_options`] and [`apply_askpass`] a dial reads.

@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-29
+updated: 2026-12-30
 verified: 2026-12-29
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -4994,7 +4994,7 @@ registered only in a window running on Windows; another platform's file manager 
 
 The database explorer needs one engine in two roles: the host opens connections, and the interface
 validates a cell, previews the SQL a batch of edits will run and flags a write in a read-only tab.
-`crates/kubiq-db` is that engine, built from a proof of the explorer. It names no Kubiq crate and
+`crates/kubiq-db` is that engine, built from a proof of the explorer. It names no Kubiq crate but `kubiq-process` (`D349`) and
 draws nothing, the way `crates/agent-manager` names none. By default it carries the model
 (`DbError`, `TableRef`, `DbObject`, `ColumnMeta`, `ResultSet`, `Plan`) and the pure engine (`conn`,
 `value`, `sql`, `edit`) with `serde`, `serde_json`, `thiserror`, `tracing` and `sqlparser`, and no
@@ -8050,6 +8050,22 @@ at 1200x800 it was not faster than PNG.
 
 **Cost:** one more browser process while such a page is open. A live page (`render: "live"`) uses the web view of
 the system, which has WebGL with or without the line.
+
+### D349 — One leaf crate starts each child that has no screen
+
+`crates/kubiq-process` has `command()`, `no_window()` and the flag `CREATE_NO_WINDOW`. Each Kubiq crate that starts
+a child over pipes or for an exit code uses it. The crate has no dependency, so an engine crate can name it and
+stay a leaf.
+
+**Why:** the application frees its console at boot, so Windows opens a console window for each console
+child. The flag was copied by hand in more than ten places, and a new place without it showed no error on Linux or
+macOS. The worker of a space was such a place, and its window stayed open while the space ran.
+
+**Rejected:** a helper in `kubiq-proto`, because the engine crates do not name it. The process group of
+`kubiq-cells` for each child, because most children need no Job object. A dependency of `agent-manager` on this
+crate, because that library names no Kubiq crate.
+
+**Cost:** one more crate, and a rule that the compiler does not check. `agent-manager` keeps its own copy of the flag.
 
 ## Related docs
 

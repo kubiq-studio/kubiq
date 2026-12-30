@@ -97,7 +97,7 @@ impl Probe for MachineProbe {
 
     fn uv_python(&self, project: &str) -> Option<String> {
         let uv = self.uv()?;
-        let mut cmd = Command::new(uv);
+        let mut cmd = kubiq_process::command(uv);
         cmd.args(["python", "find"]).current_dir(project);
         let out = run_bounded(cmd, UV_TIMEOUT)?;
         let line = out.lines().next()?.trim();
@@ -112,7 +112,7 @@ impl Probe for MachineProbe {
         if let Some(known) = self.ipykernel.lock().unwrap_or_else(|e| e.into_inner()).get(python) {
             return *known;
         }
-        let mut cmd = Command::new(python);
+        let mut cmd = kubiq_process::command(python);
         cmd.args(["-c", "import ipykernel"]);
         let found = run_bounded(cmd, UV_TIMEOUT).is_some();
         self.ipykernel

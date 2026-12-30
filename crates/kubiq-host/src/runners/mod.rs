@@ -181,12 +181,7 @@ pub(crate) fn capture(program: &str, args: &[&str], dir: &Path) -> Option<String
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    kubiq_process::no_window(&mut cmd);
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(error) => {

@@ -15,6 +15,7 @@ members = [
     "crates/kubiq-http",
     "crates/kubiq-md",
     "crates/kubiq-notebook",
+    "crates/kubiq-process",
     "crates/kubiq-proto",
     "crates/kubiq-runbook",
     "crates/kubiq-spaces",

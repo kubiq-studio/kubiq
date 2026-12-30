@@ -64,12 +64,7 @@ pub fn run(
     // console output for a user to read. On Windows a console-subsystem child (`grep.exe`,
     // `ag.exe`) spawned with none of its own would otherwise flash a fresh console window, so
     // this asks for none.
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    kubiq_process::no_window(&mut command);
     match chosen.tool.as_str() {
         "ag" => {
             command.arg("--numbers").arg("--nocolor").arg("--nogroup");

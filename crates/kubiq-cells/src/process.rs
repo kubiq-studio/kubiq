@@ -37,9 +37,8 @@ pub fn spawn_hidden(cmd: &mut Command) -> io::Result<(Child, Group)> {
 /// when `hidden`.
 pub fn windows_flags(hidden: bool) -> u32 {
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     if hidden {
-        CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
+        CREATE_NEW_PROCESS_GROUP | kubiq_process::CREATE_NO_WINDOW
     } else {
         CREATE_NEW_PROCESS_GROUP
     }

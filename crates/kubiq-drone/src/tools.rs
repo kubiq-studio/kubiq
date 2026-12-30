@@ -163,7 +163,7 @@ fn tool_versions() -> &'static [(String, String)] {
 }
 
 fn probe_version(name: &str) -> Option<String> {
-    let mut child = Command::new(name)
+    let mut child = kubiq_process::command(name)
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -550,7 +550,7 @@ fn shell_command(shell: Option<&str>, cmd: &str) -> Command {
             }
         }
     };
-    command.creation_flags(0x0800_0000);
+    kubiq_process::no_window(&mut command);
     command
 }
 
@@ -566,7 +566,7 @@ fn kill_tree(child: &mut std::process::Child) {
     }
     #[cfg(windows)]
     {
-        let _ = Command::new("taskkill")
+        let _ = kubiq_process::command("taskkill")
             .args(["/T", "/F", "/PID", &child.id().to_string()])
             .stdout(Stdio::null())
             .stderr(Stdio::null())

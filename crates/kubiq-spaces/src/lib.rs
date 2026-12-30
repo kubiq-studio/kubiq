@@ -1,6 +1,6 @@
 //! The engine of spaces: programs in TypeScript that build their own interface inside Kubiq.
 //!
-//! A leaf crate. It names no Kubiq crate and no GPUI. The modules above the line are plain data and
+//! A leaf crate. It names no Kubiq crate but `kubiq-process`, and no GPUI. The modules above the line are plain data and
 //! pure functions, which both halves of Kubiq use. The ones behind the feature `engine` do the I/O:
 //! the QuickJS runtime, the powers, the pages, the packages. Only the host turns it on.
 

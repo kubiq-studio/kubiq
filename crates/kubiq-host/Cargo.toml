@@ -9,6 +9,8 @@ publish = false
 # The host draws nothing. No GPUI crate may appear in this tree, directly or transitively, and
 # `just host` is the check that says so.
 [dependencies]
+# A child with no console window on Windows.
+kubiq-process = { path = "../kubiq-process" }
 kubiq-proto = { path = "../kubiq-proto" }
 # The harness library, embedded. It owns every fact about how an agent is configured and launched;
 # this crate owns the pseudo-terminal it lands in. `default-features = false` drops its own CLI and

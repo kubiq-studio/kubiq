@@ -538,9 +538,7 @@ fn ask_user_path(budget: std::time::Duration) -> Option<Vec<PathBuf>> {
     };
     #[cfg(windows)]
     let mut cmd = {
-        use std::os::windows::process::CommandExt as _;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let mut cmd = std::process::Command::new("powershell.exe");
+        let mut cmd = kubiq_process::command("powershell.exe");
         cmd.args([
             "-NoProfile",
             "-NonInteractive",
@@ -550,7 +548,6 @@ fn ask_user_path(budget: std::time::Duration) -> Option<Vec<PathBuf>> {
                  + ';' + [Environment]::GetEnvironmentVariable('Path','User') + '{PATH_END}')"
             ),
         ]);
-        cmd.creation_flags(CREATE_NO_WINDOW);
         cmd
     };
     let out = run_bounded(&mut cmd, budget)?;

@@ -9,6 +9,8 @@ publish = false
 # A drone knows nothing about agents, harnesses, accounts or version control. It is the lean host
 # and the protocol, and that is the whole of its tree — `just relay` is the check that says so.
 [dependencies]
+# A child with no console window on Windows.
+kubiq-process = { path = "../kubiq-process" }
 kubiq-proto = { path = "../kubiq-proto" }
 # `default-features = false` is the point of this binary: no harness library, no version control,
 # no index, no listener, nothing that talks to a desktop. What is left is a machine's terminal,

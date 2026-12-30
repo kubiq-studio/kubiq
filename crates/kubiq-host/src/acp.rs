@@ -387,12 +387,7 @@ fn run_install(
         .env("PATH", path)
         .current_dir(std::env::temp_dir())
         .stdin(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    kubiq_process::no_window(&mut cmd);
     tracing::info!(agent = id, command = %words.join(" "), "installing an ACP adapter");
     run_with_timeout(&mut cmd, tool, INSTALL_BUDGET)
 }
