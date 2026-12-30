@@ -757,7 +757,7 @@ impl AppState {
         self.open_guest_file(abs, cx);
         if let Some(locus) = locus {
             // The guest tab's key is the absolute path itself (`open_guest_file`).
-            self.reveal_ide(&abs.to_string_lossy(), Some(&locus), cx);
+            self.reveal_ide(&abs.to_string_lossy(), Some(&locus), false, cx);
         }
     }
 
@@ -2888,7 +2888,9 @@ impl AppState {
             // back where the tab was, leaving the caret on the asked-for line off screen — the
             // reason a search hit used to need a second click to be seen.
             if let Some(range) = goto {
+                let offset = range.start;
                 buffer.update(cx, |state, cx| state.set_selected_range(range, cx));
+                reveal_in_preview(file, offset, cx);
             }
         }
         // The bytes are here, so what this file's bookmarks now point at can be answered.
@@ -3107,6 +3109,19 @@ pub(super) fn attach_md_view(
         },
     );
     file.set_md(view, events);
+}
+
+/// Put the block at a source offset at the top of a markdown tab that draws no source. The caret
+/// that a goto moves is not visible there.
+pub(super) fn reveal_in_preview(file: &OpenFile, offset: usize, cx: &mut Context<AppState>) {
+    let Some(md) = file.md.clone().filter(|_| !file.layout.shows_source()) else {
+        return;
+    };
+    md.update(cx, |view, cx| {
+        if let Some(block) = view.doc().block_at_or_before_offset(offset) {
+            view.scroll_block_to_top(block, cx);
+        }
+    });
 }
 
 /// The bytes one tab writes, and the in-flight text its acknowledgement rebases against.

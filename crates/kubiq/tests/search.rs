@@ -15,10 +15,17 @@ use std::time::Duration;
 use chrono::Utc;
 use gpui::{AppContext as _, Entity, Focusable as _, TestAppContext, WindowHandle};
 use gpui_component::Root;
+use gpui_component::dock::{DockArea, DockPlacement, InsertTarget};
 use gpui_component::input::InputEvent;
 use kubiq::app::{AppState, BusHub};
 use kubiq::state::WindowRegistry;
+use kubiq::state::dock::PanelKind;
+use kubiq::state::editor::ViewLayout;
+use kubiq::state::settings::MarkdownOpen;
+use kubiq::ui::dock::WorkbenchPanel;
+use kubiq::ui::search::hit_dest;
 use kubiq_proto::bus::{self, FromClient, To};
+use kubiq_proto::files::{FileContents, FileVersion};
 use kubiq_proto::ids::{ProjectId, SearchId};
 use kubiq_proto::messages::Message;
 use kubiq_proto::projects::{ProjectHealth, ProjectRecord, ProjectSnapshot};
@@ -729,4 +736,202 @@ fn each_project_keeps_its_own_search(cx: &mut TestAppContext) {
     fixture.activate(b, cx);
     assert_eq!(fixture.field(cx), "beta");
     assert_eq!(fixture.result_paths(cx), ["b.rs", "b2.rs"]);
+}
+
+// ── Following a result ──────────────────────────────────────────────
+
+impl Fixture {
+    /// The bytes of one file, as the host sends them.
+    fn contents(&self, path: &str, text: &str, cx: &mut TestAppContext) {
+        self.host.send(
+            To::Everyone,
+            Message::ProjectFileContents {
+                project_id: self.project,
+                rel_path: path.to_string(),
+                contents: FileContents {
+                    bytes: text.as_bytes().to_vec(),
+                    len: text.len() as u64,
+                    truncated: false,
+                    is_binary: false,
+                    version: Some(FileVersion {
+                        len: text.len() as u64,
+                        modified: None,
+                    }),
+                },
+            },
+        );
+        cx.run_until_parked();
+    }
+
+    /// Open a file from the explorer, with its text.
+    fn open_file(&self, path: &str, text: &str, cx: &mut TestAppContext) {
+        self.state
+            .update(cx, |state, cx| state.select_file(path.to_string(), cx));
+        cx.run_until_parked();
+        self.contents(path, text, cx);
+    }
+
+    /// A press on a result row: a line row names its line, a file row can name none.
+    fn press_result(&self, path: &str, line: Option<u32>, cx: &mut TestAppContext) {
+        let dest = hit_dest(self.project, path, line);
+        self.state
+            .update(cx, |state, cx| state.open_search_hit(dest, cx));
+        cx.run_until_parked();
+    }
+
+    /// Whether the file's tab is the one its group displays.
+    fn sees(&self, path: &str, cx: &mut TestAppContext) -> bool {
+        self.state.read_with(cx, |state, cx| {
+            state.kind_on_screen(&PanelKind::item(path), cx)
+        })
+    }
+
+    /// The offset of the caret in an open file.
+    fn caret(&self, path: &str, cx: &mut TestAppContext) -> usize {
+        self.state.read_with(cx, |state, cx| {
+            let file = state.file(path, cx).expect("the file is open");
+            file.buffer().expect("it has a buffer").read(cx).cursor()
+        })
+    }
+
+    fn layout(&self, path: &str, cx: &mut TestAppContext) -> ViewLayout {
+        self.state.read_with(cx, |state, cx| {
+            state.file(path, cx).expect("the file is open").layout
+        })
+    }
+
+    /// The first block that the markdown preview of a file draws.
+    fn preview_top(&self, path: &str, cx: &mut TestAppContext) -> usize {
+        self.state.read_with(cx, |state, cx| {
+            let file = state.file(path, cx).expect("the file is open");
+            let md = file.md.as_ref().expect("it has a preview").read(cx);
+            md.list().logical_scroll_top().item_ix
+        })
+    }
+}
+
+const CODE: &str = "one\ntwo\nthree\nfour\n";
+
+#[gpui::test]
+fn a_line_result_brings_an_open_tab_forward(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.open_file("src/a.rs", CODE, cx);
+    fixture.open_file("src/b.rs", CODE, cx);
+    assert!(fixture.sees("src/b.rs", cx) && !fixture.sees("src/a.rs", cx));
+
+    fixture.press_result("src/a.rs", Some(3), cx);
+
+    assert!(fixture.sees("src/a.rs", cx), "the tab is on screen");
+    let line = "one\ntwo\n".len();
+    assert!((line..=line + "three".len()).contains(&fixture.caret("src/a.rs", cx)));
+}
+
+#[gpui::test]
+fn a_file_result_brings_an_open_tab_forward(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.open_file("src/a.rs", CODE, cx);
+    fixture.open_file("src/b.rs", CODE, cx);
+
+    fixture.press_result("src/a.rs", None, cx);
+
+    assert!(fixture.sees("src/a.rs", cx), "the tab is on screen");
+}
+
+/// The tab can be behind another one in a split of its own, not in the group of the current editor.
+#[gpui::test]
+fn a_result_brings_a_tab_of_another_group_forward(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    for path in ["src/a.rs", "src/b.rs", "src/c.rs"] {
+        fixture.open_file(path, CODE, cx);
+    }
+    // `c` goes to a split at the right, and `a` joins it there and goes behind it.
+    fixture
+        .window
+        .update(cx, |_, window, cx| {
+            let dock = fixture.state.read(cx).dock().clone();
+            dock.update(cx, |dock, cx| {
+                let centre = DockPlacement::Center;
+                let id = |dock: &DockArea, path: &str, cx: &gpui::App| {
+                    let kind = PanelKind::item(path);
+                    dock.layout(centre)
+                        .expect("the centre has a tree")
+                        .panels()
+                        .find(|id| {
+                            dock.panel(*id)
+                                .and_then(|held| held.view().downcast::<WorkbenchPanel>().ok())
+                                .is_some_and(|panel| *panel.read(cx).kind() == kind)
+                        })
+                        .expect("the file has a panel")
+                };
+                let group = |dock: &DockArea, panel| {
+                    dock.layout(centre)
+                        .and_then(|tree| tree.find_panel_node(panel))
+                        .expect("the panel is in a group")
+                };
+                let (a, c) = (id(dock, "src/a.rs", cx), id(dock, "src/c.rs", cx));
+                let split = InsertTarget::Split {
+                    node: group(dock, c),
+                    placement: gpui_component::Placement::Right,
+                    size: None,
+                };
+                dock.move_panel(c, split, window, cx);
+                let behind = InsertTarget::Tabs {
+                    node: group(dock, c),
+                    ix: None,
+                    activate: false,
+                };
+                dock.move_panel(a, behind, window, cx);
+            });
+        })
+        .expect("the window is open");
+    cx.run_until_parked();
+    fixture.press_result("src/b.rs", None, cx);
+    assert!(fixture.sees("src/b.rs", cx) && fixture.sees("src/c.rs", cx));
+    assert!(!fixture.sees("src/a.rs", cx));
+
+    fixture.press_result("src/a.rs", Some(2), cx);
+
+    assert!(fixture.sees("src/a.rs", cx) && !fixture.sees("src/c.rs", cx));
+    assert!(fixture.sees("src/b.rs", cx), "the other group is unchanged");
+}
+
+/// 200 paragraphs, longer than the screen. Paragraph `n` is on line `2n + 1`, from zero.
+fn notes() -> String {
+    "a paragraph\n\n".repeat(200)
+}
+
+/// A markdown file opens from a result in the default view mode, and a preview goes to the block
+/// of the line.
+#[gpui::test]
+fn a_markdown_result_opens_in_the_default_view_mode(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.press_result("notes.md", Some(201), cx);
+    fixture.contents("notes.md", &notes(), cx);
+    assert_eq!(fixture.layout("notes.md", cx), ViewLayout::Preview);
+    assert_eq!(fixture.preview_top("notes.md", cx), 100);
+
+    fixture.state.update(cx, |state, cx| {
+        state.set_markdown_open(MarkdownOpen::Source, cx)
+    });
+    fixture.press_result("other.md", Some(201), cx);
+    fixture.contents("other.md", &notes(), cx);
+    assert_eq!(fixture.layout("other.md", cx), ViewLayout::Source);
+}
+
+#[gpui::test]
+fn a_markdown_result_keeps_the_mode_of_an_open_tab(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.open_file("notes.md", &notes(), cx);
+    fixture.open_file("split.md", &notes(), cx);
+    fixture.state.update(cx, |state, cx| {
+        state.set_view_layout("split.md", ViewLayout::Split, cx)
+    });
+
+    fixture.press_result("notes.md", Some(201), cx);
+    assert!(fixture.sees("notes.md", cx));
+    assert_eq!(fixture.layout("notes.md", cx), ViewLayout::Preview);
+    assert_eq!(fixture.preview_top("notes.md", cx), 100);
+
+    fixture.press_result("split.md", Some(201), cx);
+    assert_eq!(fixture.layout("split.md", cx), ViewLayout::Split);
 }

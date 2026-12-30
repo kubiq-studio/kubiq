@@ -111,7 +111,7 @@ pub const SHOWN_HITS: usize = 500;
 ///
 /// A file row has no line and lands wherever the editor puts the caret; a hit row carries its
 /// own, and [`AppState::navigate`] applies it through the same `pending_goto` a bookmark uses.
-fn hit_dest(project: ProjectId, path: &str, line: Option<u32>) -> Destination {
+pub fn hit_dest(project: ProjectId, path: &str, line: Option<u32>) -> Destination {
     Destination {
         project,
         view: View::Ide {

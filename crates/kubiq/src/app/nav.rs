@@ -28,7 +28,18 @@ impl AppState {
     ///
     /// A project another window holds is not taken from it: that window arrives instead and comes
     /// to the front, so nothing moves between windows and this one's place is untouched.
-    pub fn navigate(&mut self, mut dest: Destination, cx: &mut Context<Self>) {
+    pub fn navigate(&mut self, dest: Destination, cx: &mut Context<Self>) {
+        self.navigate_as(dest, false, cx);
+    }
+
+    /// [`Self::navigate`]. With `keep_markdown_view`, a line does not turn a markdown tab to its
+    /// source: the tab keeps its layout, and a new tab opens in the default one.
+    fn navigate_as(
+        &mut self,
+        mut dest: Destination,
+        keep_markdown_view: bool,
+        cx: &mut Context<Self>,
+    ) {
         // A go to definition still waiting would jump after this one.
         self.cancel_nav_pending();
         // The system project shows its board and its wiki. Everything else of it is on the page of
@@ -52,7 +63,9 @@ impl AppState {
                 .filter(|id| *id != self.window_id);
             if let Some(id) = holder {
                 if let Some(view) = OpenWindows::get(cx, id) {
-                    view.update(cx, |state, cx| state.navigate(dest, cx));
+                    view.update(cx, |state, cx| {
+                        state.navigate_as(dest, keep_markdown_view, cx)
+                    });
                     focus_window(id, cx);
                 }
                 return;
@@ -102,7 +115,7 @@ impl AppState {
         }
         match &dest.view {
             View::Control | View::Kb | View::Git | View::Db | View::Storage | View::Api => {}
-            View::Ide { key } => self.reveal_ide(key, dest.locus.as_ref(), cx),
+            View::Ide { key } => self.reveal_ide(key, dest.locus.as_ref(), keep_markdown_view, cx),
             View::Explorer { path } => self.reveal_explorer(path.clone(), cx),
             View::Query { path } => self.open_query_file(&path.clone(), cx),
             View::Terminal { pane } => {
@@ -132,13 +145,14 @@ impl AppState {
     }
 
     /// Follow a search result: go there, then give the opened editor the keyboard. The click is a
-    /// decision to read the file, so the tab takes focus once it has a buffer to hold it.
+    /// decision to read the file, so the tab takes focus once it has a buffer to hold it. A
+    /// markdown file keeps the user's view mode.
     pub fn open_search_hit(&mut self, dest: Destination, cx: &mut Context<Self>) {
         let focus = match &dest.view {
             View::Ide { key } => Some(key.clone()),
             _ => None,
         };
-        self.navigate(dest, cx);
+        self.navigate_as(dest, true, cx);
         if focus.is_some() {
             self.pending_editor_focus = focus;
         }
@@ -266,12 +280,24 @@ impl AppState {
     ///
     /// A file with no buffer yet has nothing to put a caret in, so the spot is stashed and the
     /// arriving bytes take it, through the same `set_restore` a reload's caret uses.
-    pub(super) fn reveal_ide(&mut self, key: &str, locus: Option<&Locus>, cx: &mut Context<Self>) {
+    pub(super) fn reveal_ide(
+        &mut self,
+        key: &str,
+        locus: Option<&Locus>,
+        keep_markdown_view: bool,
+        cx: &mut Context<Self>,
+    ) {
+        // A backing buffer has no panel yet, and `select_file` gives it one.
         let held = self
             .editor(cx)
-            .is_some_and(|editor| editor.index_of_key(key).is_some());
+            .and_then(|editor| editor.find_key(key))
+            .is_some_and(|file| !file.backing);
         if held {
             self.activate_file(key, cx);
+            // `activate_file` is what the dock calls when it displays a tab, so it moves no tab.
+            // The dock must be told to display this one, in whichever group holds it.
+            self.pending_panels
+                .push(PanelEdit::Reveal(PanelKind::item(key.to_string())));
         } else {
             self.select_file(from_tab_key(key).0, cx);
         }
@@ -279,13 +305,17 @@ impl AppState {
             return;
         };
         // A line is a fact about the bytes, and a preview draws none of them. A markdown file
-        // opened at a line therefore turns its source half on, whatever the open-as setting says.
+        // opened at a line therefore turns its source half on, whatever the open-as setting says,
+        // unless the caller keeps the view: the preview then scrolls to the block of the line.
         // An anchor is the other way round — it names a heading the preview does draw.
         let hidden_source = matches!(locus, Locus::Line { .. } | Locus::Span { .. })
             && self
                 .editor(cx)
                 .and_then(|editor| editor.open.get(editor.index_of_key(key)?))
-                .is_some_and(|file| !file.layout.shows_source());
+                .is_some_and(|file| {
+                    !file.layout.shows_source()
+                        && !(keep_markdown_view && file.viewer == ViewerKind::Markdown)
+                });
         if hidden_source {
             self.set_view_layout(key, ViewLayout::Source, cx);
         }
@@ -301,7 +331,11 @@ impl AppState {
         let text = buffer.read(cx).value().to_string();
         // `set_selected_range` scrolls the caret in, which is what every vim motion relies on too.
         if let Some(range) = range_for(&text, locus) {
+            let offset = range.start;
             buffer.update(cx, |state, cx| state.set_selected_range(range, cx));
+            if let Some(file) = self.file(key, cx) {
+                super::editor::reveal_in_preview(file, offset, cx);
+            }
         }
     }
 
