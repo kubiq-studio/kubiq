@@ -59,7 +59,10 @@ pub const READS: Table = &[
             "list_runs",
         ],
     ),
-    ("kubiq-notebook", &["list_notebooks", "read_notebook"]),
+    (
+        "kubiq-notebook",
+        &["list_notebooks", "read_notebook", "read_output"],
+    ),
     ("kubiq-tests", &["tests_config_get", "tests_results"]),
     ("kubiq-items", &["my_item", "my_pull_request"]),
     ("kubiq-sql-read", SQL_READS),
