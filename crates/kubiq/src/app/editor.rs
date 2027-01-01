@@ -1052,7 +1052,9 @@ impl AppState {
         let Some(at) = index_of_key(&open.editor, key) else {
             return;
         };
+        let path = open.editor.open[at].path.clone();
         open.editor.close(at);
+        self.notebook_closed(&(project, path), cx);
         self.drop_code_nav_if(|_, of| of == key);
         // A web panel is a session over this buffer, so it goes with the buffer. The browser
         // window may still be on screen; nothing it posts is read from here on.
@@ -1128,7 +1130,9 @@ impl AppState {
         }
 
         if let Some(open) = self.projects.get_mut(&project) {
+            let path = open.editor.open[at].path.clone();
             open.editor.close(at);
+            self.notebook_closed(&(project, path), cx);
         }
         self.drop_code_nav_if(|_, of| of == key);
         self.close_web_session(key);
