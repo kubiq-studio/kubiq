@@ -14,17 +14,27 @@ use kubiq_notebook::nbformat::{Output, output_from_message};
 use kubiq_notebook::output;
 
 fn python() -> Option<String> {
-    std::env::var("KUBIQ_TEST_PYTHON").ok().filter(|p| !p.is_empty())
+    std::env::var("KUBIQ_TEST_PYTHON")
+        .ok()
+        .filter(|p| !p.is_empty())
 }
 
 /// Run `code` and collect its outputs into a notebook cell until the run's idle and reply.
-fn run(k: &mut kernel::Kernel, events: &flume::Receiver<kernel::Tagged>, nb: &mut Notebook, cell: &str, code: &str) -> (String, Option<i64>) {
+fn run(
+    k: &mut kernel::Kernel,
+    events: &flume::Receiver<kernel::Tagged>,
+    nb: &mut Notebook,
+    cell: &str,
+    code: &str,
+) -> (String, Option<i64>) {
     let msg_id = k.execute(code).unwrap();
     nb.run_started(cell, code);
     let (mut idle, mut status, mut count) = (false, None, None);
     let until = Instant::now() + Duration::from_secs(60);
     while (!idle || status.is_none()) && Instant::now() < until {
-        let Ok((_, KernelEvent::Message(channel, msg))) = events.recv_timeout(Duration::from_secs(5)) else {
+        let Ok((_, KernelEvent::Message(channel, msg))) =
+            events.recv_timeout(Duration::from_secs(5))
+        else {
             continue;
         };
         if msg.parent_id() != msg_id {
@@ -35,7 +45,11 @@ fn run(k: &mut kernel::Kernel, events: &flume::Receiver<kernel::Tagged>, nb: &mu
                 idle = msg.content.get("execution_state").and_then(Json::as_str) == Some("idle")
             }
             (Channel::Shell, "execute_reply") => {
-                status = msg.content.get("status").and_then(Json::as_str).map(str::to_string);
+                status = msg
+                    .content
+                    .get("status")
+                    .and_then(Json::as_str)
+                    .map(str::to_string);
                 count = msg.content.get("execution_count").and_then(Json::as_i64);
             }
             (Channel::Iopub, kind) => {
@@ -79,8 +93,19 @@ fn a_real_kernel_runs_cells() {
     assert_eq!(status, "ok");
     assert_eq!(count, Some(1));
     let view = nb.view(&cell).unwrap();
-    assert_eq!(view.outputs[0], Output::Stream { name: "stdout".into(), text: "2\n".into() });
-    let Output::Data { execute_result: true, bundle, .. } = &view.outputs[1] else {
+    assert_eq!(
+        view.outputs[0],
+        Output::Stream {
+            name: "stdout".into(),
+            text: "2\n".into()
+        }
+    );
+    let Output::Data {
+        execute_result: true,
+        bundle,
+        ..
+    } = &view.outputs[1]
+    else {
         panic!("an execute_result: {:?}", view.outputs)
     };
     assert_eq!(bundle[0], ("text/plain".to_string(), "42".to_string()));
@@ -90,7 +115,9 @@ fn a_real_kernel_runs_cells() {
     let (status, _) = run(&mut k, &events, &mut nb, &cell, png);
     assert_eq!(status, "ok");
     let view = nb.view(&cell).unwrap();
-    let Output::Data { bundle, .. } = &view.outputs[0] else { panic!("display data") };
+    let Output::Data { bundle, .. } = &view.outputs[0] else {
+        panic!("display data")
+    };
     let (mime, b64) = output::richest(bundle).unwrap();
     assert_eq!(mime, "image/png");
     assert!(output::base64_decode(b64).unwrap().starts_with(b"\x89PNG"));
@@ -98,7 +125,9 @@ fn a_real_kernel_runs_cells() {
     // An error.
     let (status, _) = run(&mut k, &events, &mut nb, &cell, "1/0");
     assert_eq!(status, "error");
-    assert!(matches!(nb.view(&cell).unwrap().outputs[0], Output::Error { ref ename, .. } if ename == "ZeroDivisionError"));
+    assert!(
+        matches!(nb.view(&cell).unwrap().outputs[0], Output::Error { ref ename, .. } if ename == "ZeroDivisionError")
+    );
 
     // Interrupt a sleeping cell.
     let msg_id = k.execute("import time\ntime.sleep(30)").unwrap();
@@ -107,7 +136,8 @@ fn a_real_kernel_runs_cells() {
     let until = Instant::now() + Duration::from_secs(20);
     let mut interrupted = false;
     while Instant::now() < until && !interrupted {
-        if let Ok((_, KernelEvent::Message(Channel::Shell, msg))) = events.recv_timeout(Duration::from_secs(1))
+        if let Ok((_, KernelEvent::Message(Channel::Shell, msg))) =
+            events.recv_timeout(Duration::from_secs(1))
             && msg.parent_id() == msg_id
         {
             interrupted = msg.content.get("status").and_then(Json::as_str) == Some("error");
@@ -116,9 +146,18 @@ fn a_real_kernel_runs_cells() {
     assert!(interrupted, "the interrupt ended the run");
 
     // The serialized notebook carries the outputs in nbformat's shape.
-    assert!(nb.serialize().contains("\"ename\": \"KeyboardInterrupt\"") || nb.serialize().contains("ZeroDivisionError"));
+    assert!(
+        nb.serialize().contains("\"ename\": \"KeyboardInterrupt\"")
+            || nb.serialize().contains("ZeroDivisionError")
+    );
 
     k.shutdown();
-    assert!(std::fs::read_dir(dir.join("runtime")).unwrap().next().is_none(), "the connection file is gone");
+    assert!(
+        std::fs::read_dir(dir.join("runtime"))
+            .unwrap()
+            .next()
+            .is_none(),
+        "the connection file is gone"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

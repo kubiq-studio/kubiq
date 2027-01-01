@@ -195,7 +195,9 @@ impl Notebook {
             };
             if let Some(id) = named
                 && self.index_of(id).is_none()
-                && !ops.iter().any(|o| matches!(o, CellOp::Insert { id: Some(new), .. } if new == id))
+                && !ops
+                    .iter()
+                    .any(|o| matches!(o, CellOp::Insert { id: Some(new), .. } if new == id))
             {
                 return Err(format!("no cell with id {id}"));
             }
@@ -216,7 +218,9 @@ impl Notebook {
                         _ => self.mint(),
                     };
                     let at = index.min(self.file.cells.len());
-                    self.file.cells.insert(at, Cell::new(id.clone(), kind, source));
+                    self.file
+                        .cells
+                        .insert(at, Cell::new(id.clone(), kind, source));
                     inverse.push(Inverse::Remove(id.clone()));
                     change.touch(&id);
                     change.order = true;

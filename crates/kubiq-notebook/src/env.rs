@@ -48,7 +48,10 @@ impl KernelSpec {
     pub fn launch_argv(&self, connection_file: &str, resource_dir: &str) -> Vec<String> {
         self.argv
             .iter()
-            .map(|a| a.replace(CONNECTION_FILE, connection_file).replace(RESOURCE_DIR, resource_dir))
+            .map(|a| {
+                a.replace(CONNECTION_FILE, connection_file)
+                    .replace(RESOURCE_DIR, resource_dir)
+            })
             .collect()
     }
 
@@ -72,8 +75,16 @@ impl KernelSpec {
             _ => Vec::new(),
         };
         Some(KernelSpec {
-            display_name: v.get("display_name").and_then(Json::as_str).unwrap_or("kernel").into(),
-            language: v.get("language").and_then(Json::as_str).unwrap_or("").into(),
+            display_name: v
+                .get("display_name")
+                .and_then(Json::as_str)
+                .unwrap_or("kernel")
+                .into(),
+            language: v
+                .get("language")
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .into(),
             argv,
             env,
             interrupt_mode: match v.get("interrupt_mode").and_then(Json::as_str) {
@@ -287,8 +298,15 @@ pub fn resolve(
         for name in [".venv", "venv"] {
             let python = venv_python(&join(&dir, name, w), w);
             if probe.is_file(&python) && !out.iter().any(|c| c.python.as_deref() == Some(&python)) {
-                let rel = dir.strip_prefix(root).unwrap_or("").trim_start_matches(['/', '\\']);
-                let at = if rel.is_empty() { name.to_string() } else { format!("{rel}/{name}") };
+                let rel = dir
+                    .strip_prefix(root)
+                    .unwrap_or("")
+                    .trim_start_matches(['/', '\\']);
+                let at = if rel.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{rel}/{name}")
+                };
                 out.push(python_candidate(
                     python,
                     format!("env:{at}"),
@@ -298,7 +316,8 @@ pub fn resolve(
             }
         }
     }
-    let uv_project = probe.is_file(&join(root, "pyproject.toml", w)) && probe.is_file(&join(root, "uv.lock", w));
+    let uv_project =
+        probe.is_file(&join(root, "pyproject.toml", w)) && probe.is_file(&join(root, "uv.lock", w));
     if uv_project {
         if run_project
             && let Some(python) = probe.uv_python(root)
@@ -451,12 +470,21 @@ mod tests {
         let c = resolve(&f, &linux(), "/p/nb", "/p", true);
         let ids: Vec<&str> = c.iter().map(|c| c.id.as_str()).collect();
         // Neither has ipykernel, so the uv ephemeral candidate is offered.
-        assert_eq!(ids, vec!["env:nb/.venv", "env:venv", "uv:ephemeral", "spec:ir"]);
+        assert_eq!(
+            ids,
+            vec!["env:nb/.venv", "env:venv", "uv:ephemeral", "spec:ir"]
+        );
         assert_eq!(c[0].ipykernel, Some(false));
         assert_eq!(c[3].spec.interrupt_mode, InterruptMode::Message);
         assert_eq!(
             c[0].spec.launch_argv("/r/k.json", ""),
-            vec!["/p/nb/.venv/bin/python", "-m", "ipykernel_launcher", "-f", "/r/k.json"]
+            vec![
+                "/p/nb/.venv/bin/python",
+                "-m",
+                "ipykernel_launcher",
+                "-f",
+                "/r/k.json"
+            ]
         );
     }
 
@@ -464,13 +492,17 @@ mod tests {
     fn windows_layout() {
         let mut f = Fake::default();
         f.files.insert(r"C:\p\.venv\Scripts\python.exe".into());
-        f.with_ipykernel.insert(r"C:\p\.venv\Scripts\python.exe".into());
+        f.with_ipykernel
+            .insert(r"C:\p\.venv\Scripts\python.exe".into());
         let p = Platform {
             windows: true,
             ..linux()
         };
         let c = resolve(&f, &p, r"C:\p", r"C:\p", true);
-        assert_eq!(c[0].python.as_deref(), Some(r"C:\p\.venv\Scripts\python.exe"));
+        assert_eq!(
+            c[0].python.as_deref(),
+            Some(r"C:\p\.venv\Scripts\python.exe")
+        );
         assert_eq!(c[0].ipykernel, Some(true));
     }
 }

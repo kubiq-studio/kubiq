@@ -40,7 +40,12 @@ fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("`{key}` is required"))
 }
 
-pub fn call(notebooks: &Notebooks, tool: &str, args: &Value, facts: &AgentFacts) -> Result<Value, String> {
+pub fn call(
+    notebooks: &Notebooks,
+    tool: &str,
+    args: &Value,
+    facts: &AgentFacts,
+) -> Result<Value, String> {
     let project_id: ProjectId = facts
         .project
         .id
@@ -48,28 +53,41 @@ pub fn call(notebooks: &Notebooks, tool: &str, args: &Value, facts: &AgentFacts)
         .map_err(|_| "this agent has no project".to_string())?;
     let root = PathBuf::from(&facts.project.path);
     let agent = facts.key.clone();
-    let ask = |call: AgentCall| notebooks.ask(project_id, root.clone(), agent.clone(), call, ANSWER);
+    let ask =
+        |call: AgentCall| notebooks.ask(project_id, root.clone(), agent.clone(), call, ANSWER);
     if tool == "list_notebooks" {
         return ask(AgentCall::List);
     }
     let path = str_arg(args, "path")?.to_string();
-    let edit = |op: CellOp| ask(AgentCall::Edit { path: path.clone(), ops: vec![op] });
+    let edit = |op: CellOp| {
+        ask(AgentCall::Edit {
+            path: path.clone(),
+            ops: vec![op],
+        })
+    };
     match tool {
         "read_notebook" => ask(AgentCall::Read {
             path: path.clone(),
             full: args.get("outputs").and_then(Value::as_str) == Some("full"),
             cells: args.get("cells").and_then(Value::as_array).map(|ids| {
-                ids.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()
+                ids.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
             }),
         }),
         "edit_cell" => edit(CellOp::Source {
             id: str_arg(args, "cell_id")?.into(),
             source: str_arg(args, "source")?.into(),
         }),
-        "delete_cell" => edit(CellOp::Delete { id: str_arg(args, "cell_id")?.into() }),
+        "delete_cell" => edit(CellOp::Delete {
+            id: str_arg(args, "cell_id")?.into(),
+        }),
         "move_cell" => edit(CellOp::Move {
             id: str_arg(args, "cell_id")?.into(),
-            to: args.get("to").and_then(Value::as_u64).ok_or("`to` is required")? as usize,
+            to: args
+                .get("to")
+                .and_then(Value::as_u64)
+                .ok_or("`to` is required")? as usize,
         }),
         "insert_cell" => {
             let kind = match args.get("kind").and_then(Value::as_str) {
@@ -105,14 +123,25 @@ pub fn call(notebooks: &Notebooks, tool: &str, args: &Value, facts: &AgentFacts)
                 .filter_map(|v| v.as_str().map(str::to_string))
                 .collect();
             let started = match &facts.space_user {
-                None => ask(AgentCall::Run { path: path.clone(), cells: cells.clone() })?,
+                None => ask(AgentCall::Run {
+                    path: path.clone(),
+                    cells: cells.clone(),
+                })?,
                 Some(user) => {
-                    if cells.is_empty() || cells.iter().enumerate().any(|(n, id)| cells[..n].contains(id)) {
+                    if cells.is_empty()
+                        || cells
+                            .iter()
+                            .enumerate()
+                            .any(|(n, id)| cells[..n].contains(id))
+                    {
                         return Err("`cell_ids` must name each cell once, and at least one".into());
                     }
-                    let seen = ask(AgentCall::Show { path: path.clone(), cells: cells.clone() })?;
-                    let shown: Vec<(String, String)> = serde_json::from_value(seen["cells"].clone())
-                        .map_err(|e| e.to_string())?;
+                    let seen = ask(AgentCall::Show {
+                        path: path.clone(),
+                        cells: cells.clone(),
+                    })?;
+                    let shown: Vec<(String, String)> =
+                        serde_json::from_value(seen["cells"].clone()).map_err(|e| e.to_string())?;
                     user.confirm(step(&path, &seen, &shown, None))?;
                     ask(AgentCall::RunShown {
                         path: path.clone(),
@@ -130,17 +159,37 @@ pub fn call(notebooks: &Notebooks, tool: &str, args: &Value, facts: &AgentFacts)
                 .flatten()
                 .filter_map(|v| v.as_str()?.parse().ok())
                 .collect();
-            let most = if facts.space_user.is_some() { SPACE_WAIT } else { 600 };
-            let wait = Duration::from_secs(args.get("timeout").and_then(Value::as_u64).unwrap_or(DEFAULT_WAIT).min(most));
+            let most = if facts.space_user.is_some() {
+                SPACE_WAIT
+            } else {
+                600
+            };
+            let wait = Duration::from_secs(
+                args.get("timeout")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(DEFAULT_WAIT)
+                    .min(most),
+            );
             let until = Instant::now() + wait;
             loop {
-                let state = ask(AgentCall::Runs { path: path.clone(), runs: runs.clone() })?;
+                let state = ask(AgentCall::Runs {
+                    path: path.clone(),
+                    runs: runs.clone(),
+                })?;
                 if state["done"] == true {
-                    let read = ask(AgentCall::Read { path: path.clone(), full: false, cells: Some(cells) })?;
-                    return Ok(json!({"status": "done", "runs": state["runs"], "notebook": read["notebook"]}));
+                    let read = ask(AgentCall::Read {
+                        path: path.clone(),
+                        full: false,
+                        cells: Some(cells),
+                    })?;
+                    return Ok(
+                        json!({"status": "done", "runs": state["runs"], "notebook": read["notebook"]}),
+                    );
                 }
                 if Instant::now() >= until {
-                    return Ok(json!({"status": "running", "runs": state["runs"], "note": "Still running; call read_notebook later."}));
+                    return Ok(
+                        json!({"status": "running", "runs": state["runs"], "note": "Still running; call read_notebook later."}),
+                    );
                 }
                 std::thread::sleep(Duration::from_millis(250));
             }
@@ -150,12 +199,19 @@ pub fn call(notebooks: &Notebooks, tool: &str, args: &Value, facts: &AgentFacts)
             if !matches!(action.as_str(), "interrupt" | "restart") {
                 return Err(format!("Unknown kernel action: {action}"));
             }
-            let seen = ask(AgentCall::Show { path: path.clone(), cells: vec![] })?;
+            let seen = ask(AgentCall::Show {
+                path: path.clone(),
+                cells: vec![],
+            })?;
             if let Some(user) = &facts.space_user {
                 user.confirm(step(&path, &seen, &[], Some(&action)))?;
             }
             let kernel = seen["kernel"].as_u64().unwrap_or_default();
-            ask(AgentCall::KernelShown { path: path.clone(), kernel, action })
+            ask(AgentCall::KernelShown {
+                path: path.clone(),
+                kernel,
+                action,
+            })
         }
         "kernel" => ask(AgentCall::Kernel {
             path: path.clone(),
@@ -193,18 +249,36 @@ fn step(path: &str, seen: &Value, shown: &[(String, String)], action: Option<&st
         }
     };
     for (n, (id, source)) in shown.iter().enumerate() {
-        body.push_str(&format!("\nCell {} of {}, {}:\n{source}\n", n + 1, shown.len(), one_line(id)));
+        body.push_str(&format!(
+            "\nCell {} of {}, {}:\n{source}\n",
+            n + 1,
+            shown.len(),
+            one_line(id)
+        ));
     }
-    Step { title: title.into(), body, runs: action.is_none() }
+    Step {
+        title: title.into(),
+        body,
+        runs: action.is_none(),
+    }
 }
 
 /// The notebook's cell ids in order, from an empty edit (which changes nothing and answers them).
-fn cell_order(notebooks: &Notebooks, project_id: ProjectId, root: &std::path::Path, agent: &str, path: &str) -> Result<Vec<String>, String> {
+fn cell_order(
+    notebooks: &Notebooks,
+    project_id: ProjectId,
+    root: &std::path::Path,
+    agent: &str,
+    path: &str,
+) -> Result<Vec<String>, String> {
     let answer = notebooks.ask(
         project_id,
         root.to_path_buf(),
         agent.to_string(),
-        AgentCall::Edit { path: path.to_string(), ops: vec![] },
+        AgentCall::Edit {
+            path: path.to_string(),
+            ops: vec![],
+        },
         ANSWER,
     )?;
     Ok(answer["cells"]
@@ -230,7 +304,11 @@ mod tests {
         let step = step("a.ipynb", &seen, &[("c1".into(), long.clone())], None);
         assert_eq!(step.title, "Run notebook cells");
         assert!(step.runs && step.body.contains(&long), "{}", step.body);
-        assert!(step.body.contains("Kernel: Python\\nCell 9\n"), "{}", step.body);
+        assert!(
+            step.body.contains("Kernel: Python\\nCell 9\n"),
+            "{}",
+            step.body
+        );
     }
 
     /// `KUBIQ_TEST_PYTHON=/path/to/venv/bin/python cargo test -p kubiq-host --lib a_space_runs_a_real -- --ignored`
@@ -243,7 +321,11 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let (hub, host) = hub();
         let client = hub.connect();
-        let notebooks = Notebooks::start(dir.path().join("config"), host.mailbox(To::Everyone), host.voice());
+        let notebooks = Notebooks::start(
+            dir.path().join("config"),
+            host.mailbox(To::Everyone),
+            host.voice(),
+        );
         let project = ProjectId::generate();
         let window = |request: NotebookRequest| {
             notebooks.submit(crate::notebook::Job::Request {
@@ -256,8 +338,12 @@ mod tests {
             })
         };
         // `allow` is for agents: a space still asks.
-        window(NotebookRequest::Open { default_policy: RunPolicy::Allow });
-        window(NotebookRequest::StartKernel { choice: KernelChoice::Interpreter(python) });
+        window(NotebookRequest::Open {
+            default_policy: RunPolicy::Allow,
+        });
+        window(NotebookRequest::StartKernel {
+            choice: KernelChoice::Interpreter(python),
+        });
         let mut facts = AgentFacts {
             key: "space:p/shop".into(),
             project: ProjectFacts {
@@ -267,7 +353,9 @@ mod tests {
             },
             ..Default::default()
         };
-        let cell = cell_order(&notebooks, project, &root, &facts.key, "a.ipynb").unwrap().remove(0);
+        let cell = cell_order(&notebooks, project, &root, &facts.key, "a.ipynb")
+            .unwrap()
+            .remove(0);
         let source = "open('ran', 'a').write('x'); print(6 * 7)";
         let edit = json!({"path": "a.ipynb", "cell_id": cell, "source": source});
         call(&notebooks, "edit_cell", &edit, &facts).unwrap();
@@ -290,9 +378,21 @@ mod tests {
         assert!(got.to_string().contains("42"), "{got}");
         assert_eq!(std::fs::read_to_string(root.join("ran")).unwrap(), "x");
         assert_eq!(fake.dialogs().len(), 1);
-        call(&notebooks, "kernel", &json!({"path": "a.ipynb", "action": "status"}), &facts).unwrap();
+        call(
+            &notebooks,
+            "kernel",
+            &json!({"path": "a.ipynb", "action": "status"}),
+            &facts,
+        )
+        .unwrap();
         assert!(fake.dialogs().is_empty());
-        call(&notebooks, "kernel", &json!({"path": "a.ipynb", "action": "restart"}), &facts).unwrap();
+        call(
+            &notebooks,
+            "kernel",
+            &json!({"path": "a.ipynb", "action": "restart"}),
+            &facts,
+        )
+        .unwrap();
         assert_eq!(fake.dialogs().remove(0).0, "Restart a notebook kernel");
     }
 }

@@ -122,7 +122,11 @@ impl Cell {
             obj.set("id", Json::str(&self.id));
         }
         obj.set("metadata", self.metadata.clone());
-        let source_kept = self.raw.get("source").and_then(Json::as_multiline).as_deref()
+        let source_kept = self
+            .raw
+            .get("source")
+            .and_then(Json::as_multiline)
+            .as_deref()
             == Some(self.source.as_str());
         if !source_kept {
             let as_string = matches!(self.raw.get("source"), Some(Json::Str(_)));
@@ -209,10 +213,15 @@ impl NotebookFile {
     }
 
     /// Read a notebook. `mint` names a cell that has no id.
-    pub fn parse(text: &str, mint: &mut dyn FnMut() -> String) -> Result<NotebookFile, FormatError> {
+    pub fn parse(
+        text: &str,
+        mint: &mut dyn FnMut() -> String,
+    ) -> Result<NotebookFile, FormatError> {
         let root = json::parse(text).map_err(|e| FormatError(format!("not JSON: {e}")))?;
         if !matches!(root, Json::Obj(_)) {
-            return Err(FormatError("not a notebook: the top level is not an object".into()));
+            return Err(FormatError(
+                "not a notebook: the top level is not an object".into(),
+            ));
         }
         let major = root.get("nbformat").and_then(Json::as_i64);
         if major != Some(4) {
@@ -221,8 +230,14 @@ impl NotebookFile {
                 major.map_or("?".into(), |m| m.to_string())
             )));
         }
-        let nbformat_minor = root.get("nbformat_minor").and_then(Json::as_i64).unwrap_or(0);
-        let metadata = root.get("metadata").cloned().unwrap_or(Json::Obj(Vec::new()));
+        let nbformat_minor = root
+            .get("nbformat_minor")
+            .and_then(Json::as_i64)
+            .unwrap_or(0);
+        let metadata = root
+            .get("metadata")
+            .cloned()
+            .unwrap_or(Json::Obj(Vec::new()));
         let mut cells = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for raw in root.get("cells").and_then(Json::as_array).unwrap_or(&[]) {
@@ -240,7 +255,10 @@ impl NotebookFile {
             cells.push(Cell {
                 id,
                 kind,
-                source: raw.get("source").and_then(Json::as_multiline).unwrap_or_default(),
+                source: raw
+                    .get("source")
+                    .and_then(Json::as_multiline)
+                    .unwrap_or_default(),
                 execution_count: raw.get("execution_count").and_then(Json::as_i64),
                 outputs: raw
                     .get("outputs")
@@ -250,7 +268,10 @@ impl NotebookFile {
                     .cloned()
                     .map(StoredOutput::new)
                     .collect(),
-                metadata: raw.get("metadata").cloned().unwrap_or(Json::Obj(Vec::new())),
+                metadata: raw
+                    .get("metadata")
+                    .cloned()
+                    .unwrap_or(Json::Obj(Vec::new())),
                 raw: raw.clone(),
                 id_minted,
             });
@@ -303,12 +324,17 @@ impl NotebookFile {
 const JSON_MIME_SUFFIX: &str = "+json";
 
 fn is_json_mime(mime: &str) -> bool {
-    mime == "application/json" || (mime.starts_with("application/") && mime.ends_with(JSON_MIME_SUFFIX))
+    mime == "application/json"
+        || (mime.starts_with("application/") && mime.ends_with(JSON_MIME_SUFFIX))
 }
 
 /// The view of a raw output.
 pub fn output_view(raw: &Json) -> Output {
-    let text = |key: &str| raw.get(key).and_then(Json::as_multiline).unwrap_or_default();
+    let text = |key: &str| {
+        raw.get(key)
+            .and_then(Json::as_multiline)
+            .unwrap_or_default()
+    };
     match raw.get("output_type").and_then(Json::as_str).unwrap_or("") {
         "stream" => Output::Stream {
             name: text("name"),
@@ -331,10 +357,22 @@ pub fn output_view(raw: &Json) -> Output {
                     .iter()
                     .map(|(mime, v)| {
                         let value = if is_json_mime(mime) {
-                            json::write(v, Style { indent: None, trailing_newline: false })
+                            json::write(
+                                v,
+                                Style {
+                                    indent: None,
+                                    trailing_newline: false,
+                                },
+                            )
                         } else {
                             v.as_multiline().unwrap_or_else(|| {
-                                json::write(v, Style { indent: None, trailing_newline: false })
+                                json::write(
+                                    v,
+                                    Style {
+                                        indent: None,
+                                        trailing_newline: false,
+                                    },
+                                )
                             })
                         };
                         (mime.clone(), value)
@@ -384,25 +422,48 @@ pub fn output_from_message(msg_type: &str, content: &Json) -> Option<StoredOutpu
             ("output_type".into(), Json::str("stream")),
             (
                 "text".into(),
-                Json::lines(&content.get("text").and_then(Json::as_multiline).unwrap_or_default()),
+                Json::lines(
+                    &content
+                        .get("text")
+                        .and_then(Json::as_multiline)
+                        .unwrap_or_default(),
+                ),
             ),
         ]),
         "display_data" | "update_display_data" => Json::sorted(vec![
-            ("data".into(), split_bundle(&field("data").unwrap_or(Json::Obj(Vec::new())))),
-            ("metadata".into(), field("metadata").unwrap_or(Json::Obj(Vec::new()))),
+            (
+                "data".into(),
+                split_bundle(&field("data").unwrap_or(Json::Obj(Vec::new()))),
+            ),
+            (
+                "metadata".into(),
+                field("metadata").unwrap_or(Json::Obj(Vec::new())),
+            ),
             ("output_type".into(), Json::str("display_data")),
         ]),
         "execute_result" => Json::sorted(vec![
-            ("data".into(), split_bundle(&field("data").unwrap_or(Json::Obj(Vec::new())))),
-            ("execution_count".into(), field("execution_count").unwrap_or(Json::Null)),
-            ("metadata".into(), field("metadata").unwrap_or(Json::Obj(Vec::new()))),
+            (
+                "data".into(),
+                split_bundle(&field("data").unwrap_or(Json::Obj(Vec::new()))),
+            ),
+            (
+                "execution_count".into(),
+                field("execution_count").unwrap_or(Json::Null),
+            ),
+            (
+                "metadata".into(),
+                field("metadata").unwrap_or(Json::Obj(Vec::new())),
+            ),
             ("output_type".into(), Json::str("execute_result")),
         ]),
         "error" => Json::sorted(vec![
             ("ename".into(), field("ename").unwrap_or(Json::str(""))),
             ("evalue".into(), field("evalue").unwrap_or(Json::str(""))),
             ("output_type".into(), Json::str("error")),
-            ("traceback".into(), field("traceback").unwrap_or(Json::Arr(Vec::new()))),
+            (
+                "traceback".into(),
+                field("traceback").unwrap_or(Json::Arr(Vec::new())),
+            ),
         ]),
         _ => return None,
     };
@@ -418,7 +479,10 @@ pub fn output_from_message(msg_type: &str, content: &Json) -> Option<StoredOutpu
 /// same name extends it rather than adding a second one.
 pub fn push_output(outputs: &mut Vec<StoredOutput>, output: StoredOutput) {
     if let (Some(last), Output::Stream { name, text }) = (outputs.last_mut(), output.view())
-        && let Output::Stream { name: last_name, text: last_text } = last.view()
+        && let Output::Stream {
+            name: last_name,
+            text: last_text,
+        } = last.view()
         && last_name == name
     {
         last.raw.set("text", Json::lines(&(last_text + &text)));
