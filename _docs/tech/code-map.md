@@ -1490,7 +1490,7 @@ the documents in its row.
 | `crates/kubiq-host/src/updates/apply.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/updates/feed.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/updates/mod.rs` | [`transport-contract.md`](./transport-contract.md) |
-| `crates/kubiq-host/src/vitals.rs` | [`features/logs.md`](../features/logs.md) |
+| `crates/kubiq-host/src/vitals.rs` | [`features/logs.md`](../features/logs.md), [`processor-use.md`](./processor-use.md) |
 | `crates/kubiq-host/src/watch/mod.rs` | [`architecture.md`](./architecture.md), [`indexing.md`](./indexing.md), [`version-control.md`](./version-control.md) |
 | `crates/kubiq-host/src/web_assets/archive.rs` | [`inbox/completed/web-panel-phase3.md`](../inbox/completed/web-panel-phase3.md) |
 | `crates/kubiq-host/src/web_assets/manifest.rs` | [`inbox/completed/web-panel-phase3.md`](../inbox/completed/web-panel-phase3.md) |
@@ -1558,7 +1558,7 @@ the documents in its row.
 | `crates/kubiq-proto/src/tools.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-proto/src/tunnel.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-proto/src/update.rs` | [`transport-contract.md`](./transport-contract.md) |
-| `crates/kubiq-proto/src/vitals.rs` | [`features/logs.md`](../features/logs.md) |
+| `crates/kubiq-proto/src/vitals.rs` | [`features/logs.md`](../features/logs.md), [`processor-use.md`](./processor-use.md) |
 | `crates/kubiq-proto/src/wire.rs` | [`architecture.md`](./architecture.md), [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-proto/src/work.rs` | [`inbox/completed/agent-setup.md`](../inbox/completed/agent-setup.md), [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-proto/src/workspace.rs` | [`transport-contract.md`](./transport-contract.md) |

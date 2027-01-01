@@ -285,6 +285,7 @@ asserts a wrapped long message is several lines tall and grows when the list nar
 
 - [`panes-and-terminals.md`](./panes-and-terminals.md) — the panes the console shares the dock with, and the focus rule it takes part in
 - [`workbench.md`](./workbench.md) — the shell the dock sits in
+- [`../tech/processor-use.md`](../tech/processor-use.md) — how to read the records of processor use and find the cause
 - [`../tech/architecture.md`](../tech/architecture.md) — the two halves, and the rule the sink is measured against
 - [`../tech/decisions.md`](../tech/decisions.md) — `D24`, why the sink is shared and what it costs, and `D42`, the dock the console is a panel in
 - [`../tech/ui-and-design.md`](../tech/ui-and-design.md) — the tokens the rows are coloured with and the console's size constants

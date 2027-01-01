@@ -118,6 +118,7 @@ states the boundary once.
 | [Diagram format](./tech/diagram-format.md) | The compact YAML authoring format for the wireframes under `_docs/design/`, and the converter that validates and renders it. | 2026-12-24 |
 | [Indexing a project](./tech/indexing.md) | What Kubiq keeps about a project so a search need not re-read it — a per-project level defaulting from an application setting, a full-text index that selects candidate files for the existing content search rather than answering it, and at `full` an in-memory symbol table the nav worker answers go-to-definition from. | 2026-12-27 |
 | [Operations](./tech/operations.md) | Prerequisites, the complete command reference, what a first build costs, the checks a change has to pass before it lands, and the runbook for a tool an agent cannot run. | 2026-12-29 |
+| [Find what uses the processor](./tech/processor-use.md) | How to record a long run of Kubiq, read the records of processor use, decide which component is responsible, and take a sample of its stacks. | 2027-01-01 |
 | [Project structure](./tech/project-structure.md) | Every folder in the workspace, what belongs in it, what must never go in it, and the two crates' division of labour. | 2026-12-29 |
 | [Transport contract](./tech/transport-contract.md) | The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, API, store, browser, figure, canvas, publish, share, remote-tool, connector, repository, MCP sign-in, task-source, project provider, assist, notification, web asset, drone-mode, extension and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant. | 2026-12-27 |
 | [UI and design](./tech/ui-and-design.md) | The GPUI rendering model, the complete theme token set and the rule that no colour escapes it, how a palette is switched, the shape every surface, modal and dialog is drawn in, the page every primitive is looked at on, and the design assets screens are built against. | 2026-12-27 |
@@ -242,6 +243,7 @@ Assembled from each document's `read_when`. Read the path, not the library.
 | Reaching a machine Kubiq is not running on — the drone, its lifetime, its deployment, its SSH profiles | `features/drone.md`, then `tech/transport-contract.md` |
 | Adding a log event, a subsystem, or changing the log console | `features/logs.md` |
 | Touching the knowledge base — its sources, the git sync worker, its explorer panel or centre | `wip/kb.md`, then `tech/transport-contract.md` |
+| Finding what uses the processor in a long run | `tech/processor-use.md` |
 | Changing what is indexed, how a content search is answered, or a symbol lookup | `tech/indexing.md`, then `tech/transport-contract.md` |
 | Changing the Stats screen, what the host reports, or the usage meter | `features/stats.md`, then `tech/transport-contract.md` |
 | Launching a harness, or touching accounts, skills or MCP servers | `tech/agent-manager.md`, then that crate's own `_docs/` |
