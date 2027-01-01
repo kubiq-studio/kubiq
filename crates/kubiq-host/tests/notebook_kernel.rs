@@ -1,5 +1,5 @@
 //! A real Jupyter kernel through the host's own wire protocol: start, run, outputs, interrupt,
-//! shutdown. Ignored by default — it needs a Python with `ipykernel`:
+//! shutdown; then the whole worker over one, its widgets, and a real Jupyter Server. Ignored by default — it needs a Python with `ipykernel`:
 //!
 //! ```text
 //! KUBIQ_TEST_PYTHON=/path/to/venv/bin/python cargo test -p kubiq-host --test notebook_kernel -- --ignored
@@ -66,6 +66,7 @@ fn run(
 #[test]
 #[ignore = "needs KUBIQ_TEST_PYTHON pointing at a Python with ipykernel"]
 fn a_real_kernel_runs_cells() {
+    let _alone = alone();
     let Some(python) = python() else {
         eprintln!("KUBIQ_TEST_PYTHON is not set; skipped");
         return;
@@ -160,4 +161,407 @@ fn a_real_kernel_runs_cells() {
         "the connection file is gone"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ── the worker, as a window drives it ───────────────────────────────────────────────────────────
+
+use kubiq_host::notebook::{Job, Notebooks};
+use kubiq_notebook::CellOp;
+use kubiq_proto::bus::{Client, HostEnd, Hub, To, hub};
+use kubiq_proto::ids::{NotebookRunId, ProjectId};
+use kubiq_proto::messages::{Message, Secret};
+use kubiq_proto::notebook::{
+    KernelChoice, KernelState, NotebookEvent, NotebookRequest, RunPolicy, RunStatus, WidgetChange,
+};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+
+/// A window on one notebook: what it asks, and the widgets as it draws them.
+struct Window {
+    notebooks: Notebooks,
+    client: Client,
+    host: HostEnd,
+    _hub: Hub,
+    project: ProjectId,
+    dir: tempfile::TempDir,
+    cell: String,
+    widgets: HashMap<String, Value>,
+    outputs: HashMap<String, Vec<Output>>,
+}
+
+impl Window {
+    fn open() -> Window {
+        let dir = tempfile::tempdir().unwrap();
+        let (hub, host) = hub();
+        let client = hub.connect();
+        let config = dir.path().join("config");
+        let notebooks = Notebooks::start(config, host.mailbox(To::Everyone), host.voice());
+        let mut window = Window {
+            notebooks,
+            client,
+            host,
+            _hub: hub,
+            project: ProjectId::generate(),
+            dir,
+            cell: String::new(),
+            widgets: HashMap::new(),
+            outputs: HashMap::new(),
+        };
+        let default_policy = RunPolicy::Ask;
+        window.ask(NotebookRequest::Open { default_policy });
+        window.cell = window.wait("a snapshot", |e| match e {
+            NotebookEvent::Snapshot { cells, .. } => Some(cells[0].id.clone()),
+            _ => None,
+        });
+        window
+    }
+
+    fn ask(&self, request: NotebookRequest) {
+        self.notebooks.submit(Job::Request {
+            client: self.client.id(),
+            asker: self.host.mailbox(To::Client(self.client.id())),
+            project_id: self.project,
+            root: self.dir.path().to_path_buf(),
+            path: "a.ipynb".into(),
+            request,
+        });
+    }
+
+    /// The first event `want` answers for; the widgets are kept on the way.
+    fn wait<T>(&mut self, what: &str, want: impl Fn(&NotebookEvent) -> Option<T>) -> T {
+        self.until(what, |_, e| want(e))
+    }
+
+    fn until<T>(&mut self, what: &str, want: impl Fn(&Window, &NotebookEvent) -> Option<T>) -> T {
+        let until = Instant::now() + Duration::from_secs(60);
+        while Instant::now() < until {
+            let Ok(message) = self.client.from_host().recv_timeout(Duration::from_secs(1)) else {
+                continue;
+            };
+            let Message::NotebookEvent { event, .. } = message else {
+                continue;
+            };
+            if let NotebookEvent::Widget { widget, change } = &*event {
+                let parse = |s: &str| serde_json::from_str::<Value>(s).unwrap();
+                match change {
+                    WidgetChange::Open { state } => {
+                        self.widgets.insert(widget.clone(), parse(state));
+                    }
+                    WidgetChange::Update { state } => {
+                        let Value::Object(props) = parse(state) else {
+                            panic!("an object: {state}")
+                        };
+                        let model = self.widgets.get_mut(widget).unwrap();
+                        for (key, value) in props {
+                            model[key] = value;
+                        }
+                    }
+                    WidgetChange::Close => {
+                        self.widgets.remove(widget);
+                    }
+                    WidgetChange::Outputs { outputs } => {
+                        self.outputs.insert(widget.clone(), outputs.clone());
+                    }
+                }
+            }
+            if let Some(found) = want(self, &event) {
+                return found;
+            }
+            if let NotebookEvent::Failed { error } = &*event {
+                panic!("{error}");
+            }
+        }
+        panic!("no {what}");
+    }
+
+    fn start(&mut self, choice: KernelChoice) -> String {
+        self.ask(NotebookRequest::StartKernel { choice });
+        self.wait("kernel", |e| match e {
+            NotebookEvent::Kernel {
+                state: KernelState::Idle,
+                language,
+                ..
+            } => Some(language.clone().unwrap_or_default()),
+            NotebookEvent::Kernel {
+                state: KernelState::Dead { tail, .. },
+                ..
+            } => panic!("{tail}"),
+            _ => None,
+        })
+    }
+
+    fn execute(&mut self, source: &str) {
+        let ops = vec![CellOp::Source {
+            id: self.cell.clone(),
+            source: source.into(),
+        }];
+        self.ask(NotebookRequest::Edit { rev: 0, ops });
+        let (run, cell) = (NotebookRunId::generate(), self.cell.clone());
+        self.ask(NotebookRequest::Execute { run, cell });
+    }
+
+    fn done(&mut self) -> RunStatus {
+        self.wait("end of the run", |e| match e {
+            NotebookEvent::Done { status, .. } => Some(*status),
+            _ => None,
+        })
+    }
+
+    /// The cell's outputs as text, from a second look at the document.
+    fn cell_text(&mut self) -> String {
+        let default_policy = RunPolicy::Ask;
+        self.ask(NotebookRequest::Open { default_policy });
+        let cells = self.wait("a snapshot", |e| match e {
+            NotebookEvent::Snapshot { cells, .. } => Some(cells.clone()),
+            _ => None,
+        });
+        let texts = cells[0].outputs.iter().map(output::agent_text);
+        texts.collect::<Vec<_>>().join("\n")
+    }
+
+    fn model(&self, name: &str) -> String {
+        let found = self.widgets.iter().find(|(_, s)| s["_model_name"] == name);
+        found.unwrap_or_else(|| panic!("a {name}")).0.clone()
+    }
+
+    /// A local run, an interrupt and `interact`, on whatever kernel runs.
+    fn exercise(&mut self) {
+        self.execute("print(6 * 7)\n'é' * 3");
+        assert_eq!(self.done(), RunStatus::Ok);
+        let text = self.cell_text();
+        assert!(text.contains("42") && text.contains("ééé"), "{text}");
+
+        self.execute("import time\nprint('on')\ntime.sleep(60)");
+        // Of this run: the edit's event still shows the outputs of the run before.
+        self.wait("the first output", |e| match e {
+            NotebookEvent::Changed { cells, .. } => {
+                let mut texts = cells
+                    .iter()
+                    .flat_map(|c| &c.outputs)
+                    .map(output::agent_text);
+                texts.any(|t| t == "[stdout]\non\n").then_some(())
+            }
+            _ => None,
+        });
+        self.ask(NotebookRequest::Interrupt);
+        assert_eq!(self.done(), RunStatus::Aborted);
+
+        self.execute(
+            "from ipywidgets import interact, IntSlider\n\
+             def f(x):\n    print('square', x * x)\n\
+             interact(f, x=IntSlider(value=3, min=0, max=10));",
+        );
+        assert_eq!(self.done(), RunStatus::Ok);
+        let (slider, out) = (self.model("IntSliderModel"), self.model("OutputModel"));
+        let shown = |w: &Window, want: &str| {
+            let text = w.outputs.get(&out)?.iter().map(output::agent_text);
+            (text.collect::<String>() == format!("[stdout]\n{want}\n")).then_some(())
+        };
+        assert!(shown(self, "square 9").is_some(), "{:?}", self.outputs);
+        assert!(!self.cell_text().contains("square"), "the widget holds it");
+        // No cell runs now: the slider moves, and the output follows.
+        self.ask(NotebookRequest::WidgetUpdate {
+            widget: slider.clone(),
+            state: json!({"value": 7}).to_string(),
+        });
+        self.until("the new output", |w, _| shown(w, "square 49"));
+        assert_eq!(self.widgets[&slider]["value"], 7);
+
+        // A progress bar is many updates and few events.
+        self.execute(
+            "from tqdm.notebook import tqdm\nfor _ in tqdm(range(300), mininterval=0): pass",
+        );
+        assert_eq!(self.done(), RunStatus::Ok);
+        let bar = self.model("FloatProgressModel");
+        assert_eq!(self.widgets[&bar]["value"], 300.0);
+    }
+}
+
+#[test]
+#[ignore = "needs KUBIQ_TEST_PYTHON with ipykernel, ipywidgets and tqdm"]
+fn a_window_runs_interrupts_and_moves_widgets_on_a_local_kernel() {
+    let _alone = alone();
+    let python = python().expect("KUBIQ_TEST_PYTHON names a Python with ipykernel");
+    let mut window = Window::open();
+    assert_eq!(window.start(KernelChoice::Interpreter(python)), "python");
+    window.exercise();
+}
+
+/// A Jupyter Server of this test, killed with it.
+struct Server {
+    child: std::process::Child,
+    url: String,
+    _dir: tempfile::TempDir,
+}
+
+const TOKEN: &str = "s3cret-test-token";
+
+/// One kernel test at a time: a kernel takes free ports, and one can be the port that the server
+/// of another test is about to bind.
+static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Server {
+    fn start(python: &str) -> Server {
+        let dir = tempfile::tempdir().unwrap();
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = free.local_addr().unwrap().port();
+        drop(free);
+        let child = std::process::Command::new(python)
+            .args(["-m", "jupyter_server", "--no-browser", "--allow-root"])
+            .args(["--ServerApp.ip=127.0.0.1", "--ServerApp.base_url=/lab/"])
+            .args([
+                format!("--ServerApp.port={port}"),
+                format!("--IdentityProvider.token={TOKEN}"),
+                format!("--ServerApp.root_dir={}", dir.path().display()),
+            ])
+            .current_dir(dir.path())
+            .env("JUPYTER_CONFIG_DIR", dir.path())
+            .env("JUPYTER_RUNTIME_DIR", dir.path().join("run"))
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let server = Server {
+            child,
+            url: format!("http://127.0.0.1:{port}/lab"),
+            _dir: dir,
+        };
+        let until = Instant::now() + Duration::from_secs(60);
+        while server.try_call("GET").as_deref() != Some("[]") {
+            assert!(Instant::now() < until, "the server answers");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        server
+    }
+
+    /// The ids of the kernels that run on the server.
+    fn kernels(&self) -> Vec<String> {
+        let body = self.call("GET");
+        let list: Value = serde_json::from_str(&body).unwrap();
+        let ids = list.as_array().unwrap().iter();
+        ids.map(|k| k["id"].as_str().unwrap().to_string()).collect()
+    }
+
+    fn call(&self, method: &str) -> String {
+        self.try_call(method).expect("an answer of the server")
+    }
+
+    fn try_call(&self, method: &str) -> Option<String> {
+        use std::io::{Read, Write};
+        let at = self.url.trim_start_matches("http://");
+        let (host, base) = at.split_once('/').unwrap();
+        let mut stream = std::net::TcpStream::connect(host).ok()?;
+        write!(
+            stream,
+            "{method} /{base}/api/kernels HTTP/1.0\r\nHost: {host}\r\nAuthorization: token {TOKEN}\r\nContent-Length: 0\r\n\r\n"
+        )
+        .ok()?;
+        let mut text = String::new();
+        stream.read_to_string(&mut text).ok()?;
+        Some(text.split_once("\r\n\r\n")?.1.trim().to_string())
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+#[ignore = "needs KUBIQ_TEST_PYTHON with jupyter-server, ipykernel, ipywidgets and tqdm"]
+fn a_notebook_runs_on_a_jupyter_server_with_a_token() {
+    let _alone = alone();
+    let python = python().expect("KUBIQ_TEST_PYTHON names a Python with jupyter-server");
+    let server = Server::start(&python);
+    server.call("POST");
+    let theirs = server.kernels();
+    assert_eq!(theirs.len(), 1, "a kernel of somebody else");
+
+    let mut window = Window::open();
+    let list = |token: Option<&str>| NotebookRequest::ListServer {
+        url: server.url.clone(),
+        token: token.map(Secret::new),
+    };
+    for wrong in [None, Some("wrong")] {
+        window.ask(list(wrong));
+        let error = window.wait("refusal", |e| match e {
+            NotebookEvent::Failed { error } => Some(error.clone()),
+            NotebookEvent::ServerKernels { .. } => panic!("listed without the token"),
+            _ => None,
+        });
+        assert!(error.contains("refused the token (403)"), "{error}");
+        assert!(!error.contains("wrong"), "{error}");
+    }
+    let listed = |e: &NotebookEvent| match e {
+        NotebookEvent::ServerKernels { url, kernels } => Some((url.clone(), kernels.clone())),
+        _ => None,
+    };
+    window.ask(list(Some(TOKEN)));
+    let (url, kernels) = window.wait("list", listed);
+    assert_eq!(url, format!("{}/", server.url));
+    window.ask(list(None));
+    window.wait("list with the token that is held", listed);
+
+    let kernel = kernels.iter().find(|k| k.language == "python").unwrap();
+    let name = kernel.name.clone();
+    let language = window.start(KernelChoice::Server { url, name });
+    assert_eq!(language, "python");
+    assert_eq!(server.kernels().len(), 2);
+    window.exercise();
+
+    // `input()` over the same connection.
+    window.execute("print('hello', input('name? '))");
+    let run = window.wait("question", |e| match e {
+        NotebookEvent::InputRequest { run, prompt, .. } => {
+            assert_eq!(prompt, "name? ");
+            Some(*run)
+        }
+        _ => None,
+    });
+    let value = "Ada".to_string();
+    window.ask(NotebookRequest::InputReply { run, value });
+    assert_eq!(window.done(), RunStatus::Ok);
+    assert!(window.cell_text().contains("hello Ada"));
+
+    // Only the kernel of this notebook goes.
+    window.ask(NotebookRequest::Shutdown);
+    let until = Instant::now() + Duration::from_secs(20);
+    while server.kernels() != theirs {
+        assert!(Instant::now() < until, "the kernel is deleted");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
+    // The server goes away under a kernel: dead, with the reason.
+    window.ask(NotebookRequest::Restart { run_all: false });
+    window.wait("kernel", |e| {
+        let idle = KernelState::Idle;
+        matches!(e, NotebookEvent::Kernel { state, .. } if *state == idle).then_some(())
+    });
+    drop(server);
+    let tail = window.wait("the end of the kernel", |e| match e {
+        NotebookEvent::Kernel {
+            state: KernelState::Dead { tail, .. },
+            ..
+        } => Some(tail.clone()),
+        _ => None,
+    });
+    assert!(tail.starts_with("Jupyter Server 127.0.0.1:"), "{tail}");
+    assert!(!tail.contains(TOKEN));
+    // Nothing of the token is on the disk of the host.
+    for entry in ignore::WalkBuilder::new(window.dir.path())
+        .standard_filters(false)
+        .build()
+        .flatten()
+    {
+        if let Ok(bytes) = std::fs::read(entry.path()) {
+            let text = String::from_utf8_lossy(&bytes);
+            assert!(!text.contains(TOKEN), "{}", entry.path().display());
+        }
+    }
 }
