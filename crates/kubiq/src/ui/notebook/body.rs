@@ -180,6 +180,19 @@ pub(super) fn facts(output: &Output) -> Facts {
                     (mimes.join(", "), None)
                 }
             };
+            // A rich form has its own size line, or none: the line count is of its plain text.
+            let has = |mime: &str| bundle.iter().find(|(m, _)| m == mime);
+            let facts = if has(super::outputs::WIDGET).is_some() {
+                "control".to_string()
+            } else if has(kubiq_notebook::chart::MIME).is_some() {
+                "chart".to_string()
+            } else if has(super::outputs::RESOURCE).is_some()
+                || has("text/html").is_some_and(|(_, html)| html.contains("<table"))
+            {
+                "table".to_string()
+            } else {
+                facts
+            };
             Facts {
                 label,
                 facts,
@@ -436,5 +449,24 @@ mod tests {
         assert_eq!(f.label, "result");
         assert_eq!(f.facts, "image/png \u{b7} <Figure>");
         assert!(f.text.is_none());
+    }
+
+    #[test]
+    fn a_rich_output_is_named_by_its_form() {
+        let of = |mime: &str, text: &str| {
+            facts(&Output::Data {
+                execute_result: true,
+                execution_count: None,
+                bundle: vec![
+                    (mime.into(), text.into()),
+                    ("text/plain".into(), "x".into()),
+                ],
+            })
+            .facts
+        };
+        assert_eq!(of("text/html", "<table></table>"), "table");
+        assert_eq!(of("text/html", "<p>x</p>"), "1 line");
+        assert_eq!(of(kubiq_notebook::chart::MIME, "{}"), "chart");
+        assert_eq!(of(super::super::outputs::WIDGET, "{}"), "control");
     }
 }

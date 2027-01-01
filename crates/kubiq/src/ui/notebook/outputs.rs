@@ -30,8 +30,8 @@ use crate::state::notebook::{Key, notebooks};
 use crate::theme;
 use crate::ui::cells::output;
 
-const WIDGET: &str = "application/vnd.jupyter.widget-view+json";
-const RESOURCE: &str = "application/vnd.dataresource+json";
+pub(super) const WIDGET: &str = "application/vnd.jupyter.widget-view+json";
+pub(super) const RESOURCE: &str = "application/vnd.dataresource+json";
 
 /// The key context of the parts of an output that take keys: a field, a slider, a grid.
 const CONTEXT: &str = "CellsControl";

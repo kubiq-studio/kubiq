@@ -186,7 +186,11 @@ pub fn control(key: &Key, headings: usize, cells: usize, cx: &mut Context<AppSta
         .text_size(theme::font(Family::Chrome, Role::Meta))
         .text_color(theme::text_muted())
         .hover(|this| this.bg(theme::hover()).text_color(theme::text()))
-        .child(format!("{headings} headings · {cells} cells"))
+        .child(format!(
+            "{} · {}",
+            counted(headings, "heading"),
+            counted(cells, "cell")
+        ))
         .child(
             Icon::new(IconName::ChevronDown)
                 .with_size(Size::XSmall)
@@ -199,4 +203,9 @@ pub fn control(key: &Key, headings: usize, cells: usize, cx: &mut Context<AppSta
             nav.update(cx, |n, cx| Nav::HOOKS.open(n, window, cx));
         })
         .into_any_element()
+}
+
+fn counted(n: usize, what: &str) -> String {
+    let plural = if n == 1 { "" } else { "s" };
+    format!("{n} {what}{plural}")
 }

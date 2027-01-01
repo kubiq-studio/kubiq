@@ -61,6 +61,33 @@ fn show(fx: &mut Fx, cells: Vec<CellView>) {
     );
 }
 
+/// The live models, which the host sends after each snapshot.
+fn models(fx: &mut Fx, all: &Value) {
+    for (id, state) in all["models"].as_object().unwrap() {
+        say(
+            fx,
+            NotebookEvent::Widget {
+                widget: id.clone(),
+                change: WidgetChange::Open {
+                    state: state.to_string(),
+                },
+            },
+        );
+    }
+    say(
+        fx,
+        NotebookEvent::Widget {
+            widget: all["output"].as_str().unwrap().into(),
+            change: WidgetChange::Outputs {
+                outputs: vec![Output::Stream {
+                    name: "stdout".into(),
+                    text: "printed in an Output widget\n".into(),
+                }],
+            },
+        },
+    );
+}
+
 fn view(id: &str) -> Vec<(&'static str, String)> {
     let view = serde_json::json!({ "version_major": 2, "version_minor": 0, "model_id": id });
     vec![
@@ -87,29 +114,6 @@ fn notebook_outputs_capture() {
 
     let all: Value = serde_json::from_str(WIDGETS).unwrap();
     let root = |name: &str| all["roots"][name].as_str().unwrap().to_string();
-    for (id, state) in all["models"].as_object().unwrap() {
-        say(
-            &mut fx,
-            NotebookEvent::Widget {
-                widget: id.clone(),
-                change: WidgetChange::Open {
-                    state: state.to_string(),
-                },
-            },
-        );
-    }
-    say(
-        &mut fx,
-        NotebookEvent::Widget {
-            widget: all["output"].as_str().unwrap().into(),
-            change: WidgetChange::Outputs {
-                outputs: vec![Output::Stream {
-                    name: "stdout".into(),
-                    text: "printed in an Output widget\n".into(),
-                }],
-            },
-        },
-    );
 
     let html = |text: &str| vec![("text/html", text.to_string()), ("text/plain", "df".into())];
     let scenes = [
@@ -161,13 +165,14 @@ fn notebook_outputs_capture() {
     let themes = [("dark", ThemeId::DARK), ("light", ThemeId::LIGHT)];
     for (name, cells) in scenes {
         show(&mut fx, cells);
+        models(&mut fx, &all);
         for (tag, theme) in themes {
             fx.theme(theme);
             fx.shot(&format!("{name}-{tag}"));
         }
         if name == "nb-tables" {
             // The full-size view of the first table, sorted by its second column.
-            fx.click(1177., 293.);
+            fx.click(1169., 336.);
             fx.shot("nb-table-zoom-warmup");
             fx.click(165., 187.);
             fx.shot("nb-table-zoom");
