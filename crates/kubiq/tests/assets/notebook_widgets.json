@@ -1,0 +1,483 @@
+{
+"models": {
+"w0": {
+"_model_name": "LayoutModel",
+"flex": "2"
+},
+"w10": {
+"_model_name": "HBoxModel",
+"children": [
+"IPY_MODEL_w5",
+"IPY_MODEL_w2",
+"IPY_MODEL_w8"
+],
+"layout": "IPY_MODEL_w9"
+},
+"w100": {
+"_model_name": "OutputModel",
+"outputs": []
+},
+"w103": {
+"_model_name": "RadioButtonsModel",
+"_options_labels": [
+"one",
+"two",
+"three"
+],
+"description": "Radio",
+"description_allow_html": false,
+"disabled": false,
+"index": 1,
+"orientation": "vertical"
+},
+"w106": {
+"_model_name": "SelectMultipleModel",
+"_options_labels": [
+"red",
+"green",
+"blue",
+"grey"
+],
+"description": "Many",
+"description_allow_html": false,
+"disabled": false,
+"index": [
+0,
+2
+],
+"rows": 4
+},
+"w109": {
+"_model_name": "TextareaModel",
+"continuous_update": true,
+"description": "Notes",
+"description_allow_html": false,
+"disabled": false,
+"placeholder": "\u200b",
+"value": "first line\nsecond line"
+},
+"w112": {
+"_model_name": "LabelModel",
+"description_allow_html": false,
+"placeholder": "\u200b",
+"value": "Inside the first page"
+},
+"w115": {
+"_model_name": "LabelModel",
+"description_allow_html": false,
+"placeholder": "\u200b",
+"value": "b"
+},
+"w117": {
+"_model_name": "TabModel",
+"children": [
+"IPY_MODEL_w112",
+"IPY_MODEL_w115"
+],
+"selected_index": 0,
+"titles": [
+"Data",
+"Model"
+]
+},
+"w120": {
+"_model_name": "LabelModel",
+"description_allow_html": false,
+"placeholder": "\u200b",
+"value": "Inside the fold"
+},
+"w123": {
+"_model_name": "IntSliderModel",
+"continuous_update": true,
+"description": "n",
+"description_allow_html": false,
+"disabled": false,
+"max": 5,
+"min": 0,
+"orientation": "horizontal",
+"readout": true,
+"readout_format": "d",
+"step": 1,
+"value": 3
+},
+"w125": {
+"_model_name": "VBoxModel",
+"children": [
+"IPY_MODEL_w120",
+"IPY_MODEL_w123"
+]
+},
+"w128": {
+"_model_name": "LabelModel",
+"description_allow_html": false,
+"placeholder": "\u200b",
+"value": "b"
+},
+"w13": {
+"_model_name": "HTMLModel",
+"description_allow_html": false,
+"placeholder": "\u200b",
+"value": "Load: 100%"
+},
+"w130": {
+"_model_name": "AccordionModel",
+"children": [
+"IPY_MODEL_w125",
+"IPY_MODEL_w128"
+],
+"selected_index": 0,
+"titles": [
+"Options",
+"More"
+]
+},
+"w132": {
+"_model_name": "VBoxModel",
+"children": [
+"IPY_MODEL_w103",
+"IPY_MODEL_w106",
+"IPY_MODEL_w109",
+"IPY_MODEL_w117",
+"IPY_MODEL_w130",
+"IPY_MODEL_w100"
+]
+},
+"w14": {
+"_model_name": "LayoutModel",
+"flex": "2"
+},
+"w16": {
+"_model_name": "IntProgressModel",
+"bar_style": "success",
+"description_allow_html": false,
+"layout": "IPY_MODEL_w14",
+"max": 40,
+"min": 0,
+"orientation": "horizontal",
+"value": 40
+},
+"w19": {
+"_model_name": "HTMLModel",
+"description_allow_html": false,
+"placeholder": "\u200b",
+"value": " 40/40 [00:02&lt;00:00, 19.8it/s]"
+},
+"w2": {
+"_model_name": "FloatProgressModel",
+"bar_style": "info",
+"description_allow_html": false,
+"layout": "IPY_MODEL_w0",
+"max": 100.0,
+"min": 0.0,
+"orientation": "horizontal",
+"value": 62.0
+},
+"w20": {
+"_model_name": "LayoutModel",
+"display": "inline-flex",
+"flex_flow": "row wrap",
+"width": "100%"
+},
+"w21": {
+"_model_name": "HBoxModel",
+"children": [
+"IPY_MODEL_w13",
+"IPY_MODEL_w16",
+"IPY_MODEL_w19"
+],
+"layout": "IPY_MODEL_w20"
+},
+"w24": {
+"_model_name": "HTMLModel",
+"description_allow_html": false,
+"placeholder": "\u200b",
+"value": "Fit:  35%"
+},
+"w25": {
+"_model_name": "LayoutModel",
+"flex": "2"
+},
+"w27": {
+"_model_name": "IntProgressModel",
+"bar_style": "danger",
+"description_allow_html": false,
+"layout": "IPY_MODEL_w25",
+"max": 40,
+"min": 0,
+"orientation": "horizontal",
+"value": 14
+},
+"w30": {
+"_model_name": "HTMLModel",
+"description_allow_html": false,
+"placeholder": "\u200b",
+"value": " 14/40 [00:01&lt;00:02, 11.2it/s]"
+},
+"w31": {
+"_model_name": "LayoutModel",
+"display": "inline-flex",
+"flex_flow": "row wrap",
+"width": "100%"
+},
+"w32": {
+"_model_name": "HBoxModel",
+"children": [
+"IPY_MODEL_w24",
+"IPY_MODEL_w27",
+"IPY_MODEL_w30"
+],
+"layout": "IPY_MODEL_w31"
+},
+"w35": {
+"_model_name": "IntSliderModel",
+"continuous_update": true,
+"description": "Samples",
+"description_allow_html": false,
+"disabled": false,
+"max": 20,
+"min": 0,
+"orientation": "horizontal",
+"readout": true,
+"readout_format": "d",
+"step": 1,
+"value": 7
+},
+"w38": {
+"_model_name": "FloatRangeSliderModel",
+"continuous_update": true,
+"description": "Range",
+"description_allow_html": false,
+"disabled": false,
+"max": 1.0,
+"min": 0.0,
+"orientation": "horizontal",
+"readout": true,
+"readout_format": ".2f",
+"step": 0.05,
+"value": [
+0.2,
+0.65
+]
+},
+"w41": {
+"_model_name": "FloatLogSliderModel",
+"base": 10.0,
+"continuous_update": true,
+"description": "Rate",
+"description_allow_html": false,
+"disabled": false,
+"max": 0.0,
+"min": -4.0,
+"orientation": "horizontal",
+"readout": true,
+"readout_format": ".4f",
+"step": 0.5,
+"value": 0.01
+},
+"w44": {
+"_model_name": "SelectionSliderModel",
+"_options_labels": [
+"low",
+"medium",
+"high"
+],
+"continuous_update": true,
+"description": "Quality",
+"description_allow_html": false,
+"disabled": false,
+"index": 1,
+"orientation": "horizontal",
+"readout": true
+},
+"w47": {
+"_model_name": "TextModel",
+"continuous_update": true,
+"description": "Name",
+"description_allow_html": false,
+"disabled": false,
+"placeholder": "\u200b",
+"value": "run 1"
+},
+"w5": {
+"_model_name": "HTMLModel",
+"description_allow_html": false,
+"placeholder": "\u200b",
+"value": " 62%"
+},
+"w50": {
+"_model_name": "TextModel",
+"continuous_update": true,
+"description": "Empty",
+"description_allow_html": false,
+"disabled": false,
+"placeholder": "Type a name"
+},
+"w53": {
+"_model_name": "BoundedIntTextModel",
+"continuous_update": false,
+"description": "Workers",
+"description_allow_html": false,
+"disabled": false,
+"max": 10,
+"min": 0,
+"step": 1,
+"value": 4
+},
+"w56": {
+"_model_name": "FloatTextModel",
+"continuous_update": false,
+"description": "Share",
+"description_allow_html": false,
+"disabled": true,
+"value": 0.25
+},
+"w59": {
+"_model_name": "DropdownModel",
+"_options_labels": [
+"adam",
+"sgd"
+],
+"description": "Optimizer",
+"description_allow_html": false,
+"disabled": false,
+"index": 1
+},
+"w62": {
+"_model_name": "ToggleButtonsModel",
+"_options_labels": [
+"Day",
+"Week",
+"Month"
+],
+"description": "Period",
+"description_allow_html": false,
+"disabled": false,
+"icons": [],
+"index": 1,
+"tooltips": []
+},
+"w65": {
+"_model_name": "CheckboxModel",
+"description": "Shuffle",
+"description_allow_html": false,
+"disabled": false,
+"indent": true,
+"value": true
+},
+"w68": {
+"_model_name": "CheckboxModel",
+"description": "Off",
+"description_allow_html": false,
+"disabled": true,
+"indent": true,
+"value": false
+},
+"w71": {
+"_model_name": "ToggleButtonModel",
+"description": "Live",
+"description_allow_html": false,
+"disabled": false,
+"value": true
+},
+"w74": {
+"_model_name": "ValidModel",
+"description": "Check",
+"description_allow_html": false,
+"disabled": false,
+"readout": "Invalid",
+"value": true
+},
+"w77": {
+"_model_name": "ValidModel",
+"description_allow_html": false,
+"disabled": false,
+"readout": "Invalid",
+"value": false
+},
+"w79": {
+"_model_name": "HBoxModel",
+"children": [
+"IPY_MODEL_w65",
+"IPY_MODEL_w68",
+"IPY_MODEL_w71",
+"IPY_MODEL_w74",
+"IPY_MODEL_w77"
+]
+},
+"w8": {
+"_model_name": "HTMLModel",
+"description_allow_html": false,
+"placeholder": "\u200b",
+"value": " 62/100 [00:01&lt;00:00, 61.9it/s]"
+},
+"w82": {
+"_model_name": "ButtonModel",
+"button_style": "primary",
+"description": "Run",
+"disabled": false
+},
+"w85": {
+"_model_name": "ButtonModel",
+"description": "Reset",
+"disabled": false
+},
+"w88": {
+"_model_name": "ButtonModel",
+"button_style": "danger",
+"description": "Delete",
+"disabled": false
+},
+"w9": {
+"_model_name": "LayoutModel",
+"display": "inline-flex",
+"flex_flow": "row wrap",
+"width": "100%"
+},
+"w91": {
+"_model_name": "ButtonModel",
+"description": "Wait",
+"disabled": true
+},
+"w94": {
+"_model_name": "ButtonModel",
+"button_style": "success",
+"description": "Keep",
+"disabled": false
+},
+"w96": {
+"_model_name": "HBoxModel",
+"children": [
+"IPY_MODEL_w82",
+"IPY_MODEL_w85",
+"IPY_MODEL_w88",
+"IPY_MODEL_w91",
+"IPY_MODEL_w94"
+]
+},
+"w98": {
+"_model_name": "VBoxModel",
+"children": [
+"IPY_MODEL_w35",
+"IPY_MODEL_w38",
+"IPY_MODEL_w41",
+"IPY_MODEL_w44",
+"IPY_MODEL_w47",
+"IPY_MODEL_w50",
+"IPY_MODEL_w53",
+"IPY_MODEL_w56",
+"IPY_MODEL_w59",
+"IPY_MODEL_w62",
+"IPY_MODEL_w79",
+"IPY_MODEL_w96"
+]
+}
+},
+"output": "w100",
+"roots": {
+"bad": "w32",
+"controls": "w98",
+"done": "w21",
+"lists": "w132",
+"tqdm": "w10"
+}
+}

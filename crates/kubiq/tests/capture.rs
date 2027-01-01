@@ -73,6 +73,10 @@ mod spaces_shots;
 #[path = "capture/scrollbars.rs"]
 mod scrollbar_shots;
 
+/// The tables, the charts and the controls of a notebook.
+#[path = "capture/notebook_outputs.rs"]
+mod notebook_output_shots;
+
 /// The Outline panel, and the link under a held `secondary`.
 #[path = "capture/outline.rs"]
 mod outline_shots;
