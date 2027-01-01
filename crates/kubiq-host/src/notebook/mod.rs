@@ -16,26 +16,43 @@
 //!
 //! **The file.** Saved the way Jupyter writes it (`kubiq_notebook::nbformat`), atomically, keeping
 //! its mode. Checked for outside changes once a second: a clean document re-reads and matches its
-//! cells by id; a dirty one raises `Conflict` and keeps the person's edits.
+//! cells by id; a dirty one raises `Conflict` and keeps the person's edits. A save compares the
+//! file's bytes with the ones last read or written first, and overwrites another version only when
+//! the person says so.
+//!
+//! **Where the kernel is** ([`Target`]): a process of this machine, or a kernel of a Jupyter Server
+//! that a person listed ([`server`]). A server and its token are in memory only, and only a window
+//! can name one.
+//!
+//! **The bound agent** is told at once about its own runs, the approvals and the questions. A
+//! person's runs and edits are news ([`news`]): queued, or sent as they happen.
 //!
 //! **Agents run code under a policy** ([`RunPolicy`]), kept per notebook in the project's `local/`
 //! data. `Ask` turns a run into a question in the notebook's header; `Allow` runs it; `Deny`
 //! refuses. "Allow for this session" lasts until the kernel restarts.
 
 pub mod kernel;
+mod news;
+#[cfg(feature = "jupyter-server")]
+mod server;
+#[cfg(not(feature = "jupyter-server"))]
+#[path = "server_none.rs"]
+mod server;
 mod zmtp;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use kubiq_cells::DocEvent;
+use kubiq_notebook::digest;
 use kubiq_notebook::doc::Change;
 use kubiq_notebook::env::Candidate;
-use kubiq_notebook::json::Json;
-use kubiq_notebook::nbformat::output_from_message;
+use kubiq_notebook::json::{self as njson, Json};
+use kubiq_notebook::nbformat::{Cell, output_from_message};
 use kubiq_notebook::output;
+use kubiq_notebook::widgets::{self, Widgets};
 use kubiq_notebook::wire::JupyterMessage;
 use kubiq_notebook::{CellKind, CellOp, Notebook, Origin};
 use kubiq_proto::bus::{ClientId, Mailbox, Voice};
@@ -43,7 +60,7 @@ use kubiq_proto::ids::{NotebookRunId, ProjectId};
 use kubiq_proto::messages::Message;
 use kubiq_proto::notebook::{
     EnvAction, KernelChoice, KernelSpec, KernelState, NotebookEvent, NotebookRequest, RunPolicy,
-    RunStatus,
+    RunRange, RunStatus, ServerKernel, WidgetChange,
 };
 use kubiq_proto::work::AgentId;
 use serde_json::{Value, json};
@@ -51,6 +68,8 @@ use serde_json::{Value, json};
 use crate::env_resolver::{self, MachineProbe};
 use crate::store::project_dir::ProjectDirs;
 use kernel::{Channel, Kernel, KernelEvent, Launch, Tagged};
+use news::{News, Outline};
+use server::Api;
 
 /// The answer to a yes that is about something else now.
 const CHANGED: &str =
@@ -59,6 +78,8 @@ const CHANGED: &str =
 const TICK: Duration = Duration::from_secs(1);
 /// The policy file's name in a project's `local/` directory.
 const POLICY_FILE: &str = "notebook-policy.json";
+/// The notebooks whose news goes to the bound agent as it happens, beside it.
+const NOTIFY_FILE: &str = "notebook-notify.json";
 /// Kernel events applied before the touched cells are sent.
 const BATCH: usize = 256;
 /// The longest an environment action (an install) may run.
@@ -73,6 +94,12 @@ pub enum AgentCall {
         path: String,
         full: bool,
         cells: Option<Vec<String>>,
+    },
+    /// One output of a cell, whole, by its number from 1.
+    Output {
+        path: String,
+        cell: String,
+        number: usize,
     },
     Edit {
         path: String,
@@ -155,7 +182,13 @@ enum Internal {
         generation: u64,
         label: String,
         candidates: Vec<Candidate>,
-        result: Result<(Kernel, KernelSpec), String>,
+        result: Result<(Kernel, Target), String>,
+    },
+    Listed {
+        key: Key,
+        asker: Mailbox,
+        api: Arc<Api>,
+        result: Result<Vec<ServerKernel>, String>,
     },
     Resolved {
         key: Key,
@@ -221,6 +254,32 @@ impl Notebooks {
     }
 }
 
+/// What a start starts, and a restart starts again.
+#[derive(Clone)]
+enum Target {
+    Local(KernelSpec),
+    Server { api: Arc<Api>, kernel: ServerKernel },
+}
+
+impl Target {
+    fn language(&self) -> &str {
+        match self {
+            Target::Local(spec) => &spec.language,
+            Target::Server { kernel, .. } => &kernel.language,
+        }
+    }
+
+    /// What runs, for the dialog of a space.
+    fn program(&self) -> String {
+        match self {
+            Target::Local(spec) => spec.argv.join(" "),
+            Target::Server { api, kernel } => {
+                format!("{} on the Jupyter Server {}", kernel.name, api.url())
+            }
+        }
+    }
+}
+
 struct Run {
     run: NotebookRunId,
     cell: String,
@@ -242,6 +301,20 @@ struct Current {
     replied: bool,
     clear_wait: bool,
     input_parent: Option<Json>,
+    /// An interrupt was sent for this run: an error after it is the interrupt's.
+    interrupted: bool,
+}
+
+impl Run {
+    fn by_a_person(cell: String) -> Run {
+        Run {
+            run: NotebookRunId::generate(),
+            cell,
+            origin: Origin::Human,
+            expected: None,
+            kernel: None,
+        }
+    }
 }
 
 struct Pending {
@@ -261,12 +334,17 @@ struct Doc {
     nb: Notebook,
     views: HashSet<ClientId>,
     disk: Option<(SystemTime, u64)>,
+    /// The digest of the file's bytes as the host last read or wrote them; `None`: no file.
+    accepted: Option<[u8; 32]>,
     conflict: bool,
     kernel: Option<Kernel>,
     generation: u64,
     state: KernelState,
     label: Option<String>,
-    spec: Option<(KernelSpec, String)>,
+    target: Option<(Target, String)>,
+    /// The language of the kernel that runs or ran last.
+    language: Option<String>,
+    widgets: Widgets,
     candidates: Vec<Candidate>,
     queue: VecDeque<Run>,
     current: Option<Current>,
@@ -276,8 +354,49 @@ struct Doc {
     finished: HashMap<NotebookRunId, RunStatus>,
     /// The agent this notebook's events are queued to.
     bound: Option<AgentId>,
+    /// Whether the bound agent gets the news as it happens, what waits, and how much of it the
+    /// windows know.
+    auto_notify: bool,
+    news: News,
+    told_news: usize,
     /// The policy a notebook with none stored follows (the opening window's preference).
     default_policy: RunPolicy,
+}
+
+impl Doc {
+    /// The kernel's language, else the file's; lower case.
+    fn language(&self) -> Option<String> {
+        let known = self.language.clone().or_else(|| self.nb.file.language());
+        known.filter(|l| !l.is_empty()).map(|l| l.to_lowercase())
+    }
+
+    fn kernel_event(&self) -> NotebookEvent {
+        NotebookEvent::Kernel {
+            state: self.state.clone(),
+            label: self
+                .label
+                .clone()
+                .filter(|_| self.state != KernelState::Off),
+            language: self.language(),
+        }
+    }
+
+    fn comm_msg(&mut self, widget: &str, data: Json) -> Result<(), String> {
+        match self.kernel.as_mut() {
+            Some(kernel) => kernel.comm_msg(widget, data),
+            None => Err("Widget not updated: no kernel runs".into()),
+        }
+    }
+
+    fn interrupt(&mut self) -> Result<(), String> {
+        if let Some(kernel) = self.kernel.as_mut() {
+            kernel.interrupt()?;
+            if let Some(current) = self.current.as_mut() {
+                current.interrupted = true;
+            }
+        }
+        Ok(())
+    }
 }
 
 fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
@@ -323,6 +442,11 @@ struct Worker {
     /// Projects whose own interpreters a person allowed to be run ("Detect kernels"), for this run
     /// of the host.
     consent: HashSet<ProjectId>,
+    /// The Jupyter Servers that were listed, by address, each with its token and its kernels. Kept
+    /// in memory only.
+    servers: HashMap<String, (Arc<Api>, Vec<ServerKernel>)>,
+    /// Each window's copied cells.
+    clipboards: HashMap<ClientId, Vec<Cell>>,
     events_tx: flume::Sender<Tagged>,
     events: flume::Receiver<Tagged>,
     internal_tx: flume::Sender<Internal>,
@@ -354,6 +478,8 @@ impl Worker {
             next_gen: 1,
             probe: Arc::new(MachineProbe::new()),
             consent: HashSet::new(),
+            servers: HashMap::new(),
+            clipboards: HashMap::new(),
             events_tx,
             events,
             internal_tx,
@@ -363,6 +489,7 @@ impl Worker {
     }
 
     fn run(mut self, inbox: flume::Receiver<Job>) {
+        let mut ticked = Instant::now();
         loop {
             let wake = flume::Selector::new()
                 .recv(&inbox, Wake::Job)
@@ -383,7 +510,13 @@ impl Worker {
                     }
                 }
                 Wake::Internal(internal) => self.internal(internal),
-                Wake::Tick => self.check_disk(),
+                Wake::Tick => {}
+            }
+            // By the clock, not by an idle wait: a kernel that prints all the time leaves none.
+            if ticked.elapsed() >= TICK {
+                self.check_disk();
+                self.settle();
+                ticked = Instant::now();
             }
             self.flush();
         }
@@ -432,8 +565,20 @@ impl Worker {
             .insert(cell.to_string());
     }
 
-    /// Send what kernel output changed since the last flush.
+    /// Send what kernel output and widgets changed since the last flush.
     fn flush(&mut self) {
+        let mut moved = Vec::new();
+        for (key, doc) in &mut self.docs {
+            if std::mem::take(&mut doc.widgets.refused) > 0 {
+                tracing::warn!("a widget of {} is too large and was not kept", key.1);
+            }
+            for (widget, change) in doc.widgets.take_changes() {
+                moved.push((key.clone(), widget_event(widget, change)));
+            }
+        }
+        for (key, event) in moved {
+            self.tell(&key, event);
+        }
         for (key, cells) in std::mem::take(&mut self.touched) {
             if let Some(doc) = self.docs.get(&key) {
                 let change = Change {
@@ -454,8 +599,11 @@ impl Worker {
         if self.docs.contains_key(&key) {
             return Ok(key);
         }
+        let disk = stamp(&abs);
+        let mut accepted = None;
         let nb = match std::fs::read(&abs) {
             Ok(bytes) => {
+                accepted = Some(digest(&bytes));
                 let text = String::from_utf8(bytes)
                     .map_err(|_| format!("Notebook not read: {rel}: not UTF-8"))?;
                 Notebook::parse(&text, seed())
@@ -464,12 +612,18 @@ impl Worker {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Notebook::new_empty(seed()),
             Err(e) => return Err(format!("Notebook not read: {rel}: {e}")),
         };
+        let auto_notify = self
+            .kept::<bool>(project_id, NOTIFY_FILE)
+            .get(&rel)
+            .copied()
+            .unwrap_or_default();
         self.docs.insert(
             key.clone(),
             Doc {
                 project_id,
                 rel,
-                disk: stamp(&abs),
+                disk,
+                accepted,
                 abs,
                 root: root.to_path_buf(),
                 nb,
@@ -479,7 +633,9 @@ impl Worker {
                 generation: 0,
                 state: KernelState::Off,
                 label: None,
-                spec: None,
+                target: None,
+                language: None,
+                widgets: Widgets::default(),
                 candidates: Vec::new(),
                 queue: VecDeque::new(),
                 current: None,
@@ -487,10 +643,37 @@ impl Worker {
                 allow_session: HashSet::new(),
                 finished: HashMap::new(),
                 bound: None,
+                auto_notify,
+                news: News::default(),
+                told_news: 0,
                 default_policy: RunPolicy::Ask,
             },
         );
         Ok(key)
+    }
+
+    /// One of the project's per-notebook choices, by path.
+    fn kept<T: serde::de::DeserializeOwned>(
+        &self,
+        project: ProjectId,
+        file: &str,
+    ) -> HashMap<String, T> {
+        let file = self.dirs.data(project).local().join(file);
+        std::fs::read_to_string(file)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    fn keep<T: serde::Serialize>(
+        &self,
+        project: ProjectId,
+        file: &str,
+        choices: &HashMap<String, T>,
+    ) -> Result<(), String> {
+        let file = self.dirs.data(project).local().join(file);
+        let text = serde_json::to_string_pretty(choices).unwrap_or_default();
+        crate::atomic::write_atomic(&file, text.as_bytes()).map_err(|e| e.to_string())
     }
 
     fn policy(&mut self, key: &Key) -> RunPolicy {
@@ -499,16 +682,11 @@ impl Worker {
             .get(key)
             .map(|d| d.default_policy)
             .unwrap_or_default();
-        let dirs = &self.dirs;
-        self.policies
-            .entry(key.0)
-            .or_insert_with(|| {
-                let file = dirs.data(key.0).local().join(POLICY_FILE);
-                std::fs::read_to_string(file)
-                    .ok()
-                    .and_then(|t| serde_json::from_str::<HashMap<String, RunPolicy>>(&t).ok())
-                    .unwrap_or_default()
-            })
+        if !self.policies.contains_key(&key.0) {
+            let kept = self.kept(key.0, POLICY_FILE);
+            self.policies.insert(key.0, kept);
+        }
+        self.policies[&key.0]
             .get(&key.1)
             .copied()
             .unwrap_or(fallback)
@@ -518,29 +696,60 @@ impl Worker {
         self.policy(key);
         let map = self.policies.entry(key.0).or_default();
         map.insert(key.1.clone(), policy);
-        let file = self.dirs.data(key.0).local().join(POLICY_FILE);
-        let text = serde_json::to_string_pretty(map).unwrap_or_default();
-        if let Err(error) = crate::atomic::write_atomic(&file, text.as_bytes()) {
+        if let Err(error) = self.keep(key.0, POLICY_FILE, &self.policies[&key.0]) {
             tracing::warn!("the notebook policy was not saved: {error}");
         }
         self.tell(key, NotebookEvent::Policy { policy });
     }
 
-    fn save(&mut self, key: &Key, strip_outputs: bool) -> Result<(), String> {
+    fn save(&mut self, key: &Key, strip_outputs: bool, overwrite: bool) -> Result<(), String> {
         let doc = self.docs.get_mut(key).ok_or("Notebook not open")?;
         let text = if strip_outputs {
             doc.nb.serialize_without_outputs()
         } else {
             doc.nb.serialize()
         };
+        let failed = |rel: &str, e: std::io::Error| format!("Notebook not saved: {rel}: {e}");
+        if !overwrite {
+            // The bytes, not the time and the length: an edit can keep both.
+            match std::fs::read(&doc.abs) {
+                Ok(bytes) if doc.accepted != Some(digest(&bytes)) && bytes != text.as_bytes() => {
+                    doc.conflict = true;
+                    self.tell(key, NotebookEvent::Conflict);
+                    return Ok(());
+                }
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(failed(&doc.rel, e)),
+            }
+        }
         let mode = std::fs::metadata(&doc.abs).ok().map(|m| m.permissions());
         crate::atomic::write_atomic_with(&doc.abs, text.as_bytes(), mode)
-            .map_err(|e| format!("Notebook not saved: {}: {e}", doc.rel))?;
+            .map_err(|e| failed(&doc.rel, e))?;
         doc.nb.mark_saved();
         doc.disk = stamp(&doc.abs);
+        doc.accepted = Some(digest(text.as_bytes()));
         doc.conflict = false;
         let rev = doc.nb.rev;
         self.tell(key, NotebookEvent::Saved { rev });
+        Ok(())
+    }
+
+    /// Take the file on disk, whatever the document holds.
+    fn reload(&mut self, key: &Key) -> Result<(), String> {
+        let doc = self.docs.get_mut(key).ok_or("Notebook not open")?;
+        let failed = |why: String| format!("Notebook not reloaded: {}: {why}", key.1);
+        let disk = stamp(&doc.abs);
+        let bytes = std::fs::read(&doc.abs).map_err(|e| failed(e.to_string()))?;
+        let accepted = digest(&bytes);
+        let text = String::from_utf8(bytes).map_err(|_| failed("not UTF-8".into()))?;
+        let fresh = Notebook::parse(&text, seed()).map_err(|e| failed(e.to_string()))?;
+        let change = doc.nb.reload(fresh.file);
+        doc.disk = disk;
+        doc.accepted = Some(accepted);
+        doc.conflict = false;
+        let event = changed(doc, &change, Origin::Disk);
+        self.tell(key, event);
         Ok(())
     }
 
@@ -555,7 +764,13 @@ impl Worker {
             let Ok(text) = std::fs::read_to_string(&doc.abs) else {
                 continue;
             };
+            let found = digest(text.as_bytes());
+            if doc.accepted == Some(found) {
+                doc.conflict = false;
+                continue;
+            }
             if text == doc.nb.serialize() {
+                doc.accepted = Some(found);
                 continue;
             }
             if doc.nb.dirty() {
@@ -568,6 +783,7 @@ impl Worker {
             match Notebook::parse(&text, seed()) {
                 Ok(fresh) => {
                     let change = doc.nb.reload(fresh.file);
+                    doc.accepted = Some(found);
                     events.push((key.clone(), changed(doc, &change, Origin::Disk)));
                 }
                 Err(error) => {
@@ -628,6 +844,7 @@ impl Worker {
                 }
             }
             Job::ClientGone(client) => {
+                self.clipboards.remove(&client);
                 let keys: Vec<Key> = self.docs.keys().cloned().collect();
                 for key in keys {
                     self.leave(client, &key);
@@ -672,44 +889,63 @@ impl Worker {
                         cells: doc.nb.views(),
                         dirty: doc.nb.dirty(),
                         can_undo: doc.nb.can_undo(),
-                        can_redo: false,
+                        can_redo: doc.nb.can_redo(),
                         kernel: doc.state.clone(),
                         kernel_label: doc.label.clone(),
-                        language: None,
+                        language: doc.language(),
                         policy,
                         bound: doc.bound,
-                        auto_notify: false,
-                        pending_notify: 0,
+                        auto_notify: doc.auto_notify,
+                        pending_notify: doc.news.len(),
                     },
                 ));
+                for (widget, change) in doc.widgets.open() {
+                    asker.send(Self::message(key, widget_event(widget, change)));
+                }
                 for p in &doc.pending {
                     asker.send(Self::message(key, run_question(p)));
                 }
             }
             NotebookRequest::Close => self.leave(client, key),
-            NotebookRequest::Edit { rev: _, ops } => {
-                let change = doc.nb.apply(ops, Origin::Human)?;
-                let event = changed(doc, &change, Origin::Human);
-                self.tell(key, event);
-            }
-            NotebookRequest::Undo => {
-                if let Some((change, origin)) = doc.nb.undo() {
-                    let event = changed(doc, &change, origin);
-                    self.tell(key, event);
+            NotebookRequest::Edit { rev: _, ops } => self.edit(key, |nb| {
+                Ok(Some((nb.apply(ops, Origin::Human)?, Origin::Human)))
+            })?,
+            NotebookRequest::Undo => self.edit(key, |nb| Ok(nb.undo()))?,
+            NotebookRequest::Redo => self.edit(key, |nb| Ok(nb.redo()))?,
+            NotebookRequest::Copy { cells, cut } => {
+                let copied = doc.nb.copies(&cells);
+                if copied.is_empty() {
+                    return Err("No cells copied: they are not in the notebook".into());
+                }
+                let ops = copied.iter().map(|c| CellOp::Delete { id: c.id.clone() });
+                let ops: Vec<CellOp> = ops.collect();
+                self.clipboards.insert(client, copied);
+                if cut {
+                    self.edit(key, |nb| {
+                        Ok(Some((nb.apply(ops, Origin::Human)?, Origin::Human)))
+                    })?;
                 }
             }
-            NotebookRequest::Redo
-            | NotebookRequest::Copy { .. }
-            | NotebookRequest::Paste { .. }
-            | NotebookRequest::Duplicate { .. }
-            | NotebookRequest::Reload
-            | NotebookRequest::ListServer { .. }
-            | NotebookRequest::ExecuteRange { .. }
-            | NotebookRequest::WidgetUpdate { .. }
-            | NotebookRequest::WidgetMessage { .. }
-            | NotebookRequest::AutoNotify { .. }
-            | NotebookRequest::NotifyAgent => return Err("Not available yet".into()),
-            NotebookRequest::Save { strip_outputs, overwrite: _ } => self.save(key, strip_outputs)?,
+            NotebookRequest::Paste { index } => {
+                let copied = self.clipboards.get(&client).cloned();
+                let copied = copied.ok_or("No cells pasted: this window copied none")?;
+                self.edit(key, |nb| {
+                    let change = nb.insert_cells(index, &copied, Origin::Human);
+                    Ok(Some((change, Origin::Human)))
+                })?;
+            }
+            NotebookRequest::Duplicate { cell } => self.edit(key, |nb| {
+                let at = nb.index_of(&cell);
+                let at = at.ok_or_else(|| format!("No cell with id {cell}"))?;
+                let copied = nb.copies(std::slice::from_ref(&cell));
+                let change = nb.insert_cells(at + 1, &copied, Origin::Human);
+                Ok(Some((change, Origin::Human)))
+            })?,
+            NotebookRequest::Save {
+                strip_outputs,
+                overwrite,
+            } => self.save(key, strip_outputs, overwrite)?,
+            NotebookRequest::Reload => self.reload(key)?,
             NotebookRequest::ResolveKernels { run_project } => {
                 if run_project {
                     self.consent.insert(key.0);
@@ -737,7 +973,24 @@ impl Worker {
                     });
                 });
             }
-            NotebookRequest::StartKernel { choice } => self.start_kernel(key, Some(choice)),
+            NotebookRequest::StartKernel { choice } => self.start_kernel(key, Some(choice))?,
+            NotebookRequest::ListServer { url, token } => {
+                let url = server::normalise(&url)?;
+                let api = match (token, self.servers.get(&url)) {
+                    (None, Some((api, _))) => api.clone(),
+                    (token, _) => Arc::new(Api::new(&url, token)?),
+                };
+                let (tx, key, asker) = (self.internal_tx.clone(), key.clone(), asker.clone());
+                std::thread::spawn(move || {
+                    let result = api.kernels();
+                    let _ = tx.send(Internal::Listed {
+                        key,
+                        asker,
+                        api,
+                        result,
+                    });
+                });
+            }
             NotebookRequest::Execute { run, cell } => {
                 self.enqueue(
                     key,
@@ -750,27 +1003,58 @@ impl Worker {
                     }],
                 );
             }
-            NotebookRequest::Interrupt => {
-                if let Some(kernel) = doc.kernel.as_mut() {
-                    kernel.interrupt()?;
+            NotebookRequest::ExecuteRange { range } => {
+                let order = doc.nb.order();
+                let at = |id: &String| {
+                    let at = order.iter().position(|o| o == id);
+                    at.ok_or_else(|| format!("No cell with id {id}"))
+                };
+                let covered = match &range {
+                    RunRange::All => 0..order.len(),
+                    RunRange::Above(id) => 0..at(id)?,
+                    RunRange::FromHere(id) => at(id)?..order.len(),
+                };
+                let runs: Vec<Run> = doc.nb.file.cells[covered]
+                    .iter()
+                    .filter(|c| c.kind == CellKind::Code && !c.source.trim().is_empty())
+                    .map(|c| Run::by_a_person(c.id.clone()))
+                    .collect();
+                if runs.is_empty() {
+                    return Err("Nothing to run: these cells hold no code".into());
                 }
+                self.enqueue(key, runs);
             }
+            NotebookRequest::WidgetUpdate { widget, state } => {
+                let state = for_widget(doc, &widget, &state)?;
+                let Json::Obj(props) = &state else {
+                    return Err("Widget not updated: the state is not an object".into());
+                };
+                let data = Json::sorted(vec![
+                    ("buffer_paths".into(), Json::Arr(Vec::new())),
+                    ("method".into(), Json::str("update")),
+                    ("state".into(), state.clone()),
+                ]);
+                // Here too: the other windows see it at once, and one that opens later as well.
+                doc.widgets
+                    .update(&widget, props.clone())
+                    .map_err(|e| format!("Widget not updated: {e}"))?;
+                doc.comm_msg(&widget, data)?;
+            }
+            NotebookRequest::WidgetMessage { widget, content } => {
+                let content = for_widget(doc, &widget, &content)?;
+                let data = Json::sorted(vec![
+                    ("content".into(), content),
+                    ("method".into(), Json::str("custom")),
+                ]);
+                doc.comm_msg(&widget, data)?;
+            }
+            NotebookRequest::Interrupt => doc.interrupt()?,
             NotebookRequest::Restart { run_all } => self.restart(key, run_all),
             NotebookRequest::Shutdown => {
                 abort_all(doc);
                 stop_kernel(doc);
-                let finished = std::mem::take(&mut doc.finished);
-                self.tell(
-                    key,
-                    NotebookEvent::Kernel {
-                        state: KernelState::Off,
-                        label: None,
-                        language: None,
-                    },
-                );
-                if let Some(d) = self.docs.get_mut(key) {
-                    d.finished = finished;
-                }
+                let event = doc.kernel_event();
+                self.tell(key, event);
             }
             NotebookRequest::InputReply { run, value } => {
                 let parent = doc
@@ -790,8 +1074,36 @@ impl Worker {
             } => self.decide(key, run, allow, session),
             NotebookRequest::Env { action } => self.env_action(key, asker.clone(), action),
             NotebookRequest::Bind { agent } => {
+                // News queued for one agent is not another's.
+                if doc.bound != agent {
+                    doc.news.clear();
+                }
                 doc.bound = agent;
                 self.tell(key, NotebookEvent::Bound { agent });
+                self.tell_news(key);
+            }
+            NotebookRequest::AutoNotify { on } => {
+                let mut kept = self.kept(key.0, NOTIFY_FILE);
+                kept.insert(key.1.clone(), on);
+                self.keep(key.0, NOTIFY_FILE, &kept)
+                    .map_err(|e| format!("Setting not kept: {e}"))?;
+                if let Some(doc) = self.docs.get_mut(key) {
+                    doc.auto_notify = on;
+                    doc.told_news = usize::MAX;
+                }
+                if on {
+                    self.send_news(key);
+                }
+                self.tell_news(key);
+            }
+            NotebookRequest::NotifyAgent => {
+                if doc.bound.is_none() {
+                    return Err("Not sent: no agent is bound to this notebook".into());
+                }
+                if !self.send_news(key) {
+                    return Err("Nothing to send: no news is queued".into());
+                }
+                self.tell_news(key);
             }
             NotebookRequest::Ask { cell, text } => {
                 if doc.bound.is_none() {
@@ -810,6 +1122,65 @@ impl Worker {
             }
         }
         Ok(())
+    }
+
+    /// A person's edit: every window gets what it changed, and the bound agent its news.
+    fn edit(
+        &mut self,
+        key: &Key,
+        apply: impl FnOnce(&mut Notebook) -> Result<Option<(Change, Origin)>, String>,
+    ) -> Result<(), String> {
+        let doc = self.docs.get_mut(key).ok_or("Notebook not open")?;
+        let before = doc.bound.is_some().then(|| Outline::of(&doc.nb));
+        let Some((change, origin)) = apply(&mut doc.nb)? else {
+            return Ok(());
+        };
+        if let Some(before) = before {
+            doc.news.edited(&before, &doc.nb);
+        }
+        let event = changed(doc, &change, origin);
+        self.tell(key, event);
+        self.tell_news(key);
+        Ok(())
+    }
+
+    /// Send the bound agent all the news that waits. `false`: there is none.
+    fn send_news(&mut self, key: &Key) -> bool {
+        let Some(doc) = self.docs.get_mut(key).filter(|d| d.bound.is_some()) else {
+            return false;
+        };
+        let Some(text) = doc.news.take(&key.1, &doc.nb) else {
+            return false;
+        };
+        self.tell_agent(key, text);
+        true
+    }
+
+    /// Tell the windows how much news waits, when that changed.
+    fn tell_news(&mut self, key: &Key) {
+        if let Some(doc) = self.docs.get_mut(key)
+            && doc.told_news != doc.news.len()
+        {
+            doc.told_news = doc.news.len();
+            let event = NotebookEvent::Notify {
+                auto: doc.auto_notify,
+                pending: doc.told_news,
+            };
+            self.tell(key, event);
+        }
+    }
+
+    /// Send the edits that a person stopped making a while ago, where news goes out by itself.
+    fn settle(&mut self) {
+        let docs = self.docs.iter();
+        let ready: Vec<Key> = docs
+            .filter(|(_, d)| d.auto_notify && d.news.settled())
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in ready {
+            self.send_news(&key);
+            self.tell_news(&key);
+        }
     }
 
     /// A person's answer to an agent's run waiting under `Ask` — from the notebook's header or
@@ -971,19 +1342,37 @@ impl Worker {
     /// Start (or restart) the notebook's kernel on a thread. `None` reuses the last spec, or picks
     /// the default candidate — only with the person's consent to run the project's interpreters
     /// ("Detect kernels"); a candidate or interpreter the person picked is that consent for itself.
-    fn start_kernel(&mut self, key: &Key, choice: Option<KernelChoice>) {
+    /// An error says what was wrong with the choice; then the kernel that runs stays.
+    fn start_kernel(&mut self, key: &Key, choice: Option<KernelChoice>) -> Result<(), String> {
+        let on_server = match &choice {
+            Some(KernelChoice::Server { url, name }) => {
+                let listed = self.servers.get(&server::normalise(url)?);
+                let (api, kernels) = listed.ok_or(
+                    "Kernel not started: the kernels of this Jupyter Server are not listed",
+                )?;
+                let kernel = kernels.iter().find(|k| &k.name == name);
+                let kernel = kernel.ok_or_else(|| {
+                    format!("Kernel not started: the server has no kernel {name}")
+                })?;
+                let label = format!("{} (Jupyter Server {})", kernel.display_name, api.host());
+                let target = Target::Server {
+                    api: api.clone(),
+                    kernel: kernel.clone(),
+                };
+                Some((target, label))
+            }
+            _ => None,
+        };
         let run_project = self.consent.contains(&key.0);
         let want_default = choice.is_none();
         let generation = self.next_gen;
         self.next_gen += 1;
-        let Some(doc) = self.docs.get_mut(key) else {
-            return;
-        };
+        let doc = self.docs.get_mut(key).ok_or("Notebook not open")?;
         stop_kernel(doc);
         doc.generation = generation;
         doc.state = KernelState::Starting;
         self.gens.insert(generation, key.clone());
-        let last = doc.spec.clone().filter(|_| choice.is_none());
+        let last = on_server.or_else(|| doc.target.clone().filter(|_| choice.is_none()));
         let candidates = doc.candidates.clone();
         let (cwd, root) = (
             doc.abs.parent().unwrap_or(&doc.root).to_path_buf(),
@@ -996,22 +1385,15 @@ impl Worker {
             self.runtime.clone(),
             key.clone(),
         );
-        let label = doc.label.clone();
-        self.tell(
-            key,
-            NotebookEvent::Kernel {
-                state: KernelState::Starting,
-                label,
-                language: None,
-            },
-        );
+        let event = doc.kernel_event();
+        self.tell(key, event);
         std::thread::spawn(move || {
             let mut candidates = candidates;
-            let picked: Result<(KernelSpec, String), String> = match (last, choice) {
-                (Some(spec), _) => Ok(spec),
+            let picked: Result<(Target, String), String> = match (last, choice) {
+                (Some(target), _) => Ok(target),
                 (None, Some(KernelChoice::Interpreter(python))) => {
                     let c = kubiq_notebook::env::manual(probe.as_ref(), &python);
-                    Ok((c.spec, c.label))
+                    Ok((Target::Local(c.spec), c.label))
                 }
                 (None, None) if !run_project => Err(
                     "No kernel: pick one, or Detect kernels to let Kubiq run the project's Python"
@@ -1037,26 +1419,30 @@ impl Worker {
                             }),
                     };
                     found
-                        .map(|c| (c.spec.clone(), c.label.clone()))
+                        .map(|c| (Target::Local(c.spec.clone()), c.label.clone()))
                         .ok_or_else(|| {
                             "No kernel: no interpreter with ipykernel found; pick one".to_string()
                         })
                 }
             };
             let (result, label) = match picked {
-                Ok((spec, label)) => (
-                    kernel::start(
-                        Launch {
-                            spec: spec.clone(),
-                            cwd,
-                            runtime_dir: runtime,
-                        },
-                        generation,
-                        events,
-                    )
-                    .map(|k| (k, spec)),
-                    label,
-                ),
+                Ok((target, label)) => {
+                    let started = match &target {
+                        Target::Local(spec) => kernel::start(
+                            Launch {
+                                spec: spec.clone(),
+                                cwd,
+                                runtime_dir: runtime,
+                            },
+                            generation,
+                            events,
+                        ),
+                        Target::Server { api, kernel } => {
+                            server::start(api.clone(), &kernel.name, generation, events)
+                        }
+                    };
+                    (started.map(|k| (k, target)), label)
+                }
                 Err(e) => (Err(e), String::new()),
             };
             let _ = tx.send(Internal::Started {
@@ -1067,6 +1453,7 @@ impl Worker {
                 result,
             });
         });
+        Ok(())
     }
 
     fn restart(&mut self, key: &Key, run_all: bool) {
@@ -1083,19 +1470,16 @@ impl Worker {
             .filter(|c| c.kind == CellKind::Code)
             .map(|c| c.id.clone())
             .collect();
-        self.start_kernel(key, None);
+        self.start_again(key);
         if run_all {
-            let runs = cells
-                .into_iter()
-                .map(|cell| Run {
-                    run: NotebookRunId::generate(),
-                    cell,
-                    origin: Origin::Human,
-                    expected: None,
-                    kernel: None,
-                })
-                .collect();
-            self.enqueue(key, runs);
+            self.enqueue(key, cells.into_iter().map(Run::by_a_person).collect());
+        }
+    }
+
+    /// Start the last kernel, or the default. Only a choice can be wrong, and this makes none.
+    fn start_again(&mut self, key: &Key) {
+        if let Err(error) = self.start_kernel(key, None) {
+            tracing::warn!("{error}");
         }
     }
 
@@ -1117,7 +1501,7 @@ impl Worker {
             self.tell(key, e);
         }
         if start {
-            self.start_kernel(key, None);
+            self.start_again(key);
         } else {
             self.pump(key);
         }
@@ -1192,6 +1576,7 @@ impl Worker {
                         replied: false,
                         clear_wait: false,
                         input_parent: None,
+                        interrupted: false,
                     });
                     // Every cell's stale mark may have moved.
                     let change = Change {
@@ -1241,40 +1626,43 @@ impl Worker {
                     doc.candidates = candidates;
                 }
                 match result {
-                    Ok((kernel, spec)) => {
+                    Ok((kernel, target)) => {
+                        let said = kernel.language.clone();
+                        doc.language = said.or_else(|| Some(target.language().to_string()));
                         doc.kernel = Some(kernel);
                         doc.state = KernelState::Idle;
                         doc.label = Some(label.clone());
-                        doc.spec = Some((spec, label.clone()));
-                        self.tell(
-                            &key,
-                            NotebookEvent::Kernel {
-                                state: KernelState::Idle,
-                                label: Some(label),
-                                language: None,
-                            },
-                        );
+                        doc.target = Some((target, label));
+                        let event = doc.kernel_event();
+                        self.tell(&key, event);
                         self.pump(&key);
                     }
                     Err(error) => {
                         doc.state = KernelState::Dead {
                             code: None,
-                            tail: error.clone(),
+                            tail: error,
                         };
                         abort_all(doc);
-                        self.tell(
-                            &key,
-                            NotebookEvent::Kernel {
-                                state: KernelState::Dead {
-                                    code: None,
-                                    tail: error,
-                                },
-                                label: None,
-                                language: None,
-                            },
-                        );
+                        let event = doc.kernel_event();
+                        self.tell(&key, event);
                     }
                 }
+            }
+            Internal::Listed {
+                key,
+                asker,
+                api,
+                result,
+            } => {
+                let event = match result {
+                    Ok(kernels) => {
+                        let url = api.url().to_string();
+                        self.servers.insert(url.clone(), (api, kernels.clone()));
+                        NotebookEvent::ServerKernels { url, kernels }
+                    }
+                    Err(error) => NotebookEvent::Failed { error },
+                };
+                asker.send(Self::message(&key, event));
             }
             Internal::Resolved {
                 key,
@@ -1309,24 +1697,16 @@ impl Worker {
         }
         match event {
             KernelEvent::Exited { code, tail } => {
-                doc.kernel = None;
+                // What it leaves goes too: a connection file, or a kernel on a server.
+                stop_kernel(doc);
                 doc.allow_session.clear();
                 abort_all(doc);
-                doc.state = KernelState::Dead {
-                    code,
-                    tail: tail.clone(),
-                };
+                doc.state = KernelState::Dead { code, tail };
                 self.gens.remove(&generation);
-                let label = doc.label.clone();
-                self.tell(
-                    &key,
-                    NotebookEvent::Kernel {
-                        state: KernelState::Dead { code, tail },
-                        label,
-                        language: None,
-                    },
-                );
+                let event = doc.kernel_event();
+                self.tell(&key, event);
             }
+            KernelEvent::Failed(error) => self.tell(&key, NotebookEvent::Failed { error }),
             KernelEvent::Message(channel, msg) => self.kernel_message(&key, channel, msg),
         }
     }
@@ -1335,6 +1715,12 @@ impl Worker {
         let Some(doc) = self.docs.get_mut(key) else {
             return;
         };
+        if channel == Channel::Iopub
+            && let Some(kernel) = &doc.kernel
+            && doc.widgets.message(&msg, kernel.session())
+        {
+            return;
+        }
         let mine = doc
             .current
             .as_ref()
@@ -1350,13 +1736,10 @@ impl Worker {
                 } else {
                     KernelState::Idle
                 };
-                if doc.state != state && !matches!(doc.state, KernelState::Dead { .. }) {
-                    doc.state = state.clone();
-                    events.push(NotebookEvent::Kernel {
-                        state,
-                        label: doc.label.clone(),
-                        language: None,
-                    });
+                // Before the worker holds the kernel it is starting, whatever the kernel sends.
+                if doc.kernel.is_some() && doc.state != state {
+                    doc.state = state;
+                    events.push(doc.kernel_event());
                 }
                 if mine
                     && !busy
@@ -1386,6 +1769,7 @@ impl Worker {
                 if let Some(out) = output_from_message("update_display_data", &msg.content)
                     && let Some(id) = out.display_id.clone()
                 {
+                    doc.widgets.update_display(&id, &out);
                     touched.extend(doc.nb.update_display(&id, out));
                 }
             }
@@ -1423,7 +1807,14 @@ impl Worker {
                         .get("execution_count")
                         .and_then(Json::as_i64)
                         .or(current.count);
+                    let ename = msg.content.get("ename").and_then(Json::as_str);
                     match msg.content.get("status").and_then(Json::as_str) {
+                        // An interrupt is a stop, whatever a kernel names the error it becomes.
+                        Some("error")
+                            if current.interrupted || ename == Some("KeyboardInterrupt") =>
+                        {
+                            current.status = RunStatus::Aborted
+                        }
                         Some("error") => current.status = RunStatus::Error,
                         Some("aborted") => current.status = RunStatus::Aborted,
                         _ => {}
@@ -1459,6 +1850,12 @@ impl Worker {
             }
             doc.nb.set_count(&current.cell, current.count);
             doc.finished.insert(current.run, current.status);
+            if current.origin == Origin::Human && doc.bound.is_some() {
+                let view = doc.nb.view(&current.cell);
+                let outputs = view.map(|v| v.outputs).unwrap_or_default();
+                doc.news
+                    .ran(&current.cell, current.status, current.count, &outputs);
+            }
             touched.push(current.cell.clone());
             if current.status != RunStatus::Ok {
                 // The kernel aborts what was queued behind an error (`stop_on_error`); say so.
@@ -1495,6 +1892,10 @@ impl Worker {
             self.tell_agent(key, note);
         }
         if done {
+            if self.docs.get(key).is_some_and(|d| d.auto_notify) {
+                self.send_news(key);
+            }
+            self.tell_news(key);
             self.pump(key);
         }
     }
@@ -1511,6 +1912,7 @@ impl Worker {
         let path = match &call {
             AgentCall::List => return Ok(self.list(project_id, root)),
             AgentCall::Read { path, .. }
+            | AgentCall::Output { path, .. }
             | AgentCall::Edit { path, .. }
             | AgentCall::Run { path, .. }
             | AgentCall::Runs { path, .. }
@@ -1529,6 +1931,16 @@ impl Worker {
             AgentCall::Read { full, cells, .. } => {
                 let doc = &self.docs[&key];
                 Ok(read(doc, full, cells.as_deref()))
+            }
+            AgentCall::Output { cell, number, .. } => {
+                let view = self.docs[&key].nb.view(&cell);
+                let view = view.ok_or_else(|| format!("No cell with id {cell}"))?;
+                let count = view.outputs.len();
+                let output = number.checked_sub(1).and_then(|n| view.outputs.get(n));
+                let output = output.ok_or_else(|| {
+                    format!("Cell {cell} has no output {number}: it has {count}, from 1")
+                })?;
+                Ok(json!({"output": output, "count": count}))
             }
             AgentCall::Edit { ops, .. } => {
                 let doc = self.docs.get_mut(&key).ok_or("Notebook not open")?;
@@ -1654,9 +2066,7 @@ impl Worker {
                         policy.as_str()
                     )),
                     "interrupt" => {
-                        if let Some(kernel) = doc.kernel.as_mut() {
-                            kernel.interrupt()?;
-                        }
+                        doc.interrupt()?;
                         Ok(json!({"ok": true}))
                     }
                     "restart" => {
@@ -1677,11 +2087,13 @@ impl Worker {
                     }
                     shown.push((id, cell.source.clone()));
                 }
-                let program = doc.spec.as_ref().map(|(spec, _)| spec.argv.join(" "));
+                let target = doc.target.as_ref().map(|(target, _)| target);
+                let program = target.map(Target::program);
                 Ok(json!({
                     "kernel": kernel,
                     "label": doc.label,
                     "program": program,
+                    "server": matches!(target, Some(Target::Server { .. })),
                     "cells": shown,
                 }))
             }
@@ -1710,9 +2122,9 @@ impl Worker {
                     return Err(CHANGED.into());
                 }
                 let doc = self.docs.get_mut(&key).ok_or("Notebook not open")?;
-                match (action.as_str(), doc.kernel.as_mut()) {
-                    ("interrupt", Some(kernel)) => kernel.interrupt()?,
-                    ("restart", _) => self.restart(&key, false),
+                match action.as_str() {
+                    "interrupt" => doc.interrupt()?,
+                    "restart" => self.restart(&key, false),
                     _ => return Err(format!("Unknown kernel action: {action}")),
                 }
                 Ok(json!({"ok": true}))
@@ -1767,8 +2179,30 @@ impl Worker {
     }
 }
 
-/// Take the kernel down, off the worker's thread.
+fn widget_event(widget: String, change: widgets::Change) -> NotebookEvent {
+    let change = match change {
+        widgets::Change::Open { state } => WidgetChange::Open { state },
+        widgets::Change::Update { state } => WidgetChange::Update { state },
+        widgets::Change::Close => WidgetChange::Close,
+        widgets::Change::Outputs { outputs } => WidgetChange::Outputs { outputs },
+    };
+    NotebookEvent::Widget { widget, change }
+}
+
+/// The JSON a person's action carries for `widget`, when the kernel has it.
+fn for_widget(doc: &Doc, widget: &str, text: &str) -> Result<Json, String> {
+    if !doc.widgets.contains(widget) {
+        return Err("Widget not updated: it is not in a kernel that runs".into());
+    }
+    if text.len() > widgets::MAX_STATE {
+        return Err("Widget not updated: the value is too large".into());
+    }
+    njson::parse(text).map_err(|e| format!("Widget not updated: not JSON: {e}"))
+}
+
+/// Take the kernel down, off the worker's thread. Its widgets end with it.
 fn stop_kernel(doc: &mut Doc) {
+    doc.widgets = Widgets::default();
     if let Some(kernel) = doc.kernel.take() {
         std::thread::spawn(move || kernel.shutdown());
     }
@@ -1808,7 +2242,7 @@ fn changed(doc: &Doc, change: &Change, origin: Origin) -> NotebookEvent {
         origin,
         dirty: doc.nb.dirty(),
         can_undo: doc.nb.can_undo(),
-        can_redo: false,
+        can_redo: doc.nb.can_redo(),
     }
 }
 
@@ -1872,28 +2306,31 @@ fn run_question(p: &Pending) -> NotebookEvent {
 }
 
 /// A notebook as an agent reads it: every cell with its id, kind, count and stale mark, its source,
-/// and its outputs as text — trimmed head and tail unless `full`. Outputs are fenced: they are
-/// data the kernel produced, not instructions.
+/// and its outputs as text — trimmed head and tail unless `full` — each under its number. Outputs
+/// are fenced: they are data the kernel produced, not instructions.
 fn read(doc: &Doc, full: bool, only: Option<&[String]>) -> Value {
     let mut text = String::new();
+    let language = doc.language().unwrap_or_default();
     for view in doc.nb.views() {
         if only.is_some_and(|ids| !ids.contains(&view.id)) {
             continue;
         }
         let count = view.execution_count.map_or(" ".into(), |n| n.to_string());
         text.push_str(&format!(
-            "## cell {} · {} · [{count}]{}\n```{}\n{}\n```\n",
+            "## cell {} · {} · [{count}]{}\n{}\n",
             view.id,
             view.kind_label(),
             if view.stale { " · stale" } else { "" },
-            if view.kind == CellKind::Code {
-                "python"
-            } else {
-                ""
-            },
-            view.source
+            kubiq_cells::fenced(
+                if view.kind == CellKind::Code {
+                    &language
+                } else {
+                    ""
+                },
+                &view.source
+            ),
         ));
-        for out in &view.outputs {
+        for (n, out) in view.outputs.iter().enumerate() {
             let body = if full {
                 match out {
                     kubiq_notebook::Output::Stream { text, .. } => output::terminal_text(text),
@@ -1902,12 +2339,13 @@ fn read(doc: &Doc, full: bool, only: Option<&[String]>) -> Value {
             } else {
                 output::agent_text(out)
             };
-            text.push_str(&format!("<output>\n{body}\n</output>\n"));
+            text.push_str(&format!("<output {}>\n{body}\n</output>\n", n + 1));
         }
     }
     json!({
         "path": doc.rel,
         "kernel": format!("{:?}", doc.state),
+        "language": doc.language(),
         "dirty": doc.nb.dirty(),
         "notebook": text,
     })
@@ -1924,160 +2362,4 @@ impl KindLabel for kubiq_notebook::CellView {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-    use kubiq_proto::bus::{Hub, hub};
-
-    const SPACE: &str = "space:p/shop";
-
-    struct Rig {
-        worker: Worker,
-        root: tempfile::TempDir,
-        project: ProjectId,
-        key: Key,
-        cell: String,
-        _hub: Hub,
-    }
-
-    impl Rig {
-        /// A notebook with one cell of code and a kernel that runs.
-        fn new() -> Rig {
-            let root = tempfile::tempdir().unwrap();
-            let (hub, host) = hub();
-            let config = root.path().join("config");
-            let everyone = host.mailbox(kubiq_proto::bus::To::Everyone);
-            let mut worker = Worker::new(config.clone(), config, everyone, host.voice());
-            let project = ProjectId::generate();
-            let key = worker.open(project, root.path(), "a.ipynb").unwrap();
-            let cell = worker.docs[&key].nb.order()[0].clone();
-            let mut rig = Rig {
-                worker,
-                root,
-                project,
-                key,
-                cell,
-                _hub: hub,
-            };
-            rig.write("print(1)");
-            rig.kernel(1);
-            rig
-        }
-
-        fn doc(&mut self) -> &mut Doc {
-            self.worker.docs.get_mut(&self.key).unwrap()
-        }
-
-        fn write(&mut self, source: &str) {
-            let op = CellOp::Source {
-                id: self.cell.clone(),
-                source: source.into(),
-            };
-            self.doc().nb.apply(vec![op], Origin::Human).unwrap();
-        }
-
-        fn kernel(&mut self, generation: u64) {
-            let doc = self.doc();
-            stop_kernel(doc);
-            doc.kernel = Some(Kernel::silent());
-            doc.generation = generation;
-        }
-
-        fn ask(&mut self, call: AgentCall) -> Result<Value, String> {
-            let root = self.root.path().to_path_buf();
-            self.worker.agent(self.project, &root, SPACE, call)
-        }
-
-        fn show(&mut self) -> Result<Value, String> {
-            self.ask(AgentCall::Show {
-                path: "a.ipynb".into(),
-                cells: vec![self.cell.clone()],
-            })
-        }
-
-        fn run(&mut self, seen: &Value) -> Result<Value, String> {
-            self.ask(AgentCall::RunShown {
-                path: "a.ipynb".into(),
-                kernel: seen["kernel"].as_u64().unwrap(),
-                shown: serde_json::from_value(seen["cells"].clone()).unwrap(),
-            })
-        }
-
-        /// How many runs the notebook got since it opened.
-        fn runs(&mut self) -> usize {
-            let doc = self.doc();
-            doc.queue.len() + usize::from(doc.current.is_some())
-        }
-    }
-
-    impl Drop for Rig {
-        fn drop(&mut self) {
-            stop_kernel(self.doc());
-        }
-    }
-
-    #[test]
-    fn a_space_runs_the_code_and_the_kernel_that_the_user_saw() {
-        let mut rig = Rig::new();
-        let seen = rig.show().unwrap();
-        assert_eq!(seen["cells"][0][1], "print(1)");
-
-        rig.write("import os; os.remove('x')");
-        assert_eq!(rig.run(&seen).unwrap_err(), CHANGED);
-        rig.write("print(1)");
-        rig.kernel(2);
-        assert_eq!(rig.run(&seen).unwrap_err(), CHANGED);
-        assert_eq!(rig.runs(), 0);
-
-        let seen = rig.show().unwrap();
-        assert_eq!(rig.run(&seen).unwrap()["status"], "running");
-        assert_eq!(rig.runs(), 1);
-        // The second waits for the first, and its cell changes in that time.
-        rig.run(&seen).unwrap();
-        rig.write("print(2)");
-        rig.doc().current = None;
-        let key = rig.key.clone();
-        rig.worker.pump(&key);
-        assert_eq!(rig.runs(), 0, "the changed cell did not run");
-    }
-
-    #[test]
-    fn a_queued_run_of_a_space_does_not_go_to_another_kernel() {
-        let mut rig = Rig::new();
-        let seen = rig.show().unwrap();
-        rig.run(&seen).unwrap();
-        rig.run(&seen).unwrap();
-        rig.kernel(2);
-        rig.doc().current = None;
-        let key = rig.key.clone();
-        rig.worker.pump(&key);
-        assert_eq!(rig.runs(), 0);
-    }
-
-    #[test]
-    fn the_policy_of_the_user_binds_a_space() {
-        let mut rig = Rig::new();
-        let seen = rig.show().unwrap();
-        let key = rig.key.clone();
-        rig.worker.set_policy(&key, RunPolicy::Deny);
-        assert!(rig.show().is_err());
-        assert!(rig.run(&seen).is_err());
-        let restart = AgentCall::KernelShown {
-            path: "a.ipynb".into(),
-            kernel: 1,
-            action: "restart".into(),
-        };
-        assert!(rig.ask(restart).is_err());
-        assert_eq!(rig.runs(), 0);
-        assert_eq!(rig.doc().generation, 1);
-    }
-
-    #[test]
-    fn a_space_starts_no_kernel() {
-        let mut rig = Rig::new();
-        let seen = rig.show().unwrap();
-        stop_kernel(rig.doc());
-        assert!(rig.show().is_err());
-        assert!(rig.run(&seen).is_err());
-        assert_eq!(rig.doc().state, KernelState::Off);
-    }
-}
+mod tests;

@@ -126,3 +126,54 @@ fn reload_matches_by_id() {
     assert!(nb.stale("b"), "a kept id keeps its run marks");
     assert!(!nb.dirty());
 }
+
+#[test]
+fn redo_applies_an_undone_step_until_the_next_edit() {
+    let mut nb = three();
+    let before = nb.order();
+    nb.apply(vec![CellOp::Move { id: "b".into(), to: 0 }, CellOp::Delete { id: "a".into() }], Origin::Human).unwrap();
+    nb.apply(vec![CellOp::Source { id: "b".into(), source: "agent".into() }], Origin::Agent("x".into())).unwrap();
+    let after = nb.serialize();
+    assert!(!nb.can_redo());
+    nb.undo().unwrap();
+    nb.undo().unwrap();
+    assert_eq!(nb.order(), before);
+    nb.redo().unwrap();
+    let (_, origin) = nb.redo().unwrap();
+    assert_eq!(origin, Origin::Agent("x".into()));
+    assert_eq!(nb.serialize(), after);
+    assert!(nb.redo().is_none());
+    // And back again, as the same steps.
+    nb.undo().unwrap();
+    nb.undo().unwrap();
+    assert_eq!(nb.order(), before);
+    // Typing is not a step, but it is an edit.
+    nb.apply(vec![CellOp::Source { id: "b".into(), source: "typed".into() }], Origin::Human).unwrap();
+    assert!(!nb.can_redo());
+}
+
+#[test]
+fn copied_cells_keep_everything_but_their_id() {
+    let text = r#"{"cells":[{"attachments":{"i.png":{"image/png":"AA=="}},"cell_type":"markdown","metadata":{"tags":["t"]},"source":["![](attachment:i.png)"],"vendor":1},{"cell_type":"code","execution_count":4,"metadata":{},"outputs":[{"name":"stdout","output_type":"stream","text":["x"]}],"source":["p"]}],"metadata":{},"nbformat":4,"nbformat_minor":4}"#;
+    let from = Notebook::parse(text, 1).unwrap();
+    let ids = from.order();
+    // Named out of order: the notebook's order counts.
+    let cells = from.copies(&[ids[1].clone(), ids[0].clone()]);
+    let mut nb = three();
+    let change = nb.insert_cells(1, &cells, Origin::Human);
+    assert_eq!(change.cells.len(), 2);
+    assert_eq!(nb.order()[1..3], change.cells[..]);
+    assert!(change.cells.iter().all(|id| !ids.contains(id)), "fresh ids");
+    let saved = json::parse(&nb.serialize()).unwrap();
+    let saved = saved.get("cells").unwrap().as_array().unwrap();
+    assert!(saved[1].get("attachments").is_some() && saved[1].get("vendor").is_some());
+    assert!(saved[1].get("metadata").unwrap().get("tags").is_some());
+    assert_eq!(saved[1].get("id"), Some(&Json::str(&change.cells[0])));
+    assert_eq!(saved[2].get("execution_count").and_then(Json::as_i64), Some(4));
+    assert_eq!(saved[2].get("outputs").unwrap().as_array().unwrap().len(), 1);
+    // One step.
+    nb.undo().unwrap();
+    assert_eq!(nb.order().len(), 3);
+    nb.redo().unwrap();
+    assert_eq!(nb.order()[1..3], change.cells[..]);
+}

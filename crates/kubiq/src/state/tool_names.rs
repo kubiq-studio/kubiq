@@ -154,7 +154,7 @@ const KUBIQ: &[(&[&str], Names)] = &[
             ("write_runbook", "Write runbook"),
             ("ready_steps", "Get ready runbook steps"),
             ("runbook_changes", "Get runbook changes"),
-            ("read_output", "Read runbook output"),
+            ("read_output", "Read cell output"),
             ("request_run", "Request runbook run"),
             ("request_check", "Request runbook check"),
             ("list_runs", "Get runbook run list"),

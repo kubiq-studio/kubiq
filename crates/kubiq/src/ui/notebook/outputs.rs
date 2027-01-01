@@ -60,6 +60,9 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         "left",
         "right",
         "shift-down",
+        "shift-d",
+        "shift-v",
+        "shift-z",
     ];
     let bind = |key: &&'static str| KeyBinding::new(key, NoAction, Some(CONTEXT));
     KEYS.iter().map(bind).collect()

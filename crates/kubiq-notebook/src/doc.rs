@@ -5,6 +5,7 @@
 //! history, so a human [`CellOp::Source`] takes no entry here. Everything else — inserting,
 //! deleting, moving, a kind change, clearing outputs, and *every* agent edit including a source
 //! replacement — is one entry on [`Notebook::undo`]'s stack, tagged with its [`Origin`].
+//! [`Notebook::redo`] applies an undone entry again, until the next edit.
 //!
 //! **Staleness is a mark, not an enforcement.** A cell is stale when its source changed since its
 //! outputs were produced, or when it ran before a cell above it was run again. Only runs this
@@ -49,7 +50,7 @@ pub enum CellOp {
     },
 }
 
-/// The inverse of an applied op.
+/// The inverse of an applied op. Applying one gives its own inverse, which is how a redo is made.
 #[derive(Debug, Clone)]
 enum Inverse {
     Remove(String),
@@ -91,6 +92,8 @@ pub struct Notebook {
     /// Edited since it was read: minted ids are written on save.
     edited: bool,
     undo: Vec<Entry>,
+    /// The entries [`Notebook::undo`] took back, inverted. Each new edit empties it.
+    redo: Vec<Entry>,
     runs: RunMarks,
     seed: u64,
     minted: u64,
@@ -118,6 +121,7 @@ impl Notebook {
             saved_rev: 0,
             edited: false,
             undo: Vec::new(),
+            redo: Vec::new(),
             runs: RunMarks::default(),
             seed,
             minted,
@@ -195,7 +199,9 @@ impl Notebook {
             };
             if let Some(id) = named
                 && self.index_of(id).is_none()
-                && !ops.iter().any(|o| matches!(o, CellOp::Insert { id: Some(new), .. } if new == id))
+                && !ops
+                    .iter()
+                    .any(|o| matches!(o, CellOp::Insert { id: Some(new), .. } if new == id))
             {
                 return Err(format!("no cell with id {id}"));
             }
@@ -216,7 +222,9 @@ impl Notebook {
                         _ => self.mint(),
                     };
                     let at = index.min(self.file.cells.len());
-                    self.file.cells.insert(at, Cell::new(id.clone(), kind, source));
+                    self.file
+                        .cells
+                        .insert(at, Cell::new(id.clone(), kind, source));
                     inverse.push(Inverse::Remove(id.clone()));
                     change.touch(&id);
                     change.order = true;
@@ -296,34 +304,91 @@ impl Notebook {
                 }
             }
         }
-        if !change.cells.is_empty() || change.order {
-            self.rev += 1;
-            self.edited = true;
+        self.step(&change, origin, if undoable { inverse } else { Vec::new() });
+        Ok(change)
+    }
+
+    /// Count an edit, and put its inverse (empty: none) on the undo stack.
+    fn step(&mut self, change: &Change, origin: Origin, inverse: Vec<Inverse>) {
+        if change.cells.is_empty() && !change.order {
+            return;
         }
-        if undoable && !inverse.is_empty() {
+        self.rev += 1;
+        self.edited = true;
+        self.redo.clear();
+        if !inverse.is_empty() {
             self.undo.push(Entry { origin, inverse });
             if self.undo.len() > UNDO_CAP {
                 self.undo.remove(0);
             }
         }
-        Ok(change)
+    }
+
+    /// Whole copies of the cells named, in the notebook's order: what [`Notebook::insert_cells`]
+    /// takes, in this notebook or another.
+    pub fn copies(&self, ids: &[String]) -> Vec<Cell> {
+        self.file
+            .cells
+            .iter()
+            .filter(|c| ids.contains(&c.id))
+            .cloned()
+            .collect()
+    }
+
+    /// Insert whole copies of `cells` at `index` (clamped), each under a fresh id, as one step.
+    pub fn insert_cells(&mut self, index: usize, cells: &[Cell], origin: Origin) -> Change {
+        let mut change = Change::default();
+        let mut inverse = Vec::new();
+        let at = index.min(self.file.cells.len());
+        for (n, cell) in cells.iter().enumerate() {
+            let id = self.mint();
+            self.file.cells.insert(at + n, cell.copy(id.clone()));
+            change.touch(&id);
+            change.order = true;
+            inverse.push(Inverse::Remove(id));
+        }
+        self.step(&change, origin, inverse);
+        change
     }
 
     /// Undo the latest notebook-level step. Returns what changed and whose step it was, or `None`
     /// when there is nothing to undo.
     pub fn undo(&mut self) -> Option<(Change, Origin)> {
         let entry = self.undo.pop()?;
+        let origin = entry.origin.clone();
+        let (change, entry) = self.invert(entry);
+        self.redo.push(entry);
+        Some((change, origin))
+    }
+
+    /// Apply again the latest step [`Notebook::undo`] took back.
+    pub fn redo(&mut self) -> Option<(Change, Origin)> {
+        let entry = self.redo.pop()?;
+        let origin = entry.origin.clone();
+        let (change, entry) = self.invert(entry);
+        self.undo.push(entry);
+        Some((change, origin))
+    }
+
+    /// Apply an entry; what changed, and the entry that takes it back.
+    fn invert(&mut self, entry: Entry) -> (Change, Entry) {
         let mut change = Change::default();
+        let mut back = Vec::new();
         for inverse in entry.inverse.into_iter().rev() {
             match inverse {
                 Inverse::Remove(id) => {
                     if let Some(at) = self.index_of(&id) {
-                        self.file.cells.remove(at);
+                        let cell = self.file.cells.remove(at);
                         change.order = true;
+                        back.push(Inverse::Restore {
+                            index: at,
+                            cell: Box::new(cell),
+                        });
                     }
                 }
                 Inverse::Restore { index, cell } => {
                     change.touch(&cell.id);
+                    back.push(Inverse::Remove(cell.id.clone()));
                     let at = index.min(self.file.cells.len());
                     self.file.cells.insert(at, *cell);
                     change.order = true;
@@ -333,22 +398,37 @@ impl Notebook {
                         let cell = self.file.cells.remove(at);
                         self.file.cells.insert(to.min(self.file.cells.len()), cell);
                         change.order = true;
+                        back.push(Inverse::MoveTo { id, to: at });
                     }
                 }
                 Inverse::Replace { cell } => {
                     change.touch(&cell.id);
                     if let Some(slot) = self.cell_mut(&cell.id) {
-                        *slot = *cell;
+                        back.push(Inverse::Replace {
+                            cell: Box::new(std::mem::replace(slot, *cell)),
+                        });
                     }
                 }
             }
         }
         self.rev += 1;
-        Some((change, entry.origin))
+        self.edited = true;
+        let origin = entry.origin;
+        (
+            change,
+            Entry {
+                origin,
+                inverse: back,
+            },
+        )
     }
 
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
     }
 
     // ── runs ────────────────────────────────────────────────────────────────────────────────
@@ -428,8 +508,11 @@ impl Notebook {
     }
 
     /// The file changed on disk: take the new one, matching cells by id. A run's marks survive
-    /// for a cell whose id is still there. Returns everything as changed.
+    /// for a cell whose id is still there. The undo and redo steps go: they are about the cells
+    /// that were there before. Returns everything as changed.
     pub fn reload(&mut self, file: NotebookFile) -> Change {
+        self.undo.clear();
+        self.redo.clear();
         self.runs.retain(|id| file.cells.iter().any(|c| c.id == id));
         self.file = file;
         self.rev += 1;

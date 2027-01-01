@@ -1,6 +1,7 @@
-//! The kernel manager: one Jupyter kernel process and its five channels.
+//! The kernel manager: one Jupyter kernel, its channels and where they go ([`Transport`]): a process
+//! of this machine, or a kernel of a Jupyter Server ([`super::server`]).
 //!
-//! [`start`] does the whole lifecycle's first half and blocks while it does, so the worker runs it
+//! [`start`] is for the process. It does the whole lifecycle's first half and blocks while it does, so the worker runs it
 //! on a thread of its own: five free loopback ports and a random HMAC key written to a connection
 //! file (`<config root>/runtime/kernels/kernel-<id>.json`, mode 0600), the kernelspec's argv spawned
 //! in its own process group with the notebook's folder as its working directory, then ready =
@@ -24,6 +25,7 @@ use kubiq_notebook::env::{InterruptMode, KernelSpec};
 use kubiq_notebook::json::Json;
 use kubiq_notebook::wire::JupyterMessage;
 
+use super::server::Link;
 use super::zmtp::Socket;
 
 /// How long a kernel may take to come up. `uv run --with ipykernel` may have to fetch it first.
@@ -51,6 +53,8 @@ pub enum KernelEvent {
         code: Option<i32>,
         tail: String,
     },
+    /// A request that went out on a thread of its own failed. The kernel still runs.
+    Failed(String),
 }
 
 /// A tagged event: `tag` is the generation [`start`] was given.
@@ -63,10 +67,46 @@ pub struct Launch {
     pub runtime_dir: PathBuf,
 }
 
+/// What the notebook sends its requests to, and gets [`KernelEvent`]s from.
 pub struct Kernel {
-    key: Vec<u8>,
+    client: Client,
+    transport: Transport,
+    /// `language_info.name` from the kernel's info reply.
+    pub language: Option<String>,
+}
+
+/// Who this side is to the kernel: its session, and a number for each message.
+struct Client {
     session: String,
     counter: u64,
+}
+
+impl Client {
+    fn new(session: String) -> Client {
+        Client {
+            session,
+            counter: 0,
+        }
+    }
+
+    fn message(&mut self, msg_type: &str, content: Json) -> JupyterMessage {
+        self.counter += 1;
+        let id = format!("{}_{}", self.session, self.counter);
+        JupyterMessage::new(msg_type, content, &id, &self.session, &now())
+    }
+}
+
+// One per notebook, so the size gap costs nothing.
+#[allow(clippy::large_enum_variant)]
+enum Transport {
+    Local(Local),
+    #[cfg_attr(not(feature = "jupyter-server"), allow(dead_code))]
+    Server(Link),
+}
+
+/// A kernel process of this machine.
+struct Local {
+    key: Vec<u8>,
     shell: Socket,
     control: Socket,
     stdin: Socket,
@@ -79,8 +119,16 @@ pub struct Kernel {
     group: kubiq_cells::process::Group,
     /// Windows' interrupt event; `None` elsewhere.
     event: Option<kubiq_cells::process::InterruptEvent>,
-    /// `language_info.name` from the kernel's info reply.
-    pub language: Option<String>,
+}
+
+/// The language a `kernel_info_reply` names.
+pub(super) fn language(reply: &JupyterMessage) -> Option<String> {
+    reply
+        .content
+        .get("language_info")
+        .and_then(|l| l.get("name"))
+        .and_then(Json::as_str)
+        .map(str::to_string)
 }
 
 /// Random bytes: the OS's where it offers them, else the standard library's per-process random
@@ -183,22 +231,40 @@ fn now() -> String {
 }
 
 impl Kernel {
-    fn message(&mut self, msg_type: &str, content: Json) -> JupyterMessage {
-        self.counter += 1;
-        let id = format!("{}_{}", self.session, self.counter);
-        JupyterMessage::new(msg_type, content, &id, &self.session, &now())
+    /// A kernel of a Jupyter Server.
+    #[cfg(feature = "jupyter-server")]
+    pub(super) fn on_server(session: String, link: Link) -> Kernel {
+        Kernel {
+            client: Client::new(session),
+            transport: Transport::Server(link),
+            language: None,
+        }
+    }
+
+    /// This client's session: what the header of each of its messages names.
+    pub fn session(&self) -> &str {
+        &self.client.session
+    }
+
+    pub(super) fn message(&mut self, msg_type: &str, content: Json) -> JupyterMessage {
+        self.client.message(msg_type, content)
     }
 
     fn send(&mut self, channel: Channel, msg: &JupyterMessage) -> Result<(), String> {
-        let frames = msg.encode(&self.key);
-        let socket = match channel {
-            Channel::Control => &mut self.control,
-            Channel::Stdin => &mut self.stdin,
-            _ => &mut self.shell,
-        };
-        socket
-            .send(&frames)
-            .map_err(|e| format!("kernel socket: {e}"))
+        match &mut self.transport {
+            Transport::Local(local) => local.send(channel, msg),
+            Transport::Server(link) => link.send(channel, msg),
+        }
+    }
+
+    /// Send `data` to the widget model `comm_id`. The kernel answers only with what it changes.
+    pub fn comm_msg(&mut self, comm_id: &str, data: Json) -> Result<(), String> {
+        let content = Json::sorted(vec![
+            ("comm_id".into(), Json::str(comm_id)),
+            ("data".into(), data),
+        ]);
+        let msg = self.message("comm_msg", content);
+        self.send(Channel::Shell, &msg)
     }
 
     /// Send `execute_request`; returns its `msg_id`, which every output names as its parent.
@@ -228,30 +294,62 @@ impl Kernel {
         self.send(Channel::Stdin, &msg)
     }
 
-    /// Interrupt as the kernelspec asks: SIGINT to the process group, or `interrupt_request`.
+    /// Interrupt as the kernelspec asks: SIGINT to the process group, or `interrupt_request`. A
+    /// server's kernel is interrupted by the server.
     pub fn interrupt(&mut self) -> Result<(), String> {
-        if self.interrupt_mode == InterruptMode::Signal {
-            // Windows: the event the kernel was handed in `JPY_INTERRUPT_EVENT`; Unix: SIGINT to
-            // the group the kernel leads.
-            let sent = match &self.event {
-                Some(event) => event.fire(),
-                None => self.group.interrupt(),
-            };
-            if sent.is_ok() {
+        match &self.transport {
+            Transport::Server(link) => {
+                link.interrupt();
                 return Ok(());
             }
+            Transport::Local(local) if local.signal() => return Ok(()),
+            Transport::Local(_) => {}
         }
         let msg = self.message("interrupt_request", Json::Obj(Vec::new()));
         self.send(Channel::Control, &msg)
     }
 
     /// Ask the kernel to leave, wait [`SHUTDOWN_GRACE`], then kill it. The connection file goes.
+    /// A server's kernel is deleted on the server.
     pub fn shutdown(mut self) {
         let msg = self.message(
             "shutdown_request",
             Json::sorted(vec![("restart".into(), Json::Bool(false))]),
         );
-        let _ = self.send(Channel::Control, &msg);
+        match self.transport {
+            Transport::Local(mut local) => {
+                let _ = local.send(Channel::Control, &msg);
+                local.shutdown();
+            }
+            Transport::Server(link) => drop(link),
+        }
+    }
+}
+
+impl Local {
+    fn send(&mut self, channel: Channel, msg: &JupyterMessage) -> Result<(), String> {
+        let frames = msg.encode(&self.key);
+        let socket = match channel {
+            Channel::Control => &mut self.control,
+            Channel::Stdin => &mut self.stdin,
+            _ => &mut self.shell,
+        };
+        socket
+            .send(&frames)
+            .map_err(|e| format!("kernel socket: {e}"))
+    }
+
+    /// Interrupt by a signal, when the kernelspec takes one. Windows: the event the kernel was
+    /// handed in `JPY_INTERRUPT_EVENT`; Unix: SIGINT to the group the kernel leads.
+    fn signal(&self) -> bool {
+        self.interrupt_mode == InterruptMode::Signal
+            && match &self.event {
+                Some(event) => event.fire().is_ok(),
+                None => self.group.interrupt().is_ok(),
+            }
+    }
+
+    fn shutdown(self) {
         let until = Instant::now() + SHUTDOWN_GRACE;
         while exited(&self.child).is_none() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(50));
@@ -316,9 +414,7 @@ pub fn start(launch: Launch, tag: u64, events: flume::Sender<Tagged>) -> Result<
         &kubiq_notebook::connection_file(ports, &key_text, &launch.spec.display_name),
     )
     .map_err(|e| format!("Connection file not written: {e}"))?;
-    let argv = launch
-        .spec
-        .launch_argv(&connection_file.to_string_lossy(), "");
+    let argv = launch.spec.launch_argv(&connection_file.to_string_lossy());
     let mut cmd = Command::new(&argv[0]);
     cmd.args(&argv[1..])
         .current_dir(&launch.cwd)
@@ -416,10 +512,8 @@ pub fn start(launch: Launch, tag: u64, events: flume::Sender<Tagged>) -> Result<
         Err(e) => return Err(fail(e, &child, Some(&group))),
     };
     let key = key_text.into_bytes();
-    let mut kernel = Kernel {
+    let mut local = Local {
         key: key.clone(),
-        session,
-        counter: 0,
         shell,
         control,
         stdin,
@@ -429,12 +523,13 @@ pub fn start(launch: Launch, tag: u64, events: flume::Sender<Tagged>) -> Result<
         interrupt_mode: launch.spec.interrupt_mode,
         group,
         event,
-        language: None,
     };
+    let mut client = Client::new(session);
+    let mut told = None;
 
     // kernel_info until it answers and iopub has said anything (proof the subscription is live).
     let mut ready = false;
-    kernel
+    local
         .shell
         .set_read_timeout(Some(Duration::from_secs(2)))
         .ok();
@@ -446,25 +541,20 @@ pub fn start(launch: Launch, tag: u64, events: flume::Sender<Tagged>) -> Result<
             return Err(fail(
                 format!("Kernel exited during start: status {code:?}"),
                 &child,
-                Some(&kernel.group),
+                Some(&local.group),
             ));
         }
-        let info = kernel.message("kernel_info_request", Json::Obj(Vec::new()));
-        if kernel.send(Channel::Shell, &info).is_err() {
+        let info = client.message("kernel_info_request", Json::Obj(Vec::new()));
+        if local.send(Channel::Shell, &info).is_err() {
             break;
         }
-        let Ok(frames) = kernel.shell.recv() else {
+        let Ok(frames) = local.shell.recv() else {
             continue;
         };
         let Ok(reply) = JupyterMessage::decode(&frames, &key) else {
             continue;
         };
-        kernel.language = reply
-            .content
-            .get("language_info")
-            .and_then(|l| l.get("name"))
-            .and_then(Json::as_str)
-            .map(str::to_string);
+        told = language(&reply);
         for _ in 0..4 {
             if iopub.recv().is_ok() {
                 ready = true;
@@ -472,33 +562,38 @@ pub fn start(launch: Launch, tag: u64, events: flume::Sender<Tagged>) -> Result<
             }
         }
     }
+    let whole = |local| Kernel {
+        client,
+        transport: Transport::Local(local),
+        language: told,
+    };
     if !ready {
-        kernel.shutdown();
+        whole(local).shutdown();
         return Err(fail(
             "Kernel did not answer: timed out".into(),
             &child,
             None,
         ));
     }
-    kernel.shell.set_read_timeout(None).ok();
+    local.shell.set_read_timeout(None).ok();
     iopub.set_read_timeout(None).ok();
     // Anything else the start's own requests caused is stale; the readers start clean.
     let read = |s: &Socket| s.try_clone().map_err(|e| format!("Kernel socket: {e}"));
     let halves = (|| {
         Ok::<_, String>((
-            read(&kernel.shell)?,
-            read(&kernel.stdin)?,
-            read(&kernel.control)?,
+            read(&local.shell)?,
+            read(&local.stdin)?,
+            read(&local.control)?,
         ))
     })();
     let (shell_r, stdin_r, control_r) = match halves {
         Ok(h) => h,
         Err(e) => {
-            kernel.shutdown();
+            whole(local).shutdown();
             return Err(e);
         }
     };
-    kernel.readers = [&shell_r, &stdin_r, &control_r, &iopub]
+    local.readers = [&shell_r, &stdin_r, &control_r, &iopub]
         .iter()
         .filter_map(|s| s.try_clone().ok())
         .collect();
@@ -526,20 +621,28 @@ pub fn start(launch: Launch, tag: u64, events: flume::Sender<Tagged>) -> Result<
                 std::thread::sleep(Duration::from_millis(250));
             }
         });
-    Ok(kernel)
+    Ok(whole(local))
 }
 
 #[cfg(all(test, unix))]
 impl Kernel {
     /// A kernel that takes each message and never answers.
     pub fn silent() -> Kernel {
+        Kernel::over(Socket::sink())
+    }
+
+    /// The same, with the far end of its shell channel.
+    pub fn wired() -> (Kernel, Socket) {
+        let (shell, far) = Socket::pair();
+        (Kernel::over(shell), far)
+    }
+
+    fn over(shell: Socket) -> Kernel {
         let mut command = Command::new("sleep");
         let (child, group) = kubiq_cells::process::spawn(command.arg("60")).unwrap();
-        Kernel {
+        let local = Local {
             key: Vec::new(),
-            session: "test".into(),
-            counter: 0,
-            shell: Socket::sink(),
+            shell,
             control: Socket::sink(),
             stdin: Socket::sink(),
             readers: Vec::new(),
@@ -548,6 +651,10 @@ impl Kernel {
             interrupt_mode: InterruptMode::Message,
             group,
             event: None,
+        };
+        Kernel {
+            client: Client::new("test".into()),
+            transport: Transport::Local(local),
             language: None,
         }
     }

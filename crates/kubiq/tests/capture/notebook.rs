@@ -209,6 +209,7 @@ fn candidate(id: &str, label: &str, group: Group, ipykernel: Option<bool>) -> Ca
             language: "python".into(),
             argv: Vec::new(),
             env: Vec::new(),
+            resource_dir: String::new(),
             interrupt_mode: InterruptMode::Signal,
         },
         python: Some(format!("/p/{id}")),

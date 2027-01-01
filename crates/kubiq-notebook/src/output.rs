@@ -6,7 +6,8 @@ use crate::nbformat::Output;
 /// Text as a terminal would leave it: ANSI escape sequences removed, a `\r` returning to the start
 /// of the line (a progress bar's redraw), a backspace erasing one character.
 pub fn terminal_text(raw: &str) -> String {
-    let mut lines: Vec<String> = vec![String::new()];
+    let mut lines: Vec<String> = Vec::new();
+    let mut line: Vec<char> = Vec::new();
     let mut col = 0usize;
     let mut chars = raw.chars().peekable();
     while let Some(c) = chars.next() {
@@ -41,7 +42,7 @@ pub fn terminal_text(raw: &str) -> String {
                 }
             }
             '\n' => {
-                lines.push(String::new());
+                lines.push(line.drain(..).collect());
                 col = 0;
             }
             '\r' => {
@@ -52,18 +53,16 @@ pub fn terminal_text(raw: &str) -> String {
             }
             '\u{8}' => col = col.saturating_sub(1),
             c => {
-                let line = lines.last_mut().expect("one line at least");
-                let mut cs: Vec<char> = line.chars().collect();
-                if col < cs.len() {
-                    cs[col] = c;
+                if col < line.len() {
+                    line[col] = c;
                 } else {
-                    cs.push(c);
+                    line.push(c);
                 }
                 col += 1;
-                *line = cs.into_iter().collect();
             }
         }
     }
+    lines.push(line.into_iter().collect());
     lines.join("\n")
 }
 
@@ -78,9 +77,9 @@ pub const NATIVE: &[&str] = &[
     "text/plain",
 ];
 
-/// The MIME type to draw from a bundle: the first of [`NATIVE`] it carries. `text/html` is drawn
-/// only as its `text/plain` fallback (a pandas table carries one); a bundle with nothing native
-/// returns `None` and is drawn as a placeholder naming its types.
+/// The MIME type to draw from a bundle: the first of [`NATIVE`] it carries. The viewer
+/// reads tables, charts and widgets before it calls this. A bundle with nothing native returns
+/// `None`, and the viewer shows the text of its HTML or names its types.
 pub fn richest(bundle: &[(String, String)]) -> Option<(&str, &str)> {
     NATIVE.iter().find_map(|want| {
         bundle

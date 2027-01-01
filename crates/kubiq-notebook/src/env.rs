@@ -7,6 +7,7 @@
 //! 1. **Project environment** — walking up from the notebook's folder to the project root, a
 //!    `.venv/` then a `venv/` (`bin/python`, or `Scripts\python.exe` on Windows); then, for a uv
 //!    project (`pyproject.toml` + `uv.lock`), the interpreter `uv python find` names.
+//!    With consent, the other kernelspecs those environments hold (`share/jupyter/kernels`).
 //! 2. **Machine kernelspecs** — the standard Jupyter search path, listed and never written.
 //!
 //! A kernelspec is **synthesised** for an interpreter (`<python> -m ipykernel_launcher -f
@@ -36,6 +37,9 @@ pub struct KernelSpec {
     pub argv: Vec<String>,
     pub env: Vec<(String, String)>,
     pub interrupt_mode: InterruptMode,
+    /// The folder `kernel.json` is in; empty for a synthesised kernelspec.
+    #[serde(default)]
+    pub resource_dir: String,
 }
 
 /// Placeholder Jupyter substitutes with the connection file's path.
@@ -45,15 +49,18 @@ pub const RESOURCE_DIR: &str = "{resource_dir}";
 
 impl KernelSpec {
     /// The argv with its placeholders filled.
-    pub fn launch_argv(&self, connection_file: &str, resource_dir: &str) -> Vec<String> {
+    pub fn launch_argv(&self, connection_file: &str) -> Vec<String> {
         self.argv
             .iter()
-            .map(|a| a.replace(CONNECTION_FILE, connection_file).replace(RESOURCE_DIR, resource_dir))
+            .map(|a| {
+                a.replace(CONNECTION_FILE, connection_file)
+                    .replace(RESOURCE_DIR, &self.resource_dir)
+            })
             .collect()
     }
 
-    /// Read a `kernel.json`.
-    pub fn parse(text: &str) -> Option<KernelSpec> {
+    /// Read the `kernel.json` of the folder `dir`.
+    pub fn parse(text: &str, dir: &str) -> Option<KernelSpec> {
         let v = json::parse(text).ok()?;
         let argv: Vec<String> = v
             .get("argv")?
@@ -72,15 +79,33 @@ impl KernelSpec {
             _ => Vec::new(),
         };
         Some(KernelSpec {
-            display_name: v.get("display_name").and_then(Json::as_str).unwrap_or("kernel").into(),
-            language: v.get("language").and_then(Json::as_str).unwrap_or("").into(),
+            display_name: v
+                .get("display_name")
+                .and_then(Json::as_str)
+                .unwrap_or("kernel")
+                .into(),
+            language: v
+                .get("language")
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .into(),
             argv,
             env,
             interrupt_mode: match v.get("interrupt_mode").and_then(Json::as_str) {
                 Some("message") => InterruptMode::Message,
                 _ => InterruptMode::Signal,
             },
+            resource_dir: dir.to_string(),
         })
+    }
+
+    /// An environment's own kernelspec says `python` and means that environment's: name it, as
+    /// Jupyter does, so that the `python` of `PATH` does not run instead.
+    fn run_in(&mut self, python: &str) {
+        let bare = self.argv[0].strip_prefix("python");
+        if bare.is_some_and(|v| v.chars().all(|c| c.is_ascii_digit() || c == '.')) {
+            self.argv[0] = python.to_string();
+        }
     }
 }
 
@@ -98,6 +123,7 @@ pub fn synthesize(python: &str, label: &str) -> KernelSpec {
         ],
         env: Vec::new(),
         interrupt_mode: InterruptMode::Signal,
+        resource_dir: String::new(),
     }
 }
 
@@ -122,6 +148,7 @@ pub fn uv_ephemeral(uv: &str, project: &str) -> KernelSpec {
         ],
         env: Vec::new(),
         interrupt_mode: InterruptMode::Signal,
+        resource_dir: String::new(),
     }
 }
 
@@ -172,6 +199,8 @@ pub struct Platform {
     pub home: Option<String>,
     /// `JUPYTER_PATH`, split.
     pub jupyter_path: Vec<String>,
+    /// The environments the host itself runs in: `VIRTUAL_ENV`, `CONDA_PREFIX`.
+    pub env_prefixes: Vec<String>,
     /// `%APPDATA%` and `%PROGRAMDATA%` on Windows.
     pub appdata: Option<String>,
     pub programdata: Option<String>,
@@ -222,20 +251,32 @@ pub fn walk_up(start: &str, root: &str) -> Vec<String> {
     out
 }
 
-/// The Jupyter data directories' `kernels/` folders, in Jupyter's order: user, `JUPYTER_PATH`,
+/// The `kernels/` folder of an environment (a venv, a conda prefix).
+fn env_kernels(prefix: &str, windows: bool) -> String {
+    ["share", "jupyter", "kernels"]
+        .iter()
+        .fold(prefix.to_string(), |dir, leaf| join(&dir, leaf, windows))
+}
+
+/// The Jupyter data directories' `kernels/` folders, in Jupyter's order: `JUPYTER_PATH`, the
+/// environment the process runs in (Jupyter's place for it inside a virtual environment), user,
 /// system.
-pub fn kernel_dirs(p: &Platform) -> Vec<String> {
+/// The second value is that environment.
+pub fn kernel_dirs(p: &Platform) -> Vec<(String, Option<&str>)> {
     let w = p.windows;
     let mut dirs = Vec::new();
     for entry in &p.jupyter_path {
-        dirs.push(join(entry, "kernels", w));
+        dirs.push((join(entry, "kernels", w), None));
+    }
+    for prefix in &p.env_prefixes {
+        dirs.push((env_kernels(prefix, w), Some(prefix.as_str())));
     }
     if w {
         if let Some(app) = &p.appdata {
-            dirs.insert(0, join(&join(app, "jupyter", w), "kernels", w));
+            dirs.push((join(&join(app, "jupyter", w), "kernels", w), None));
         }
         if let Some(data) = &p.programdata {
-            dirs.push(join(&join(data, "jupyter", w), "kernels", w));
+            dirs.push((join(&join(data, "jupyter", w), "kernels", w), None));
         }
     } else {
         if let Some(home) = &p.home {
@@ -244,10 +285,10 @@ pub fn kernel_dirs(p: &Platform) -> Vec<String> {
             } else {
                 join(&join(home, ".local/share/jupyter", w), "kernels", w)
             };
-            dirs.insert(0, user);
+            dirs.push((user, None));
         }
-        dirs.push("/usr/local/share/jupyter/kernels".into());
-        dirs.push("/usr/share/jupyter/kernels".into());
+        dirs.push(("/usr/local/share/jupyter/kernels".into(), None));
+        dirs.push(("/usr/share/jupyter/kernels".into(), None));
     }
     dirs
 }
@@ -256,12 +297,36 @@ fn leaf(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
+/// The interpreter of an environment: a venv's, or a conda prefix's, which on Windows is at the top.
+fn prefix_python(probe: &dyn Probe, prefix: &str, windows: bool) -> String {
+    let conda = join(prefix, "python.exe", windows);
+    if windows && probe.is_file(&conda) {
+        return conda;
+    }
+    venv_python(prefix, windows)
+}
+
+/// The kernelspecs in `dir`, by folder name.
+fn specs(probe: &dyn Probe, dir: &str, windows: bool) -> Vec<(String, KernelSpec)> {
+    let mut entries = probe.list_dir(dir);
+    entries.sort();
+    entries
+        .into_iter()
+        .filter_map(|entry| {
+            let text = probe.read(&join(&entry, "kernel.json", windows))?;
+            let spec = KernelSpec::parse(&text, &entry)?;
+            Some((leaf(&entry).to_string(), spec))
+        })
+        .collect()
+}
+
 /// Every candidate for a notebook in `notebook_dir` of the project at `root`, the default first.
 ///
 /// **Nothing inside the project runs without consent.** A project's `.venv` is the project's own
 /// code: probing it for `ipykernel` executes it, and `uv python find` reads the project's own
 /// settings. With `run_project` false those candidates are listed by path with `ipykernel: None`
-/// (unknown) and uv is not asked; an interpreter outside the project is probed either way.
+/// (unknown), uv is not asked and the kernelspecs of the project's environments are not read; an
+/// interpreter outside the project is probed either way.
 pub fn resolve(
     probe: &dyn Probe,
     p: &Platform,
@@ -287,8 +352,15 @@ pub fn resolve(
         for name in [".venv", "venv"] {
             let python = venv_python(&join(&dir, name, w), w);
             if probe.is_file(&python) && !out.iter().any(|c| c.python.as_deref() == Some(&python)) {
-                let rel = dir.strip_prefix(root).unwrap_or("").trim_start_matches(['/', '\\']);
-                let at = if rel.is_empty() { name.to_string() } else { format!("{rel}/{name}") };
+                let rel = dir
+                    .strip_prefix(root)
+                    .unwrap_or("")
+                    .trim_start_matches(['/', '\\']);
+                let at = if rel.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{rel}/{name}")
+                };
                 out.push(python_candidate(
                     python,
                     format!("env:{at}"),
@@ -298,7 +370,8 @@ pub fn resolve(
             }
         }
     }
-    let uv_project = probe.is_file(&join(root, "pyproject.toml", w)) && probe.is_file(&join(root, "uv.lock", w));
+    let uv_project =
+        probe.is_file(&join(root, "pyproject.toml", w)) && probe.is_file(&join(root, "uv.lock", w));
     if uv_project {
         if run_project
             && let Some(python) = probe.uv_python(root)
@@ -323,17 +396,41 @@ pub fn resolve(
             });
         }
     }
-    for dir in kernel_dirs(p) {
-        let mut entries = probe.list_dir(&dir);
-        entries.sort();
-        for entry in entries {
-            let file = join(&entry, "kernel.json", w);
-            let Some(spec) = probe.read(&file).as_deref().and_then(KernelSpec::parse) else {
-                continue;
-            };
-            let id = format!("spec:{}", leaf(&entry));
+    if run_project {
+        let environments: Vec<(String, String)> = out
+            .iter()
+            .filter_map(|c| Some((c.id.strip_prefix("env:")?.to_string(), c.python.clone()?)))
+            .collect();
+        for (at, python) in environments {
+            let dir = env_kernels(&join(root, &at, w), w);
+            for (name, mut spec) in specs(probe, &dir, w) {
+                spec.run_in(&python);
+                // `ipykernel` installs one for the interpreter itself, which is listed already.
+                if spec.argv[0] == python && spec.argv.iter().any(|a| a == "ipykernel_launcher") {
+                    continue;
+                }
+                out.push(Candidate {
+                    id: format!("envspec:{at}/{name}"),
+                    label: format!("{} ({at})", spec.display_name),
+                    group: Group::Environment,
+                    python: None,
+                    ipykernel: None,
+                    spec,
+                });
+            }
+        }
+    }
+    for (dir, prefix) in kernel_dirs(p) {
+        if prefix.is_some_and(|prefix| inside(prefix) && !run_project) {
+            continue;
+        }
+        for (name, mut spec) in specs(probe, &dir, w) {
+            if let Some(prefix) = prefix {
+                spec.run_in(&prefix_python(probe, prefix, w));
+            }
+            let id = format!("spec:{name}");
             if out.iter().any(|c| c.id == id) {
-                continue; // the user directory shadows the system one, as in Jupyter
+                continue; // an earlier folder shadows a later one, as in Jupyter
             }
             out.push(Candidate {
                 id,
@@ -402,6 +499,7 @@ mod tests {
             macos: false,
             home: Some("/home/u".into()),
             jupyter_path: vec![],
+            env_prefixes: vec![],
             appdata: None,
             programdata: None,
         }
@@ -451,26 +549,105 @@ mod tests {
         let c = resolve(&f, &linux(), "/p/nb", "/p", true);
         let ids: Vec<&str> = c.iter().map(|c| c.id.as_str()).collect();
         // Neither has ipykernel, so the uv ephemeral candidate is offered.
-        assert_eq!(ids, vec!["env:nb/.venv", "env:venv", "uv:ephemeral", "spec:ir"]);
+        assert_eq!(
+            ids,
+            vec!["env:nb/.venv", "env:venv", "uv:ephemeral", "spec:ir"]
+        );
         assert_eq!(c[0].ipykernel, Some(false));
         assert_eq!(c[3].spec.interrupt_mode, InterruptMode::Message);
         assert_eq!(
-            c[0].spec.launch_argv("/r/k.json", ""),
-            vec!["/p/nb/.venv/bin/python", "-m", "ipykernel_launcher", "-f", "/r/k.json"]
+            c[0].spec.launch_argv("/r/k.json"),
+            vec![
+                "/p/nb/.venv/bin/python",
+                "-m",
+                "ipykernel_launcher",
+                "-f",
+                "/r/k.json"
+            ]
         );
+    }
+
+    fn put_spec(f: &mut Fake, dir: &str, name: &str, argv: &str) {
+        let entry = format!("{dir}/{name}");
+        f.texts.insert(
+            format!("{entry}/kernel.json"),
+            format!(r#"{{"argv":[{argv}],"display_name":"{dir}","language":"x"}}"#),
+        );
+        f.dirs.entry(dir.into()).or_default().push(entry);
+    }
+
+    #[test]
+    fn jupyter_path_comes_first_and_the_resource_folder_is_filled() {
+        let mut f = Fake::default();
+        let user = "/home/u/.local/share/jupyter/kernels";
+        put_spec(&mut f, user, "k", r#""user""#);
+        put_spec(
+            &mut f,
+            "/j/kernels",
+            "k",
+            r#""{resource_dir}/run","{connection_file}""#,
+        );
+        put_spec(
+            &mut f,
+            "/venv/share/jupyter/kernels",
+            "e",
+            r#""python3.12","-m","k""#,
+        );
+        put_spec(&mut f, user, "e", r#""user""#);
+        let p = Platform {
+            jupyter_path: vec!["/j".into()],
+            env_prefixes: vec!["/venv".into()],
+            ..linux()
+        };
+        let c = resolve(&f, &p, "/p", "/p", false);
+        let argv = |id: &str| {
+            let found: Vec<_> = c.iter().filter(|c| c.id == id).collect();
+            assert_eq!(found.len(), 1);
+            found[0].spec.launch_argv("/c.json")
+        };
+        assert_eq!(argv("spec:k"), ["/j/kernels/k/run", "/c.json"]);
+        assert_eq!(argv("spec:e"), ["/venv/bin/python", "-m", "k"]);
+    }
+
+    #[test]
+    fn the_kernelspecs_of_a_project_environment_need_consent() {
+        let mut f = Fake::default();
+        f.files.insert("/p/.venv/bin/python".into());
+        let dir = "/p/.venv/share/jupyter/kernels";
+        put_spec(&mut f, dir, "bash", r#""python","-m","bash_kernel""#);
+        put_spec(
+            &mut f,
+            dir,
+            "python3",
+            r#""python","-m","ipykernel_launcher""#,
+        );
+        let p = Platform {
+            env_prefixes: vec!["/p/.venv".into()],
+            ..linux()
+        };
+        let c = resolve(&f, &p, "/p", "/p", false);
+        assert_eq!(c.len(), 1, "only the interpreter, by path: {c:?}");
+        let c = resolve(&f, &p, "/p", "/p", true);
+        let bash = c.iter().find(|c| c.id == "envspec:.venv/bash").unwrap();
+        assert_eq!(bash.spec.argv[0], "/p/.venv/bin/python");
+        assert!(c.iter().all(|c| c.id != "envspec:.venv/python3"));
     }
 
     #[test]
     fn windows_layout() {
         let mut f = Fake::default();
         f.files.insert(r"C:\p\.venv\Scripts\python.exe".into());
-        f.with_ipykernel.insert(r"C:\p\.venv\Scripts\python.exe".into());
+        f.with_ipykernel
+            .insert(r"C:\p\.venv\Scripts\python.exe".into());
         let p = Platform {
             windows: true,
             ..linux()
         };
         let c = resolve(&f, &p, r"C:\p", r"C:\p", true);
-        assert_eq!(c[0].python.as_deref(), Some(r"C:\p\.venv\Scripts\python.exe"));
+        assert_eq!(
+            c[0].python.as_deref(),
+            Some(r"C:\p\.venv\Scripts\python.exe")
+        );
         assert_eq!(c[0].ipykernel, Some(true));
     }
 }

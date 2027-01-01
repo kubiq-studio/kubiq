@@ -239,13 +239,15 @@ pub(super) fn header(
             NotebookRequest::Restart { run_all: false },
             cx,
         ));
-        bar.push(icon(
-            "restart-all",
-            IconName::RefreshCw,
-            "Restart the kernel and run all",
-            true,
-            NotebookRequest::Restart { run_all: true },
+        let k = key.clone();
+        bar.push(act(
+            eid2("nb-btn", &key.1, "restart-all"),
+            None,
+            "Restart and run all",
             cx,
+            move |this, _w, cx| {
+                this.notebook_request(&k, NotebookRequest::Restart { run_all: true }, cx)
+            },
         ));
         if !shut {
             bar.push(icon(

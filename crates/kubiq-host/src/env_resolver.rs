@@ -33,7 +33,10 @@ impl MachineProbe {
 
     /// Forget what the `ipykernel` probe answered — after an install changed it.
     pub fn forget(&self, python: &str) {
-        self.ipykernel.lock().unwrap_or_else(|e| e.into_inner()).remove(python);
+        self.ipykernel
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(python);
     }
 }
 
@@ -56,7 +59,9 @@ pub fn run_bounded(mut cmd: Command, timeout: Duration) -> Option<String> {
                 }
                 return status.success().then_some(out);
             }
-            Ok(None) if started.elapsed() < timeout => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) if started.elapsed() < timeout => {
+                std::thread::sleep(Duration::from_millis(20))
+            }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -69,7 +74,11 @@ pub fn run_bounded(mut cmd: Command, timeout: Duration) -> Option<String> {
 /// The first `name` on `PATH`.
 pub fn which(name: &str) -> Option<String> {
     let path = std::env::var_os("PATH")?;
-    let exe = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
+    let exe = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
     std::env::split_paths(&path)
         .map(|dir| dir.join(&exe))
         .find(|p| p.is_file())
@@ -109,7 +118,12 @@ impl Probe for MachineProbe {
     }
 
     fn has_ipykernel(&self, python: &str) -> bool {
-        if let Some(known) = self.ipykernel.lock().unwrap_or_else(|e| e.into_inner()).get(python) {
+        if let Some(known) = self
+            .ipykernel
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(python)
+        {
             return *known;
         }
         let mut cmd = Command::new(python);
@@ -137,6 +151,10 @@ pub fn platform() -> Platform {
                     .collect()
             })
             .unwrap_or_default(),
+        env_prefixes: ["VIRTUAL_ENV", "CONDA_PREFIX"]
+            .into_iter()
+            .filter_map(var)
+            .collect(),
         appdata: var("APPDATA"),
         programdata: var("PROGRAMDATA"),
     }
@@ -144,7 +162,12 @@ pub fn platform() -> Platform {
 
 /// Every candidate for a notebook in `notebook_dir`, inside the project at `root`. Only with
 /// `run_project` (a person's consent) is anything inside the project executed to probe it.
-pub fn resolve(probe: &MachineProbe, notebook_dir: &Path, root: &Path, run_project: bool) -> Vec<Candidate> {
+pub fn resolve(
+    probe: &MachineProbe,
+    notebook_dir: &Path,
+    root: &Path,
+    run_project: bool,
+) -> Vec<Candidate> {
     kubiq_notebook::env::resolve(
         probe,
         &platform(),
@@ -171,7 +194,10 @@ mod tests {
         std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
         let probe = MachineProbe::new();
         let unprobed = resolve(&probe, &dir.join("nb"), &dir, false);
-        assert_eq!(unprobed[0].ipykernel, None, "nothing in the project runs without consent");
+        assert_eq!(
+            unprobed[0].ipykernel, None,
+            "nothing in the project runs without consent"
+        );
         let found = resolve(&probe, &dir.join("nb"), &dir, true);
         assert_eq!(found[0].id, "env:nb/.venv");
         assert_eq!(found[0].ipykernel, Some(true));

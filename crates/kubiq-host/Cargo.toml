@@ -280,9 +280,12 @@ gpui-fast = ["kubiq-spaces?/gpui-fast"]
 # The layout engine ELK for figures, which gives the shapes `tree` and `radial`. Not in `full`:
 # `kubiq-app` turns it on by default. The code that it ports is under EPL-2.0.
 elk = ["kubiq-figure?/elk"]
+# A notebook on a kernel of a Jupyter Server: `notebook/server.rs`. REST over `listener`'s `ureq` and
+# TLS, and one WebSocket. Without it, notebooks run on this machine's kernels only.
+jupyter-server = ["dep:tungstenite", "dep:url", "listener"]
 # Everything above, together — what the coordinator needs, and what `default` turns on. Not a
 # lean embedder's feature; it exists so `coordinator` has one name to gate on instead of five.
-full = ["git", "index", "harness", "listener", "desktop", "db", "share", "data", "api", "spaces"]
+full = ["git", "index", "harness", "listener", "desktop", "db", "share", "data", "api", "spaces", "jupyter-server"]
 # The on-device assist backend. Off, `assist::select` answers with the stub backend, which reports
 # assistance unavailable — a complete build, and the only one possible on a machine without a
 # Swift toolchain and the macOS 26 SDK. Not a default here: `kubiq-app` turns it on, so switching it

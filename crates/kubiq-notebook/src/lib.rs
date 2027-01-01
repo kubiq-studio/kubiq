@@ -13,6 +13,8 @@
 //! - [`env`] — the Python environment resolver's rules and kernelspec synthesis, over a
 //!   [`env::Probe`] the host implements.
 //! - [`wire`] — the Jupyter message (HMAC-SHA256 signed) and its ZMTP 3.0 framing.
+//! - [`server`] — the same message on a Jupyter Server's WebSocket.
+//! - [`widgets`] — the live `ipywidgets` models of a kernel.
 //!
 //! The host (`kubiq-host/src/notebook/`) owns the file, the kernel process and the sockets; the
 //! interface draws [`doc::CellView`]s and calls [`output`]'s functions. Both re-export through
@@ -25,11 +27,19 @@ pub mod html;
 pub mod json;
 pub mod nbformat;
 pub mod output;
+pub mod server;
 pub mod table;
+pub mod widgets;
 pub mod wire;
 
 pub use doc::{CellOp, CellView, Notebook, Origin};
 pub use nbformat::{CellKind, Output};
+
+/// The SHA-256 of a file's bytes: whether it is still the one that was read.
+pub fn digest(bytes: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).into()
+}
 
 /// The ports of one kernel's five channels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
