@@ -164,7 +164,7 @@ pub fn check_greeting(g: &[u8; 64]) -> Result<(), String> {
         return Err(format!("ZMTP {} is too old", g[10]));
     }
     if &g[12..16] != b"NULL" {
-        return Err("the kernel asks for a security mechanism other than NULL".into());
+        return Err("the kernel requires a security mechanism other than NULL".into());
     }
     Ok(())
 }

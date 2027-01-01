@@ -157,11 +157,17 @@ pub enum Job {
         reply: flume::Sender<Result<Value, String>>,
     },
     ClientGone(ClientId),
-    /// The answer to an agent's armed run gate (`Message::ArmCellGate`).
+    /// A rename or a move of a file or a folder was asked for, `from` -> `to`, by project path. A
+    /// notebook follows it once the file is there ([`Worker::follow`]).
+    Moved {
+        project_id: ProjectId,
+        from: String,
+        to: String,
+    },
+    /// The answer to an agent's armed run gate (`Message::ArmCellGate`). By run and not by path: the
+    /// notebook can have moved since.
     Decide {
         project_id: ProjectId,
-        root: PathBuf,
-        path: String,
         run: NotebookRunId,
         allow: bool,
         session: bool,
@@ -447,6 +453,8 @@ struct Worker {
     servers: HashMap<String, (Arc<Api>, Vec<ServerKernel>)>,
     /// Each window's copied cells.
     clipboards: HashMap<ClientId, Vec<Cell>>,
+    /// Where an open notebook was asked to move to, by its new key, until it is opened there.
+    moves: HashMap<Key, Key>,
     events_tx: flume::Sender<Tagged>,
     events: flume::Receiver<Tagged>,
     internal_tx: flume::Sender<Internal>,
@@ -480,6 +488,7 @@ impl Worker {
             consent: HashSet::new(),
             servers: HashMap::new(),
             clipboards: HashMap::new(),
+            moves: HashMap::new(),
             events_tx,
             events,
             internal_tx,
@@ -542,6 +551,12 @@ impl Worker {
         self.everyone.send(Self::message(key, event));
     }
 
+    fn tell_all(&self, key: &Key, events: impl IntoIterator<Item = NotebookEvent>) {
+        for event in events {
+            self.tell(key, event);
+        }
+    }
+
     /// Queue `text` to the agent bound to the notebook, through the coordinator's doc queue.
     fn tell_agent(&self, key: &Key, text: String) {
         let Some(agent) = self.docs.get(key).and_then(|d| d.bound) else {
@@ -599,6 +614,11 @@ impl Worker {
         if self.docs.contains_key(&key) {
             return Ok(key);
         }
+        if let Some(from) = self.moves.remove(&key)
+            && self.follow(&from, &key, &abs)
+        {
+            return Ok(key);
+        }
         let disk = stamp(&abs);
         let mut accepted = None;
         let nb = match std::fs::read(&abs) {
@@ -650,6 +670,44 @@ impl Worker {
             },
         );
         Ok(key)
+    }
+
+    /// Take the open document of `from` to `to`, whose file is `abs`: its unsaved edits, its undo
+    /// steps, its kernel and the choices kept for it. Only when the file did move, which the bytes
+    /// at the new place show: the one who asked for the move does not tell the worker how it went.
+    fn follow(&mut self, from: &Key, to: &Key, abs: &Path) -> bool {
+        let moved = self.docs.get(from).is_some_and(|doc| {
+            let found = std::fs::read(abs).ok().map(|bytes| digest(&bytes));
+            // In a conflict the bytes are another version, and the time and the length tell.
+            let same = found == doc.accepted || (doc.conflict && stamp(abs) == doc.disk);
+            // Some disks find a file under its old name after a change of case.
+            let gone = !doc.abs.exists() || from.1.to_lowercase() == to.1.to_lowercase();
+            found.is_some() && same && gone
+        });
+        if !moved {
+            return false;
+        }
+        self.flush();
+        let policy = self.policy(from);
+        let Some(mut doc) = self.docs.remove(from) else {
+            return false;
+        };
+        doc.rel = to.1.clone();
+        doc.abs = abs.to_path_buf();
+        doc.disk = stamp(abs);
+        for key in self.gens.values_mut().filter(|key| *key == from) {
+            *key = to.clone();
+        }
+        let auto = doc.auto_notify;
+        self.docs.insert(to.clone(), doc);
+        self.set_policy(to, policy);
+        let mut kept = self.kept(to.0, NOTIFY_FILE);
+        if kept.insert(to.1.clone(), auto) != Some(auto)
+            && let Err(error) = self.keep(to.0, NOTIFY_FILE, &kept)
+        {
+            tracing::warn!("the notebook setting was not saved: {error}");
+        }
+        true
     }
 
     /// One of the project's per-notebook choices, by path.
@@ -833,15 +891,35 @@ impl Worker {
             }
             Job::Decide {
                 project_id,
-                root,
-                path,
                 run,
                 allow,
                 session,
             } => {
-                if let Ok(key) = self.open(project_id, &root, &path) {
+                let waits = |doc: &Doc| doc.pending.iter().any(|p| p.run == run);
+                let mut docs = self.docs.iter();
+                let found = docs.find(|(key, doc)| key.0 == project_id && waits(doc));
+                if let Some(key) = found.map(|(key, _)| key.clone()) {
                     self.decide(&key, run, allow, session);
                 }
+            }
+            Job::Moved {
+                project_id,
+                from,
+                to,
+            } => {
+                let (from, to) = (from.trim_matches('/'), to.trim_matches('/'));
+                // Where each document is, and where one that no window opened since has moved.
+                let here = self.docs.keys().map(|key| (key, key));
+                let mut moves = Vec::new();
+                for (at, doc) in here.chain(&self.moves).filter(|(at, _)| at.0 == project_id) {
+                    // The notebook itself, or one in a folder that moves.
+                    if let Some(rest) = at.1.strip_prefix(from)
+                        && (rest.is_empty() || rest.starts_with('/'))
+                    {
+                        moves.push(((project_id, format!("{to}{rest}")), doc.clone()));
+                    }
+                }
+                self.moves.extend(moves);
             }
             Job::ClientGone(client) => {
                 self.clipboards.remove(&client);
@@ -1051,10 +1129,10 @@ impl Worker {
             NotebookRequest::Interrupt => doc.interrupt()?,
             NotebookRequest::Restart { run_all } => self.restart(key, run_all),
             NotebookRequest::Shutdown => {
-                abort_all(doc);
+                let mut events = abort_all(doc);
                 stop_kernel(doc);
-                let event = doc.kernel_event();
-                self.tell(key, event);
+                events.push(doc.kernel_event());
+                self.tell_all(key, events);
             }
             NotebookRequest::InputReply { run, value } => {
                 let parent = doc
@@ -1198,7 +1276,7 @@ impl Worker {
         let changed = doc.nb.changed_since(&pending.shown);
         if allow && !changed.is_empty() {
             let note = format!(
-                "Not run: {} changed since the agent asked; the question stays open",
+                "Not run: {} changed after the request. The request stays open.",
                 changed.join(", ")
             );
             doc.pending.insert(at, pending);
@@ -1210,7 +1288,7 @@ impl Worker {
             );
             self.tell_agent(
                 key,
-                format!("{note}. Ask again with run_cells for the new source."),
+                format!("{note} Call run_cells again for the new source."),
             );
             return;
         }
@@ -1368,6 +1446,8 @@ impl Worker {
         let generation = self.next_gen;
         self.next_gen += 1;
         let doc = self.docs.get_mut(key).ok_or("Notebook not open")?;
+        // The run in the old kernel ends with it. What waits runs on the new one.
+        let ended = abort_current(doc);
         stop_kernel(doc);
         doc.generation = generation;
         doc.state = KernelState::Starting;
@@ -1385,8 +1465,8 @@ impl Worker {
             self.runtime.clone(),
             key.clone(),
         );
-        let event = doc.kernel_event();
-        self.tell(key, event);
+        let starting = doc.kernel_event();
+        self.tell_all(key, ended.into_iter().chain([starting]));
         std::thread::spawn(move || {
             let mut candidates = candidates;
             let picked: Result<(Target, String), String> = match (last, choice) {
@@ -1460,8 +1540,7 @@ impl Worker {
         let Some(doc) = self.docs.get_mut(key) else {
             return;
         };
-        abort_all(doc);
-        doc.allow_session.clear();
+        let events = abort_all(doc);
         let cells: Vec<String> = doc
             .nb
             .file
@@ -1470,6 +1549,7 @@ impl Worker {
             .filter(|c| c.kind == CellKind::Code)
             .map(|c| c.id.clone())
             .collect();
+        self.tell_all(key, events);
         self.start_again(key);
         if run_all {
             self.enqueue(key, cells.into_iter().map(Run::by_a_person).collect());
@@ -1610,6 +1690,8 @@ impl Worker {
                 candidates,
                 result,
             } => {
+                // The notebook can have moved while its kernel started.
+                let key = self.gens.get(&generation).cloned().unwrap_or(key);
                 let Some(doc) = self.docs.get_mut(&key) else {
                     if let Ok((kernel, _)) = result {
                         std::thread::spawn(move || kernel.shutdown());
@@ -1642,9 +1724,10 @@ impl Worker {
                             code: None,
                             tail: error,
                         };
-                        abort_all(doc);
-                        let event = doc.kernel_event();
-                        self.tell(&key, event);
+                        doc.allow_session.clear();
+                        let mut events = abort_all(doc);
+                        events.push(doc.kernel_event());
+                        self.tell_all(&key, events);
                     }
                 }
             }
@@ -1699,12 +1782,11 @@ impl Worker {
             KernelEvent::Exited { code, tail } => {
                 // What it leaves goes too: a connection file, or a kernel on a server.
                 stop_kernel(doc);
-                doc.allow_session.clear();
-                abort_all(doc);
+                let mut events = abort_all(doc);
                 doc.state = KernelState::Dead { code, tail };
                 self.gens.remove(&generation);
-                let event = doc.kernel_event();
-                self.tell(&key, event);
+                events.push(doc.kernel_event());
+                self.tell_all(&key, events);
             }
             KernelEvent::Failed(error) => self.tell(&key, NotebookEvent::Failed { error }),
             KernelEvent::Message(channel, msg) => self.kernel_message(&key, channel, msg),
@@ -2200,9 +2282,13 @@ fn for_widget(doc: &Doc, widget: &str, text: &str) -> Result<Json, String> {
     njson::parse(text).map_err(|e| format!("Widget not updated: not JSON: {e}"))
 }
 
-/// Take the kernel down, off the worker's thread. Its widgets end with it.
+/// Take the kernel down, off the worker's thread. Its widgets end with it, and so does "Allow for
+/// this session". An approval given while there is no kernel is for the one that it starts.
 fn stop_kernel(doc: &mut Doc) {
     doc.widgets = Widgets::default();
+    if doc.kernel.is_some() || matches!(doc.state, KernelState::Starting) {
+        doc.allow_session.clear();
+    }
     if let Some(kernel) = doc.kernel.take() {
         std::thread::spawn(move || kernel.shutdown());
     }
@@ -2212,14 +2298,35 @@ fn stop_kernel(doc: &mut Doc) {
     doc.state = KernelState::Off;
 }
 
+/// End the run that is in the kernel, which goes, as aborted. The event is for the windows, before
+/// the kernel's own.
+#[must_use]
+fn abort_current(doc: &mut Doc) -> Option<NotebookEvent> {
+    let current = doc.current.take()?;
+    doc.nb.set_count(&current.cell, current.count);
+    doc.finished.insert(current.run, RunStatus::Aborted);
+    Some(NotebookEvent::Done {
+        run: current.run,
+        cell: current.cell,
+        count: current.count,
+        status: RunStatus::Aborted,
+    })
+}
+
 /// End the running and queued runs as aborted.
-fn abort_all(doc: &mut Doc) {
-    if let Some(current) = doc.current.take() {
-        doc.finished.insert(current.run, RunStatus::Aborted);
-    }
+#[must_use]
+fn abort_all(doc: &mut Doc) -> Vec<NotebookEvent> {
+    let mut events = Vec::from_iter(abort_current(doc));
     for run in doc.queue.drain(..) {
         doc.finished.insert(run.run, RunStatus::Aborted);
+        events.push(NotebookEvent::Done {
+            run: run.run,
+            cell: run.cell,
+            count: None,
+            status: RunStatus::Aborted,
+        });
     }
+    events
 }
 
 fn changed(doc: &Doc, change: &Change, origin: Origin) -> NotebookEvent {

@@ -54,9 +54,20 @@ pub enum CellOp {
 #[derive(Debug, Clone)]
 enum Inverse {
     Remove(String),
-    Restore { index: usize, cell: Box<Cell> },
-    MoveTo { id: String, to: usize },
-    Replace { cell: Box<Cell> },
+    Restore {
+        index: usize,
+        cell: Box<Cell>,
+    },
+    MoveTo {
+        id: String,
+        to: usize,
+    },
+    /// Put the cell back. `source`: its text too. Without it the text stays as it is now, because
+    /// a person's typing is no step of its own and would go with the one that is undone.
+    Replace {
+        cell: Box<Cell>,
+        source: bool,
+    },
 }
 
 struct Entry {
@@ -259,6 +270,7 @@ impl Notebook {
                         cell.source = source;
                         inverse.push(Inverse::Replace {
                             cell: Box::new(before),
+                            source: true,
                         });
                         change.touch(&id);
                         undoable |= origin != Origin::Human;
@@ -276,6 +288,7 @@ impl Notebook {
                         }
                         inverse.push(Inverse::Replace {
                             cell: Box::new(before),
+                            source: false,
                         });
                         change.touch(&id);
                         undoable = true;
@@ -295,6 +308,7 @@ impl Notebook {
                             cell.execution_count = None;
                             inverse.push(Inverse::Replace {
                                 cell: Box::new(before),
+                                source: false,
                             });
                             self.runs.forget(&id);
                             change.touch(&id);
@@ -401,11 +415,15 @@ impl Notebook {
                         back.push(Inverse::MoveTo { id, to: at });
                     }
                 }
-                Inverse::Replace { cell } => {
+                Inverse::Replace { mut cell, source } => {
                     change.touch(&cell.id);
                     if let Some(slot) = self.cell_mut(&cell.id) {
+                        if !source {
+                            cell.source = slot.source.clone();
+                        }
                         back.push(Inverse::Replace {
                             cell: Box::new(std::mem::replace(slot, *cell)),
+                            source,
                         });
                     }
                 }

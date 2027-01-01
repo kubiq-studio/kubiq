@@ -61,6 +61,40 @@ fn kind_change_drops_outputs_and_undo_restores_them() {
 }
 
 #[test]
+fn undo_and_redo_keep_the_text_that_was_typed_later() {
+    let typed = |nb: &mut Notebook, text: &str| {
+        let op = CellOp::Source { id: "a".into(), source: text.into() };
+        nb.apply(vec![op], Origin::Human).unwrap();
+    };
+    for op in [
+        CellOp::Kind { id: "a".into(), kind: CellKind::Markdown },
+        CellOp::ClearOutputs { id: None },
+    ] {
+        let mut nb = three();
+        nb.set_count("a", Some(4));
+        nb.apply(vec![op], Origin::Human).unwrap();
+        typed(&mut nb, "typed later");
+        let (change, _) = nb.undo().unwrap();
+        assert!(change.cells.contains(&"a".to_string()));
+        let cell = nb.cell("a").unwrap();
+        assert_eq!((cell.source.as_str(), cell.kind, cell.execution_count), ("typed later", CellKind::Code, Some(4)));
+        nb.redo().unwrap();
+        let cell = nb.cell("a").unwrap();
+        assert_eq!((cell.source.as_str(), cell.execution_count), ("typed later", None));
+        nb.undo().unwrap();
+        assert_eq!(nb.cell("a").unwrap().source, "typed later");
+    }
+    // An inserted cell comes back from a redo with its typed text.
+    let mut nb = three();
+    let insert = CellOp::Insert { index: 0, id: Some("n".into()), kind: CellKind::Code, source: String::new() };
+    nb.apply(vec![insert], Origin::Human).unwrap();
+    nb.apply(vec![CellOp::Source { id: "n".into(), source: "typed".into() }], Origin::Human).unwrap();
+    nb.undo().unwrap();
+    nb.redo().unwrap();
+    assert_eq!(nb.cell("n").unwrap().source, "typed");
+}
+
+#[test]
 fn staleness() {
     let mut nb = three();
     nb.run_started("a", "a = 0");

@@ -6,6 +6,7 @@
 //! a row of `...` in place of the others and the real shape under the table.
 
 use std::cmp::Ordering;
+use std::rc::Rc;
 
 use crate::html::{self, Token};
 use crate::json::{self, Json, Style};
@@ -18,6 +19,9 @@ pub const MAX_COLUMNS: usize = 500;
 pub const MAX_CELLS: usize = 400_000;
 /// The most characters of one cell.
 pub const MAX_CELL: usize = 4_000;
+/// The most text in all cells together. A span repeats its text in each cell that it covers, so a
+/// small output can become a very large table.
+pub const MAX_TEXT: usize = 2 * MAX_BYTES;
 /// The most text that can stand beside the table in an output that is still one table.
 const MAX_ASIDE: usize = 200;
 
@@ -423,19 +427,20 @@ fn push_text(cell: &mut String, text: &str) {
 }
 
 /// The rows of one section as a full grid: each cell of a span holds the text of the span.
-fn expand(rows: Vec<Vec<Cell>>, cut: &mut bool) -> Vec<Vec<(String, bool)>> {
+/// `held` counts the text of every section against [`MAX_TEXT`].
+fn expand(rows: Vec<Vec<Cell>>, held: &mut usize, cut: &mut bool) -> Vec<Vec<(String, bool)>> {
     // By column: how many more rows the cell above covers, its text, and whether it is a header.
-    let mut above: Vec<Option<(usize, String, bool)>> = Vec::new();
+    let mut above: Vec<Option<(usize, Rc<str>, bool)>> = Vec::new();
     let mut out = Vec::new();
     let mut total = 0usize;
     for row in rows {
         let mut line: Vec<(String, bool)> = Vec::new();
         let take_above = |line: &mut Vec<(String, bool)>, above: &mut Vec<_>| {
             while let Some(slot) = above.get_mut(line.len()) {
-                let Some((left, text, header)): &mut Option<(usize, String, bool)> = slot else {
+                let Some((left, text, header)): &mut Option<(usize, Rc<str>, bool)> = slot else {
                     break;
                 };
-                line.push((text.clone(), *header));
+                line.push((text.to_string(), *header));
                 *left -= 1;
                 if *left == 0 {
                     *slot = None;
@@ -444,7 +449,7 @@ fn expand(rows: Vec<Vec<Cell>>, cut: &mut bool) -> Vec<Vec<(String, bool)>> {
         };
         for cell in row {
             take_above(&mut line, &mut above);
-            let text = cell.text.trim().to_string();
+            let text: Rc<str> = cell.text.trim().into();
             for _ in 0..cell.colspan {
                 if line.len() >= MAX_COLUMNS {
                     *cut = true;
@@ -456,13 +461,14 @@ fn expand(rows: Vec<Vec<Cell>>, cut: &mut bool) -> Vec<Vec<(String, bool)>> {
                     }
                     above[line.len()] = Some((cell.rowspan - 1, text.clone(), cell.header));
                 }
-                line.push((text.clone(), cell.header));
+                line.push((text.to_string(), cell.header));
             }
         }
         take_above(&mut line, &mut above);
         total += line.len();
+        *held += line.iter().map(|(text, _)| text.len()).sum::<usize>();
         out.push(line);
-        if total > MAX_CELLS {
+        if total > MAX_CELLS || *held > MAX_TEXT {
             *cut = true;
             break;
         }
@@ -485,9 +491,9 @@ fn assemble(rows: Vec<(Section, Vec<Cell>)>) -> Option<Table> {
             body.push(row);
         }
     }
-    let mut cut = false;
-    let head = expand(head, &mut cut);
-    let body = expand(body, &mut cut);
+    let (mut held, mut cut) = (0, false);
+    let head = expand(head, &mut held, &mut cut);
+    let body = expand(body, &mut held, &mut cut);
     let width = head.iter().chain(&body).map(Vec::len).max()?;
     if width == 0 || (body.is_empty() && head.is_empty()) {
         return None;
@@ -816,6 +822,28 @@ mod tests {
         let t = from_html(&format!("<table>{}</table>", row.repeat(10_000))).unwrap();
         assert!(t.cut && t.partial());
         assert!(t.rows.len() * 100 <= MAX_CELLS + 200);
+    }
+
+    #[test]
+    fn a_span_does_not_multiply_its_text_without_a_limit() {
+        let long = "x".repeat(MAX_CELL);
+        // Fewer cells and columns than the other limits allow: only the text is too much.
+        let rows = "<tr><td></td></tr>".repeat(200);
+        for (open, close) in [("", ""), ("<thead>", "</thead>")] {
+            let html = format!(
+                "<table>{open}<tr><td rowspan=20000 colspan=400>{long}</td></tr>{rows}{close}\
+                 <tr><td>1</td></tr></table>"
+            );
+            let t = from_html(&html).unwrap();
+            assert!(t.cut);
+            let names = t.columns.iter().map(|c| c.name.len()).sum::<usize>();
+            let cells = t.rows.iter().flat_map(|r| &r.cells).map(String::len);
+            assert!(names + cells.sum::<usize>() <= MAX_TEXT + MAX_COLUMNS * MAX_CELL);
+        }
+        // An ordinary span keeps its text in each cell.
+        let t =
+            from_html("<table><tr><td rowspan=2>a</td><td>1</td></tr><tr><td>2</td></tr></table>");
+        assert_eq!(cells(&t.unwrap(), 1), ["a", "2"]);
     }
 
     #[test]

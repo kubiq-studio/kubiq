@@ -4107,6 +4107,16 @@ impl Coordinator {
                     self.publishes
                         .follow_edit(project_id, &root, &rel_path, to.as_deref(), op);
                 }
+                // An open notebook keeps its unsaved edits and its kernel under the new path.
+                if op == kubiq_proto::files::PathOp::Move
+                    && let Some(to) = &to
+                {
+                    self.notebooks.submit(crate::notebook::Job::Moved {
+                        project_id,
+                        from: rel_path.clone(),
+                        to: to.clone(),
+                    });
+                }
                 let request = files::Request::Edit {
                     rel_path: rel_path.clone(),
                     to,
@@ -9899,12 +9909,9 @@ impl Coordinator {
         };
         if server == crate::mcp::catalogue::KUBIQ_NOTEBOOK
             && let Ok(run) = run.parse()
-            && let Some(record) = self.projects.record(project_id)
         {
             self.notebooks.submit(crate::notebook::Job::Decide {
                 project_id,
-                root: PathBuf::from(&record.path),
-                path: doc.clone(),
                 run,
                 allow,
                 session,

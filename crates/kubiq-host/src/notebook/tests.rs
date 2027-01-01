@@ -716,3 +716,220 @@ fn a_status_before_the_kernel_is_ready_does_not_end_the_start() {
     assert_eq!(rig.doc().state, KernelState::Starting);
     assert!(rig.events().is_empty());
 }
+
+/// The ends of runs (as aborted) and the states of the kernel, in the order the windows get them.
+fn ends(events: &[NotebookEvent]) -> Vec<&'static str> {
+    let name = |e: &NotebookEvent| match e {
+        NotebookEvent::Done { status, .. } => {
+            assert_eq!(*status, RunStatus::Aborted);
+            Some("done")
+        }
+        NotebookEvent::Kernel { state, .. } => Some(match state {
+            KernelState::Off => "off",
+            KernelState::Starting => "starting",
+            KernelState::Dead { .. } => "dead",
+            _ => "runs",
+        }),
+        _ => None,
+    };
+    events.iter().filter_map(name).collect()
+}
+
+/// A kernel that cannot start.
+fn no_such_kernel() -> NotebookRequest {
+    let choice = KernelChoice::Interpreter("/no/such/python".into());
+    NotebookRequest::StartKernel { choice }
+}
+
+#[test]
+fn the_runs_of_a_kernel_that_goes_end_before_it() {
+    let mut rig = Rig::new();
+    let me = rig.open();
+    let key = rig.key.clone();
+    let two_runs = |rig: &mut Rig| {
+        rig.doc().state = KernelState::Idle;
+        rig.execute(&me);
+        rig.execute(&me);
+        assert_eq!(rig.runs(), 2);
+        rig.events();
+    };
+
+    two_runs(&mut rig);
+    rig.window(&me, NotebookRequest::Shutdown).unwrap();
+    assert_eq!(ends(&rig.events()), ["done", "done", "off"]);
+
+    rig.kernel(1);
+    two_runs(&mut rig);
+    rig.worker.gens.insert(1, key.clone());
+    let (code, tail) = (Some(1), String::new());
+    let exited = KernelEvent::Exited { code, tail };
+    rig.worker.kernel_event((1, exited));
+    assert_eq!(ends(&rig.events()), ["done", "done", "dead"]);
+
+    rig.kernel(1);
+    two_runs(&mut rig);
+    rig.window(&me, NotebookRequest::Restart { run_all: false })
+        .unwrap();
+    assert_eq!(ends(&rig.events()), ["done", "done", "starting"]);
+
+    // A run that waits for a start that fails.
+    rig.kernel(1);
+    rig.window(&me, no_such_kernel()).unwrap();
+    rig.execute(&me);
+    rig.events();
+    let generation = rig.doc().generation;
+    rig.worker.internal(Internal::Started {
+        key,
+        generation,
+        label: String::new(),
+        candidates: Vec::new(),
+        result: Err("no".into()),
+    });
+    assert_eq!(ends(&rig.events()), ["done", "dead"]);
+    assert_eq!(rig.runs(), 0);
+}
+
+#[test]
+fn another_kernel_ends_the_current_run_and_takes_the_queue() {
+    let mut rig = Rig::new();
+    let me = rig.open();
+    rig.execute(&me);
+    rig.execute(&me);
+    rig.events();
+    rig.window(&me, no_such_kernel()).unwrap();
+    assert_eq!(ends(&rig.events()), ["done", "starting"]);
+    assert!(rig.doc().current.is_none());
+    let generation = rig.doc().generation;
+    let spec = kubiq_notebook::env::synthesize("p", "l");
+    rig.worker.internal(Internal::Started {
+        key: rig.key.clone(),
+        generation,
+        label: "l".into(),
+        candidates: Vec::new(),
+        result: Ok((Kernel::silent(), Target::Local(spec))),
+    });
+    assert!(rig.doc().current.is_some(), "the next run is in the kernel");
+    assert_eq!(rig.runs(), 1);
+}
+
+#[test]
+fn an_approval_for_the_session_ends_with_the_kernel() {
+    let mut rig = Rig::new();
+    let me = rig.open();
+    let agent = AgentId::generate().to_string();
+    let ask = |rig: &mut Rig| {
+        let (path, cells) = ("a.ipynb".to_string(), vec![rig.cell.clone()]);
+        let root = rig.root.path().to_path_buf();
+        let call = AgentCall::Run { path, cells };
+        rig.worker.agent(rig.project, &root, &agent, call).unwrap();
+    };
+    let approve = |rig: &mut Rig| {
+        ask(rig);
+        let run = rig.doc().pending[0].run;
+        rig.worker.job(Job::Decide {
+            project_id: rig.project,
+            run,
+            allow: true,
+            session: true,
+        });
+        assert!(rig.doc().pending.is_empty());
+        ask(rig);
+        assert!(rig.doc().pending.is_empty(), "the session is allowed");
+    };
+    approve(&mut rig);
+    rig.window(&me, NotebookRequest::Shutdown).unwrap();
+    ask(&mut rig);
+    assert_eq!(rig.doc().pending.len(), 1, "asked after a shutdown");
+    rig.doc().pending.clear();
+
+    rig.kernel(1);
+    approve(&mut rig);
+    rig.window(&me, no_such_kernel()).unwrap();
+    ask(&mut rig);
+    assert_eq!(rig.doc().pending.len(), 1, "asked for another kernel");
+    rig.doc().pending.clear();
+
+    // An approval with no kernel is for the kernel that it starts.
+    rig.window(&me, NotebookRequest::Shutdown).unwrap();
+    approve(&mut rig);
+    assert_eq!(rig.doc().state, KernelState::Starting);
+}
+
+#[test]
+fn an_approval_of_an_old_source_states_what_changed() {
+    let mut rig = Rig::new();
+    let agent = AgentId::generate().to_string();
+    let (path, cells) = ("a.ipynb".to_string(), vec![rig.cell.clone()]);
+    let root = rig.root.path().to_path_buf();
+    let call = AgentCall::Run { path, cells };
+    rig.worker.agent(rig.project, &root, &agent, call).unwrap();
+    rig.write("print(2)");
+    rig.events();
+    let (key, run) = (rig.key.clone(), rig.doc().pending[0].run);
+    rig.worker.decide(&key, run, true, false);
+    let error = format!(
+        "Not run: {} changed after the request. The request stays open.",
+        rig.cell
+    );
+    assert_eq!(rig.events(), [NotebookEvent::Failed { error }]);
+    assert_eq!(rig.doc().pending.len(), 1);
+}
+
+#[test]
+fn a_notebook_that_moves_keeps_its_unsaved_edits_and_its_kernel() {
+    let mut rig = Rig::new();
+    let me = rig.open();
+    rig.save(&me, false).unwrap();
+    rig.worker.set_policy(&rig.key.clone(), RunPolicy::Deny);
+    rig.write("not saved");
+    rig.worker.gens.insert(1, rig.key.clone());
+    let (project, root) = (rig.project, rig.root.path().to_path_buf());
+    let moved = |rig: &mut Rig, from: &str, to: &str| {
+        rig.worker.job(Job::Moved {
+            project_id: project,
+            from: from.into(),
+            to: to.into(),
+        });
+    };
+
+    // A move that did not happen: the other path is another notebook.
+    moved(&mut rig, "a.ipynb", "other.ipynb");
+    std::fs::copy(root.join("a.ipynb"), root.join("other.ipynb")).unwrap();
+    let other = rig.worker.open(project, &root, "other.ipynb").unwrap();
+    assert!(!rig.worker.docs[&other].nb.dirty());
+    assert!(rig.doc().nb.dirty());
+
+    // A rename, and then a move of its folder before a window opens it.
+    std::fs::create_dir(root.join("one")).unwrap();
+    moved(&mut rig, "a.ipynb", "one/b.ipynb");
+    std::fs::rename(root.join("a.ipynb"), root.join("one/b.ipynb")).unwrap();
+    moved(&mut rig, "one", "two");
+    std::fs::rename(root.join("one"), root.join("two")).unwrap();
+    rig.key = rig.worker.open(project, &root, "two/b.ipynb").unwrap();
+    let cell = rig.cell.clone();
+    let doc = rig.doc();
+    assert_eq!(doc.nb.cell(&cell).unwrap().source, "not saved");
+    assert!(doc.kernel.is_some() && doc.nb.dirty());
+    assert_eq!(rig.worker.docs.len(), 2);
+    assert_eq!(rig.worker.gens[&1], rig.key);
+    assert_eq!(rig.worker.policy(&rig.key.clone()), RunPolicy::Deny);
+    rig.save(&me, false).unwrap();
+    let text = std::fs::read_to_string(root.join("two/b.ipynb")).unwrap();
+    assert!(text.contains("not saved") && !root.join("a.ipynb").exists());
+
+    // With a conflict too: the edits stay, and so does the conflict.
+    rig.write("mine");
+    std::fs::write(
+        root.join("two/b.ipynb"),
+        text.replace("not saved", "theirs"),
+    )
+    .unwrap();
+    rig.worker.check_disk();
+    moved(&mut rig, "two/b.ipynb", "c.ipynb");
+    std::fs::rename(root.join("two/b.ipynb"), root.join("c.ipynb")).unwrap();
+    rig.key = rig.worker.open(project, &root, "c.ipynb").unwrap();
+    assert_eq!(rig.doc().nb.cell(&cell).unwrap().source, "mine");
+    rig.events();
+    rig.save(&me, false).unwrap();
+    assert_eq!(conflicts(&rig.events()), 1);
+}

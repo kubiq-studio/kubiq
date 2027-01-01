@@ -12,6 +12,21 @@ use crate::json::{self, Json, Style};
 pub const MIME: &str = "application/vnd.plotly.v1+json";
 /// The largest figure that is read.
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
+/// Trace types that are counted by name. The others are counted as `other`.
+const MAX_KINDS: usize = 50;
+/// Calls of `newPlot` that are read in one page. Each can read the page to its end.
+const MAX_CALLS: usize = 16;
+/// The trace types on a map.
+const MAPS: [&str; 8] = [
+    "choropleth",
+    "scattergeo",
+    "scattermap",
+    "densitymap",
+    "choroplethmap",
+    "scattermapbox",
+    "densitymapbox",
+    "choroplethmapbox",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Figure {
@@ -59,19 +74,9 @@ impl Figure {
 
     /// Whether a trace is on a map. Its outlines and tiles are on the internet.
     pub fn on_a_map(&self) -> bool {
-        self.traces.iter().any(|(kind, _)| {
-            matches!(
-                kind.as_str(),
-                "choropleth"
-                    | "scattergeo"
-                    | "scattermap"
-                    | "densitymap"
-                    | "choroplethmap"
-                    | "scattermapbox"
-                    | "densitymapbox"
-                    | "choroplethmapbox"
-            )
-        })
+        self.traces
+            .iter()
+            .any(|(kind, _)| MAPS.contains(&kind.as_str()))
     }
 }
 
@@ -86,19 +91,24 @@ pub fn from_json(text: &str) -> Option<Figure> {
 }
 
 /// The figure of a page that `fig.to_html()` or `fig.show()` wrote. `None` for a page that draws
-/// no chart or several.
+/// no chart or several, or that calls `newPlot` more than [`MAX_CALLS`] times.
 pub fn from_html(source: &str) -> Option<Figure> {
     // The page can hold the whole library. Its own limit is higher for that reason.
     if source.len() > 2 * MAX_BYTES || !source.contains("Plotly.newPlot") {
         return None;
     }
     let mut found = None;
+    let mut calls = 0;
     for token in html::tokens(source) {
         let Token::Raw("script", script) = token else {
             continue;
         };
         // The library names `newPlot` too, but never as a call on `Plotly` with a figure.
         for (at, call) in script.match_indices("Plotly.newPlot(") {
+            calls += 1;
+            if calls > MAX_CALLS {
+                return None;
+            }
             let rest = &script[at + call.len()..];
             let Some((_, rest)) = argument(rest) else {
                 continue;
@@ -165,9 +175,16 @@ fn figure(data: Json, layout: Option<Json>, frames: Option<Json>) -> Option<Figu
             .get("type")
             .and_then(Json::as_str)
             .unwrap_or("scatter");
-        match traces.iter_mut().find(|(known, _)| known == kind) {
-            Some((_, count)) => *count += 1,
-            None => traces.push((kind.chars().take(40).collect(), 1)),
+        let mut kind: String = kind.chars().take(40).collect();
+        let mut at = traces.iter().position(|(known, _)| *known == kind);
+        // A map keeps its name: what it loads depends on it.
+        if at.is_none() && traces.len() >= MAX_KINDS && !MAPS.contains(&kind.as_str()) {
+            kind = "other".into();
+            at = traces.iter().position(|(known, _)| *known == kind);
+        }
+        match at {
+            Some(at) => traces[at].1 += 1,
+            None => traces.push((kind, 1)),
         }
     }
     let layout = layout.filter(|layout| matches!(layout, Json::Obj(_)));
@@ -277,6 +294,35 @@ mod tests {
             from_json(&format!("{{\"data\":{}", "[".repeat(100_000))),
             None
         );
+    }
+
+    #[test]
+    fn trace_types_are_counted_up_to_a_limit() {
+        let long = "k".repeat(100);
+        let mut kinds: Vec<String> = vec![format!("{long}1"), format!("{long}2")];
+        kinds.extend((0..2_000).map(|n| format!("t{n}")));
+        kinds.push("scattergeo".into());
+        let data: Vec<String> = kinds
+            .iter()
+            .map(|k| format!(r#"{{"type":"{k}"}}"#))
+            .collect();
+        let f = from_json(&format!(r#"{{"data":[{}]}}"#, data.join(","))).unwrap();
+        assert_eq!(f.traces[0], ("k".repeat(40), 2), "the cut names are one");
+        assert_eq!(f.traces.len(), MAX_KINDS + 2);
+        assert_eq!(f.traces[MAX_KINDS], ("other".to_string(), 1_951));
+        assert_eq!(f.count(), kinds.len());
+        assert!(f.on_a_map(), "a map is seen after the limit too");
+    }
+
+    #[test]
+    fn a_page_of_calls_is_read_up_to_a_limit() {
+        let one = "Plotly.newPlot(\"i\", [], {});";
+        let open = "Plotly.newPlot([";
+        let page = |n: usize| format!("<script>{}</script>", one.to_string() + &open.repeat(n));
+        assert!(from_html(&page(MAX_CALLS - 1)).is_some());
+        assert_eq!(from_html(&page(MAX_CALLS)), None);
+        // Across scripts too.
+        assert_eq!(from_html(&page(MAX_CALLS / 2).repeat(2)), None);
     }
 
     #[test]

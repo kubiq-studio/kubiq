@@ -8,6 +8,10 @@
 //! **The token** is in the `Authorization` header only. No error, log line or file holds it, and
 //! an address that is refused is never repeated in the error.
 //!
+//! **A server with no token** checks each change for a request that another site made a browser
+//! send: a cookie and a header must hold the same value. Kubiq is no browser and sends a random
+//! value in both ([`Api::call`]). A server with a token does not make this check.
+//!
 //! **The connection.** One thread owns the WebSocket ([`pump`]): it waits for data for [`POLL`] at
 //! most, then sends what waits. A wait that ends in the middle of a frame loses nothing, because
 //! the WebSocket and TLS keep what they have read. A connection that ends, or that stays silent for
@@ -156,6 +160,11 @@ impl Api {
         let mut request = self.agent.request(method, &self.at(path));
         if let Some(header) = self.header() {
             request = request.set("Authorization", &header);
+        } else {
+            let value = hex(&super::kernel::random_bytes(16));
+            request = request
+                .set("Cookie", &format!("_xsrf={value}"))
+                .set("X-XSRFToken", &value);
         }
         let answer = match body {
             Some(body) => request.send_json(body),
@@ -166,7 +175,7 @@ impl Api {
             Err(ureq::Error::Transport(error)) => return Err(plain(error.kind())),
         };
         if !(200..300).contains(&response.status()) {
-            return Err(status(response.status()));
+            return Err(status(response.status(), self.token.is_some()));
         }
         let mut text = String::new();
         response
@@ -207,10 +216,16 @@ impl Api {
     }
 }
 
-fn status(code: u16) -> String {
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What an answer that is no success means. `token`: the request had one.
+fn status(code: u16, token: bool) -> String {
     match code {
         300..=399 => format!("the server redirects to another address ({code})"),
-        401 | 403 => format!("the server refused the token ({code})"),
+        401 | 403 if token => format!("the server refused the token ({code})"),
+        401 | 403 => format!("the server requires a token ({code}). Enter the token of the server"),
         _ => format!("the server answered {code}"),
     }
 }
@@ -303,6 +318,7 @@ fn ready<T>(until: Instant, mut step: impl FnMut() -> io::Result<T>) -> Result<T
 fn upgrade(stream: &mut dyn Duplex, url: &Url, token: Option<String>) -> Result<(), String> {
     let until = Instant::now() + HANDSHAKE;
     let key = generate_key();
+    let has_token = token.is_some();
     let host = &url[url::Position::BeforeHost..url::Position::AfterPort];
     let target = &url[url::Position::BeforePath..url::Position::AfterQuery];
     let token = token.map_or(String::new(), |t| format!("Authorization: {t}\r\n"));
@@ -330,7 +346,7 @@ fn upgrade(stream: &mut dyn Duplex, url: &Url, token: Option<String>) -> Result<
     let code = lines.next().and_then(|line| line.split(' ').nth(1));
     match code.and_then(|code| code.parse::<u16>().ok()) {
         Some(101) => {}
-        Some(code) => return Err(status(code)),
+        Some(code) => return Err(status(code, has_token)),
         None => return Err("the answer is not HTTP".into()),
     }
     let accepted = lines.filter_map(|line| line.split_once(':')).any(|(k, v)| {
@@ -600,10 +616,7 @@ pub fn start(
         api: api.clone(),
         id: id.to_string(),
     });
-    let session: String = super::kernel::random_bytes(16)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let session = hex(&super::kernel::random_bytes(16));
     let mut socket = open(&api, id, &session).map_err(failed)?;
     let (out, waiting) = flume::unbounded();
     let mut kernel = Kernel::on_server(
@@ -727,6 +740,23 @@ mod tests {
         let head = heads.recv().unwrap();
         assert!(head.starts_with("GET /api/kernelspecs HTTP/1.1"), "{head}");
         assert!(head.contains("Authorization: token S3CRET\r\n"), "{head}");
+        assert!(!head.to_lowercase().contains("xsrf"), "{head}");
+    }
+
+    #[test]
+    fn without_a_token_a_request_passes_the_browser_check_and_a_refusal_names_the_action() {
+        let (url, heads) = serve(vec![answer("403 Forbidden", "", "")]);
+        let api = Api::new(&url, None).unwrap();
+        let error = api.call("POST", "api/kernels", None).unwrap_err();
+        assert!(error.contains("Enter the token of the server"), "{error}");
+        let head = heads.recv().unwrap();
+        let after = |name: &str| {
+            let (_, rest) = head.split_once(name).unwrap_or_else(|| panic!("{head}"));
+            rest.lines().next().unwrap().to_string()
+        };
+        assert_eq!(after("Cookie: _xsrf="), after("X-XSRFToken: "));
+        assert_eq!(after("X-XSRFToken: ").len(), 32);
+        assert!(!head.contains("Authorization"), "{head}");
     }
 
     #[test]

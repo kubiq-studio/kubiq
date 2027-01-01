@@ -405,7 +405,7 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
 }
 
 impl Server {
-    fn start(python: &str) -> Server {
+    fn start(python: &str, token: &str) -> Server {
         let dir = tempfile::tempdir().unwrap();
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = free.local_addr().unwrap().port();
@@ -415,7 +415,7 @@ impl Server {
             .args(["--ServerApp.ip=127.0.0.1", "--ServerApp.base_url=/lab/"])
             .args([
                 format!("--ServerApp.port={port}"),
-                format!("--IdentityProvider.token={TOKEN}"),
+                format!("--IdentityProvider.token={token}"),
                 format!("--ServerApp.root_dir={}", dir.path().display()),
             ])
             .current_dir(dir.path())
@@ -473,12 +473,41 @@ impl Drop for Server {
     }
 }
 
+/// Such a server refuses a start, an interrupt and a delete without the values of its XSRF check.
+#[test]
+#[ignore = "needs KUBIQ_TEST_PYTHON with jupyter-server and ipykernel"]
+fn a_notebook_runs_on_a_jupyter_server_without_a_token() {
+    let _alone = alone();
+    let python = python().expect("KUBIQ_TEST_PYTHON names a Python with jupyter-server");
+    let server = Server::start(&python, "");
+    let mut window = Window::open();
+    window.ask(NotebookRequest::ListServer {
+        url: server.url.clone(),
+        token: None,
+    });
+    let (url, name) = window.wait("list", |e| match e {
+        NotebookEvent::ServerKernels { url, kernels } => {
+            Some((url.clone(), kernels[0].name.clone()))
+        }
+        _ => None,
+    });
+    window.start(KernelChoice::Server { url, name });
+    assert_eq!(server.kernels().len(), 1);
+    window.exercise();
+    window.ask(NotebookRequest::Shutdown);
+    let until = Instant::now() + Duration::from_secs(20);
+    while !server.kernels().is_empty() {
+        assert!(Instant::now() < until, "the kernel is deleted");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
 #[test]
 #[ignore = "needs KUBIQ_TEST_PYTHON with jupyter-server, ipykernel, ipywidgets and tqdm"]
 fn a_notebook_runs_on_a_jupyter_server_with_a_token() {
     let _alone = alone();
     let python = python().expect("KUBIQ_TEST_PYTHON names a Python with jupyter-server");
-    let server = Server::start(&python);
+    let server = Server::start(&python, TOKEN);
     server.call("POST");
     let theirs = server.kernels();
     assert_eq!(theirs.len(), 1, "a kernel of somebody else");
@@ -495,7 +524,11 @@ fn a_notebook_runs_on_a_jupyter_server_with_a_token() {
             NotebookEvent::ServerKernels { .. } => panic!("listed without the token"),
             _ => None,
         });
-        assert!(error.contains("refused the token (403)"), "{error}");
+        let want = match wrong {
+            Some(_) => "refused the token (403)",
+            None => "requires a token (403)",
+        };
+        assert!(error.contains(want), "{error}");
         assert!(!error.contains("wrong"), "{error}");
     }
     let listed = |e: &NotebookEvent| match e {
