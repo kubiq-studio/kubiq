@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chart — Kubiq</title>
+<style>
+  /* The colours are the variables of the `Open` frame. Before it, the page has the system's. */
+  :root { color-scheme: light dark; }
+  :root[data-mode="dark"] { color-scheme: dark; }
+  :root[data-mode="light"] { color-scheme: light; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex; flex-direction: column; overflow: hidden;
+    background: var(--color-background-primary, Canvas);
+    color: var(--color-text-primary, CanvasText);
+    font: 13px/1.5 system-ui, sans-serif;
+  }
+  #notice {
+    flex: none; margin: 0; padding: 0.5rem 0.75rem;
+    border-left: 2px solid var(--color-border-warning, currentColor);
+    color: var(--color-text-secondary, CanvasText);
+  }
+  #notice[hidden], #failure[hidden] { display: none; }
+  #chart { flex: 1; min-height: 0; min-width: 0; }
+  #failure { margin: 0; padding: 2rem; white-space: pre-wrap; }
+  /* A link in a title or a label is text here. */
+  #chart a, #chart a * { cursor: default !important; }
+</style>
+</head>
+<body>
+  <p id="notice" hidden></p>
+  <div id="chart"></div>
+  <pre id="failure" hidden></pre>
+  <script src="bridge.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
