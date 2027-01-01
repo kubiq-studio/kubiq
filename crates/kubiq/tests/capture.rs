@@ -73,6 +73,10 @@ mod spaces_shots;
 #[path = "capture/scrollbars.rs"]
 mod scrollbar_shots;
 
+// The notebook viewer beside a small runbook.
+#[path = "capture/notebook.rs"]
+mod notebook_shots;
+
 /// The Outline panel, and the link under a held `secondary`.
 #[path = "capture/outline.rs"]
 mod outline_shots;
