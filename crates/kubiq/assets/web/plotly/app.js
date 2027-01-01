@@ -102,17 +102,18 @@
     if (!figure) return;
     // plotly.js writes in what it gets, and the next change of colours starts from the original.
     var copy = JSON.parse(JSON.stringify(figure));
-    var frames = Array.isArray(copy.frames) ? copy.frames : [];
     failure.hidden = true;
     chart.hidden = false;
     Promise.resolve()
       .then(function () {
-        return window.Plotly.react(chart, copy.data || [], dress(copy.layout), CONFIG);
-      })
-      .then(function () {
-        if (!frames.length || chart.dataset.frames) return null;
-        chart.dataset.frames = "1";
-        return window.Plotly.addFrames(chart, frames);
+        // The frames go with the figure: a list, also an empty one, takes the place of the
+        // frames that the chart has. `addFrames` keeps the old ones.
+        return window.Plotly.react(chart, {
+          data: copy.data || [],
+          layout: dress(copy.layout),
+          config: CONFIG,
+          frames: Array.isArray(copy.frames) ? copy.frames : []
+        });
       })
       .catch(function (error) {
         // A map has no outlines here, and the notice over the chart says so already.

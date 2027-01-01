@@ -385,9 +385,7 @@ impl WorkbenchPanel {
                         (Some(file), Some(explorer)) => editor::git_colour(file, explorer),
                         _ => theme::text_muted(),
                     },
-                    dot_colour: file
-                        .filter(|file| did_save_or_dirty(file))
-                        .map(editor::dirty_colour),
+                    dot_colour: file.and_then(|file| save_dot(file, app.item_unsaved(item, cx))),
                     tooltip: mark
                         .map(|branch| SharedString::from(format!("{name} in \u{2387} {branch}"))),
                     pinned: file.is_some_and(|file| file.pinned),
@@ -403,7 +401,7 @@ impl WorkbenchPanel {
                             title_colour: explorer
                                 .map(|explorer| editor::git_colour(file, explorer))
                                 .unwrap_or_else(theme::text_muted),
-                            dot_colour: did_save_or_dirty(file).then(|| editor::dirty_colour(file)),
+                            dot_colour: save_dot(file, app.item_unsaved(item, cx)),
                             dot_pulse: false,
                             dot_status: None,
                             temporary: file.temporary,
@@ -445,7 +443,7 @@ impl WorkbenchPanel {
                 Some(doc) => TabInfo {
                     label: editor::label(doc),
                     title_colour: theme::text_muted(),
-                    dot_colour: did_save_or_dirty(doc).then(|| editor::dirty_colour(doc)),
+                    dot_colour: save_dot(doc, doc.dirty()),
                     tooltip: Some(SharedString::from(doc.path.clone())),
                     pinned: doc.pinned,
                     ..TabInfo::default()
@@ -550,9 +548,10 @@ fn truncate_tab_title(title: &str) -> (SharedString, Option<SharedString>) {
 }
 
 /// The dirty/save indicator appears only while the file has something to say — a dot on a
-/// clean, idle tab would be furniture, not information.
-fn did_save_or_dirty(file: &crate::state::OpenFile) -> bool {
-    file.dirty()
+/// clean, idle tab would be furniture, not information. `unsaved` is the tab's answer and not the
+/// buffer's: the edits of a notebook are in the host's document.
+fn save_dot(file: &crate::state::OpenFile, unsaved: bool) -> Option<gpui::Rgba> {
+    let shown = unsaved
         || matches!(
             (&file.save, &file.body),
             (
@@ -562,7 +561,8 @@ fn did_save_or_dirty(file: &crate::state::OpenFile) -> bool {
                 _,
                 crate::state::FileBody::Failed(_) | crate::state::FileBody::Loading
             )
-        )
+        );
+    shown.then(|| editor::dirty_colour(file, unsaved))
 }
 
 /// What the centre's tab is called. It follows the rail mode, because the centre is what the rail

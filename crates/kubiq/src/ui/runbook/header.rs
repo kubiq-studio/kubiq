@@ -589,13 +589,14 @@ pub(super) fn gate_control(
         (
             "Agent runs: read-only cells auto",
             "gate: readonly-auto. An agent's request runs at once only for ready readonly cells a \
-             person accepted, with no confirm= and no production value. Every other request asks. \
+             person accepted, with no confirm= and no production value. Every other request requires \
+             permission. \
              A click switches the gate: line in the buffer; it applies when the tab is saved.",
         )
     } else {
         (
             "Agent runs: ask every time",
-            "gate: every-cell. Every run an agent asks for waits for a person. A click lets \
+            "gate: every-cell. Each agent run requires permission. A click lets \
              accepted readonly cells run at once: it switches the gate: line in the buffer, and \
              applies when the tab is saved.",
         )

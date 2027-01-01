@@ -484,7 +484,7 @@ fn policy_words(policy: RunPolicy) -> (&'static str, &'static str, IconName) {
     match policy {
         RunPolicy::Ask => (
             "ask every time",
-            "Every run an agent asks for waits for a person.",
+            "Each agent run requires permission.",
             IconName::Bot,
         ),
         RunPolicy::Allow => ("allow", "An agent's run starts at once.", IconName::Play),
@@ -657,6 +657,7 @@ enum Pick {
     },
     Detect,
     Form,
+    Shutdown,
 }
 
 fn group_words(group: &Group) -> &'static str {
@@ -668,7 +669,7 @@ fn group_words(group: &Group) -> &'static str {
 }
 
 /// The open kernel list: the candidates under their group, the kernels of the server listed last,
-/// and *Jupyter Server…*.
+/// *Jupyter Server…*, and *Shut down the kernel* while there is one.
 pub(super) fn picker(key: &Key, cx: &mut Context<AppState>) -> Option<AnyElement> {
     let at = view(cx, key).picker?;
     let tab = notebooks(cx).tabs.get(key)?;
@@ -726,6 +727,14 @@ pub(super) fn picker(key: &Key, cx: &mut Context<AppState>) -> Option<AnyElement
         kit::ContextItem::new("Jupyter Server\u{2026}").icon(IconName::Network),
         Some(Pick::Form),
     ));
+    if tab.has_kernel() {
+        rows.push((kit::ContextItem::separator(), None));
+        rows.push((
+            kit::ContextItem::new("Shut down the kernel")
+                .tooltip("Ends the kernel. Its variables are lost, and the outputs stay."),
+            Some(Pick::Shutdown),
+        ));
+    }
     let picks: Vec<Option<Pick>> = rows.iter().map(|(_, p)| p.clone()).collect();
     let items = rows.into_iter().map(|(i, _)| i).collect();
     let entity = cx.entity();
@@ -748,6 +757,14 @@ pub(super) fn picker(key: &Key, cx: &mut Context<AppState>) -> Option<AnyElement
                     Some(Pick::Detect) => this
                         .notebook_send(&k1, NotebookRequest::ResolveKernels { run_project: true }),
                     Some(Pick::Form) => open_server_form(&k1, window, cx),
+                    Some(Pick::Shutdown) => {
+                        let runs =
+                            |t: &mut Tab| !t.active.is_empty() || t.kernel == KernelState::Busy;
+                        match with_tab(cx, &k1, runs).unwrap_or_default() {
+                            true => view(cx, &k1).confirm = Some(Confirm::Shutdown),
+                            false => this.notebook_send(&k1, NotebookRequest::Shutdown),
+                        }
+                    }
                     None => {}
                 }
                 cx.notify();
@@ -942,6 +959,12 @@ pub(super) fn dialog(
             "Reload",
             true,
         ),
+        Confirm::Shutdown => (
+            "Shut down the kernel",
+            "A cell is running. Stop it and lose the variables of the kernel?".to_string(),
+            "Shut down",
+            true,
+        ),
         Confirm::Server { url, label, .. } => (
             "Use a Jupyter Server",
             format!(
@@ -964,11 +987,9 @@ pub(super) fn dialog(
             let v = view(cx, &k1);
             v.confirm = None;
             match &confirm {
-                Confirm::Reload => {
-                    // The open editor's text is one of the edits that go.
-                    v.edit = None;
-                    this.notebook_send(&k1, NotebookRequest::Reload);
-                }
+                // The open editor's text is one of the edits that go.
+                Confirm::Reload => this.notebook_discard(&k1, cx),
+                Confirm::Shutdown => this.notebook_send(&k1, NotebookRequest::Shutdown),
                 Confirm::Server { url, name, .. } => {
                     v.server = None;
                     let choice = KernelChoice::Server {

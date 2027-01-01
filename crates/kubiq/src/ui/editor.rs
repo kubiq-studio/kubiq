@@ -126,7 +126,7 @@ pub fn highlighter_language(language: FileLanguage) -> Language {
 ///
 /// Nothing reads version control, so this is the file's own state — whether it is still arriving,
 /// whether it is on its way to disk, whether that failed, and whether it holds an unsaved edit.
-pub fn dirty_colour(file: &OpenFile) -> Rgba {
+pub fn dirty_colour(file: &OpenFile, unsaved: bool) -> Rgba {
     match (&file.save, &file.body) {
         // A guest tab saves like any other now — `Message::WriteHostFile` rather than
         // `Message::WriteProjectFile` — so its dot reports the same states below.
@@ -134,7 +134,7 @@ pub fn dirty_colour(file: &OpenFile) -> Rgba {
         (SaveState::Saving(_), _) => theme::info(),
         (_, FileBody::Failed(_)) => theme::danger(),
         (_, FileBody::Loading) => theme::text_faint(),
-        _ if file.dirty() => theme::warning(),
+        _ if unsaved => theme::warning(),
         _ => theme::text_muted(),
     }
 }

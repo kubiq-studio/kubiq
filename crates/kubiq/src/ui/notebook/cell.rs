@@ -440,8 +440,7 @@ fn result(
     let open = view(cx, key).result_open(id, i);
     let tone = match facts.tone {
         body::Tone::Plain => theme::text_muted(),
-        body::Tone::Warning => theme::warning(),
-        body::Tone::Error => theme::danger(),
+        other => other.ink(),
     };
     let (k, c) = (key.clone(), id.clone());
     let at = format!("{id}-{i}");
@@ -487,15 +486,11 @@ fn result(
                 format!("Cell #{} \u{b7} output {}", n + 1, i + 1),
                 facts.facts.clone(),
                 text.trim_end_matches('\n').to_string(),
-                if facts.tone == body::Tone::Plain {
-                    theme::text()
-                } else {
-                    theme::danger()
-                },
+                facts.tone.ink(),
                 true,
                 Some(&marks),
             ),
-            _ => outputs::output_view(key, id, i, o, cx),
+            _ => outputs::output_view(key, id, i, o, facts, cell.rev, cx),
         });
     }
     block.into_any_element()

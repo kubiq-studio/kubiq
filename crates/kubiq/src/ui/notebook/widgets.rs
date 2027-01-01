@@ -16,7 +16,6 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use gpui_component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_component::{Icon, IconName, Sizable as _, Size};
-use kubiq_proto::notebook::Output;
 use serde_json::{Map, Value, json};
 
 use super::outputs;
@@ -184,8 +183,8 @@ fn one(key: &Key, place: &str, id: &str, row: bool, cx: &mut Context<AppState>) 
     let body = match control {
         Control::Button { label, tone } => {
             let (key, id) = (key.clone(), id.to_string());
-            let press = handler(&view, move |this, _, _| {
-                this.press_widget(&key, &id, json!({ "event": "click" }))
+            let press = handler(&view, move |this, _, cx| {
+                this.press_widget(&key, &id, json!({ "event": "click" }), cx)
             });
             let style = match tone {
                 Tone::Primary => ButtonStyle::Primary,
@@ -359,7 +358,10 @@ fn one(key: &Key, place: &str, id: &str, row: bool, cx: &mut Context<AppState>) 
         Control::Output => {
             let outputs = notebooks(cx).tabs.get(key);
             let outputs = outputs.and_then(|tab| tab.widgets.models.get(id));
-            let held: Vec<Output> = outputs.map(|m| m.outputs.clone()).unwrap_or_default();
+            let (held, rev) = outputs
+                .map(|m| (m.outputs.clone(), m.outputs_rev))
+                .unwrap_or_default();
+            let facts = outputs::facts_of(key, place, rev, &held, cx);
             div()
                 .flex_1()
                 .min_w(px(0.))
@@ -367,8 +369,9 @@ fn one(key: &Key, place: &str, id: &str, row: bool, cx: &mut Context<AppState>) 
                 .flex_col()
                 .gap_1()
                 .children(
-                    (held.iter().enumerate())
-                        .map(|(i, o)| outputs::output_view(key, place, i, o, cx)),
+                    (held.iter().zip(facts.iter()).enumerate()).map(|(i, (o, facts))| {
+                        outputs::output_view(key, place, i, o, facts, rev, cx)
+                    }),
                 )
                 .into_any_element()
         }
@@ -755,8 +758,8 @@ impl Field {
             InputEvent::PressEnter { .. } if self.entry != Entry::Area => {
                 self.commit(cx);
                 if !self.entry.is_number() {
-                    let _ = self.app.update(cx, |app, _| {
-                        app.press_widget(&self.key, &self.widget, json!({ "event": "submit" }))
+                    let _ = self.app.update(cx, |app, cx| {
+                        app.press_widget(&self.key, &self.widget, json!({ "event": "submit" }), cx)
                     });
                 }
             }

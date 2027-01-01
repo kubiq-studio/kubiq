@@ -89,8 +89,6 @@ impl Default for Ran {
 
 /// One notebook as this process mirrors it.
 pub struct Tab {
-    /// `Open` has been sent.
-    pub opened: bool,
     /// The snapshot has arrived.
     pub loaded: bool,
     pub rev: u64,
@@ -130,7 +128,6 @@ pub struct Tab {
 impl Default for Tab {
     fn default() -> Self {
         Tab {
-            opened: false,
             loaded: false,
             rev: 0,
             generation: 0,
@@ -191,6 +188,8 @@ pub struct ServerForm {
 pub enum Confirm {
     /// Drop the unsaved edits and take the file.
     Reload,
+    /// Shut the kernel down while a cell runs.
+    Shutdown,
     /// Run this notebook's code on a Jupyter Server.
     Server {
         url: String,
@@ -209,6 +208,9 @@ pub enum Menu {
 /// What one window has of a notebook.
 #[derive(Default)]
 pub struct View {
+    /// This window sent `Open`. The host counts a window as a view from then until the window
+    /// closes, so a tab that closes and opens again sends nothing.
+    pub opened: bool,
     /// The selected cell, by id: an edit above it does not move the selection.
     pub selected: Option<String>,
     /// Where the selected cell stood last, for the cell that takes its place.
@@ -390,6 +392,11 @@ impl Held {
 }
 
 impl Tab {
+    /// A kernel exists: it starts, waits or runs.
+    pub fn has_kernel(&self) -> bool {
+        !matches!(self.kernel, KernelState::Off | KernelState::Dead { .. })
+    }
+
     pub fn index_of(&self, id: &str) -> Option<usize> {
         self.cells.iter().position(|c| c.id == id)
     }
@@ -437,10 +444,15 @@ impl Tab {
                 auto_notify,
                 pending_notify,
             } => {
+                // Another window of this process can have asked for it, so the host's document is
+                // the one mirrored here, and text that is on its way to it stays. A lower number
+                // is a new document.
+                let same_document = self.loaded && at >= self.rev;
                 let old = self.by_id();
                 self.cells = cells
                     .into_iter()
                     .map(|view| match old.get(&view.id) {
+                        Some(held) if same_document => Rc::new(held.meet(view, rev)),
                         Some(held) => {
                             let same = held.view.source == view.source;
                             let mut next = Held::new(view, rev);
@@ -461,6 +473,12 @@ impl Tab {
                 self.bound = bound;
                 self.auto_notify = auto_notify;
                 self.pending_notify = pending_notify;
+                // The host sends what is live now after the snapshot.
+                self.widgets.clear();
+                self.active.clear();
+                self.questions.clear();
+                self.prompt = None;
+                self.runs.retain(|_, r| r.state != RunState::Waiting);
                 self.conflict = false;
                 self.loaded = true;
             }
@@ -809,6 +827,54 @@ mod tests {
         let mut tab = Tab::default();
         tab.apply(snapshot(cells.iter().map(|(i, s)| cell(i, s)).collect()));
         tab
+    }
+
+    /// A second window's `Open` brings a snapshot in the mirror that the first window draws: what
+    /// was live goes, for the host sends it again, and text on its way to the host stays.
+    #[test]
+    fn a_snapshot_clears_what_was_live_and_keeps_the_sent_text() {
+        let mut t = tab(&[("a", "1"), ("b", "2")]);
+        t.apply(changed(7, &["a", "b"], vec![cell("a", "1")]));
+        t.sent("a", "12".into());
+        let run = NotebookRunId::generate();
+        t.apply(NotebookEvent::Running {
+            run,
+            cell: "a".into(),
+            origin: Origin::Human,
+        });
+        t.apply(NotebookEvent::InputRequest {
+            run,
+            cell: "a".into(),
+            prompt: "?".into(),
+            password: false,
+        });
+        t.apply(NotebookEvent::RunRequested {
+            run: NotebookRunId::generate(),
+            agent: "ag".into(),
+            cells: vec![("b".into(), "2".into())],
+        });
+        t.apply(NotebookEvent::Widget {
+            widget: "w".into(),
+            change: kubiq_proto::notebook::WidgetChange::Open { state: "{}".into() },
+        });
+
+        let mut again = snapshot(vec![cell("a", "1"), cell("b", "2")]);
+        if let NotebookEvent::Snapshot { rev, .. } = &mut again {
+            *rev = 7;
+        }
+        t.apply(again);
+        assert!(t.active.is_empty() && t.questions.is_empty() && t.prompt.is_none());
+        assert!(t.widgets.models.is_empty());
+        assert_eq!(t.run_state(&t.cells[1]), RunState::Idle, "nothing waits");
+        assert_eq!(t.cell("a").unwrap().source, "12", "the sent text stays");
+        t.apply(changed(8, &["a", "b"], vec![cell("a", "12")]));
+        assert_eq!(t.cell("a").unwrap().foreign, 0, "its echo is no other edit");
+
+        // The host dropped the document and read the file again: its numbers start over.
+        t.apply(snapshot(vec![cell("a", "1")]));
+        assert_eq!(t.rev, 1);
+        t.apply(changed(2, &["a"], vec![cell("a", "9")]));
+        assert_eq!(t.cell("a").unwrap().source, "9");
     }
 
     /// The echo of an older text, and an output that carries it, never draw over newer typing.

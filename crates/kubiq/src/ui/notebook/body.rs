@@ -101,6 +101,17 @@ pub(super) enum Tone {
     Error,
 }
 
+impl Tone {
+    /// The colour of the output's text. Its edge has the same one.
+    pub(super) fn ink(self) -> gpui::Rgba {
+        match self {
+            Tone::Plain => theme::text(),
+            Tone::Warning => theme::warning(),
+            Tone::Error => theme::danger(),
+        }
+    }
+}
+
 /// Reads one output: the same text its view draws (`outputs::output_view`).
 pub(super) fn facts(output: &Output) -> Facts {
     let lines = |text: &str| match text.lines().count() {
@@ -413,6 +424,7 @@ mod tests {
             text: "a\nb\n".into(),
         });
         assert_eq!((f.label, f.facts.as_str()), ("stderr", "2 lines"));
+        assert_eq!(f.tone.ink(), theme::warning(), "the text is not an error's");
         let f = facts(&Output::Data {
             execute_result: true,
             execution_count: Some(1),

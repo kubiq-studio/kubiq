@@ -7,13 +7,14 @@
 
 use std::time::Duration;
 
-use gpui::{Context, Window};
-use kubiq_proto::ids::NotebookRunId;
+use gpui::{App, Context, Window};
+use kubiq_proto::ids::{NotebookRunId, ProjectId};
 use kubiq_proto::messages::Message;
 use kubiq_proto::notebook::{CellKind, CellOp, NotebookRequest};
 
 use super::AppState;
-use crate::state::notebook::{Key, View, needs_typed_text, notebooks};
+use crate::state::OpenFile;
+use crate::state::notebook::{Edit, Key, Notebooks, View, needs_typed_text, notebooks};
 
 /// How long after the last key a cell's text goes to the host.
 pub const TYPING_PAUSE: Duration = Duration::from_millis(300);
@@ -229,13 +230,44 @@ impl AppState {
         );
     }
 
-    /// The tab of a notebook closed in this window: its typed text goes to the host, and its
-    /// editor closes. The document and its kernel stay with the host.
-    pub fn notebook_closed(&mut self, key: &Key, cx: &mut Context<Self>) {
-        if !notebooks(cx).tabs.contains_key(key) {
-            return;
+    /// Whether the notebook has edits that are not in the file: what the host holds, and the text
+    /// of this window's open editor that is not sent yet. Only a window that opened the notebook
+    /// answers yes, because the same file as plain text is another buffer.
+    pub(crate) fn notebook_unsaved(&self, key: &Key, cx: &App) -> bool {
+        let Some(books) = cx.try_global::<Notebooks>() else {
+            return false;
+        };
+        let (Some(tab), Some(view)) = (
+            books.tabs.get(key),
+            books.views.get(&(key.clone(), self.this.entity_id())),
+        ) else {
+            return false;
+        };
+        let typed = |e: &Edit| e.input.read(cx).value().as_ref() != e.sent;
+        view.opened && (tab.dirty || view.edit.as_ref().is_some_and(typed))
+    }
+
+    /// Whether an open file has edits that a close would lose: its buffer's, or for a notebook
+    /// those of the host's document.
+    pub(crate) fn file_unsaved(&self, project: ProjectId, file: &OpenFile, cx: &App) -> bool {
+        file.dirty() || self.notebook_unsaved(&(project, file.path.clone()), cx)
+    }
+
+    /// Drop every unsaved edit of the notebook: the text in this window's editor, and the host's,
+    /// which takes the file again.
+    pub(crate) fn notebook_discard(&mut self, key: &Key, cx: &mut Context<Self>) {
+        let window = cx.entity_id();
+        if let Some(view) = notebooks(cx).views.get_mut(&(key.clone(), window)) {
+            view.edit = None;
         }
-        self.notebook_flush(key, cx);
+        self.notebook_send(key, NotebookRequest::Reload);
+        cx.notify();
+    }
+
+    /// The tab of a notebook closed in this window, with nothing unsaved ([`Self::file_unsaved`]
+    /// asked first). The host is not told of it: the document and its kernel stay until the window
+    /// closes, and a tab that opens again finds them.
+    pub fn notebook_closed(&mut self, key: &Key, cx: &mut Context<Self>) {
         let window = cx.entity_id();
         if let Some(view) = notebooks(cx).views.get_mut(&(key.clone(), window)) {
             view.edit = None;

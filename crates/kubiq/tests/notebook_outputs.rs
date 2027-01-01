@@ -12,6 +12,7 @@ use chrono::Utc;
 use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
 use gpui_component::Root;
 use kubiq::app::{AppState, BusHub};
+use kubiq::state::notebook::notebooks;
 use kubiq::state::notebook_charts::panel_key;
 use kubiq::state::{RailMode, WindowRegistry};
 use kubiq::web_export::bridge::{FromWeb, PLOTLY_APP};
@@ -223,6 +224,67 @@ fn a_table_sorts_and_filters_and_its_letters_are_not_commands(cx: &mut TestAppCo
     let heard = fx.requests();
     let edit = |r: &NotebookRequest| matches!(r, NotebookRequest::Edit { .. });
     assert!(!heard.iter().any(edit), "{heard:?}");
+}
+
+/// A large output is read once for each content. A frame compares the number of the content and
+/// does not look at the output, so a text put in behind that number is not seen.
+#[gpui::test]
+fn a_frame_does_not_read_an_output_again(cx: &mut TestAppContext) {
+    let mut fx = Fixture::open(cx, vec![vec![("text/html", TABLE)]]);
+    let first = fx.rows();
+    let key = (fx.project, PATH.to_string());
+    let other = TABLE.replace("kiwi", "melon");
+    let change = |fx: &mut Fixture, rev: u64| {
+        let (key, other) = (key.clone(), other.clone());
+        fx.cx.update(|_, cx| {
+            let tab = notebooks(cx).tabs.get_mut(&key).unwrap();
+            let held = Rc::make_mut(&mut tab.cells[0]);
+            held.rev += rev;
+            held.view.outputs = vec![Output::Data {
+                bundle: vec![("text/html".into(), other)],
+                execute_result: false,
+                execution_count: None,
+            }];
+            tab.generation += 1;
+        });
+        fx.frame();
+    };
+    change(&mut fx, 0);
+    assert_eq!(fx.rows(), first, "the same content, so nothing is read");
+    change(&mut fx, 1);
+    assert_eq!(fx.rows()[0], "0\t10\tmelon");
+}
+
+/// A button's handler reads the other controls: the last value typed or moved goes before the
+/// click, also when it waits for its turn.
+#[gpui::test]
+fn the_last_value_goes_before_the_click(cx: &mut TestAppContext) {
+    let go = view("go");
+    let mut fx = Fixture::open(cx, vec![vec![(WIDGET, go.as_str())]]);
+    fx.model(
+        "go",
+        json!({"_model_name": "ButtonModel", "description": "Go"}),
+    );
+    fx.model("text", json!({"_model_name": "TextModel", "value": ""}));
+    fx.requests();
+    let key = (fx.project, PATH.to_string());
+    fx.state.update_in(fx.cx, |state, _, cx| {
+        for text in ["a", "ab"] {
+            let change = json!({ "value": text }).as_object().unwrap().clone();
+            state.set_widget(&key, "text", change, cx);
+        }
+        state.press_widget(&key, "go", json!({ "event": "click" }), cx);
+    });
+    let heard = fx.requests();
+    let update = |text: &str| NotebookRequest::WidgetUpdate {
+        widget: "text".into(),
+        state: json!({ "value": text }).to_string(),
+    };
+    let click = NotebookRequest::WidgetMessage {
+        widget: "go".into(),
+        content: json!({ "event": "click" }).to_string(),
+    };
+    assert_eq!(heard, [update("a"), update("ab"), click]);
 }
 
 #[gpui::test]

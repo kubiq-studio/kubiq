@@ -87,7 +87,9 @@ impl AppState {
             };
         };
         Holds {
-            files: open.editor.open.iter().filter(|file| file.dirty()).count()
+            files: (open.editor.open.iter())
+                .filter(|file| self.file_unsaved(project, file, cx))
+                .count()
                 + open.api.tabs.iter().filter(|tab| tab.dirty()).count(),
             panes: open.panes.len(),
             agents: open

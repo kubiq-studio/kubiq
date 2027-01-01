@@ -375,16 +375,19 @@ pub fn confirm_modal(
             "Cancel",
             move |_, window, cx| cancel_dismiss(window, cx),
         ))
-        .child(text_button(
-            ElementId::Name(format!("{id}-confirm").into()),
-            match danger {
-                true => ButtonStyle::Danger,
-                false => ButtonStyle::Primary,
-            },
-            None,
-            confirm_label.to_string(),
-            move |_, window, cx| on_confirm(window, cx),
-        ))
+        .child(
+            text_button(
+                ElementId::Name(format!("{id}-confirm").into()),
+                match danger {
+                    true => ButtonStyle::Danger,
+                    false => ButtonStyle::Primary,
+                },
+                None,
+                confirm_label.to_string(),
+                move |_, window, cx| on_confirm(window, cx),
+            )
+            .debug_selector(move || format!("{id}-confirm")),
+        )
         .into_any_element();
 
     modal(

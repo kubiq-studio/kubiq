@@ -144,7 +144,7 @@ fn zoom_button(
 }
 
 /// Terminal text (already cleaned), selectable and copyable, with its zoom. `tone` colours it
-/// (`theme::danger()` for stderr and tracebacks).
+/// (`theme::warning()` for stderr, `theme::danger()` for a traceback).
 pub fn text_block(
     id: String,
     title: String,
@@ -240,6 +240,15 @@ pub fn code_block(
     block(id, title, facts, text, tone, true, Some(language), marks)
 }
 
+/// The first `cap` lines of a longer text and how many lines follow. A frame asks this of each
+/// text it draws, so it looks at a text that fits only up to its end, and counts once in a longer
+/// one.
+fn cut(text: &str, cap: usize) -> Option<(&str, usize)> {
+    let at = text.match_indices('\n').nth(cap.checked_sub(1)?)?.0;
+    let more = text[at + 1..].lines().count();
+    (more > 0).then(|| (&text[..at], more))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn block(
     id: String,
@@ -251,16 +260,9 @@ fn block(
     language: Option<&'static str>,
     marks: Option<&Marks>,
 ) -> AnyElement {
-    let cap = inline_lines();
-    let shown: String = if text.lines().count() > cap {
-        let mut s: String = text.lines().take(cap).collect::<Vec<_>>().join("\n");
-        s.push_str(&format!(
-            "\n… {} more lines: zoom to read all",
-            text.lines().count() - cap
-        ));
-        s
-    } else {
-        text.clone()
+    let shown = match cut(&text, inline_lines()) {
+        Some((head, more)) => format!("{head}\n… {more} more lines: zoom to read all"),
+        None => text.clone(),
     };
     let group = format!("{id}-group");
     div()
@@ -499,6 +501,15 @@ pub fn placeholder(id: String, mimes: &[&str], plain: Option<&str>) -> AnyElemen
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_text_is_cut_at_its_lines() {
+        assert_eq!(cut("a\nb\nc\n", 2), Some(("a\nb", 1)));
+        assert_eq!(cut("a\nb\nc\nd", 2), Some(("a\nb", 2)));
+        assert_eq!(cut("a\nb\n", 2), None);
+        assert_eq!(cut("a\nb", 2), None);
+        assert_eq!(cut("", 2), None);
+    }
 
     #[test]
     fn a_place_tells_two_texts_apart_without_reading_them() {

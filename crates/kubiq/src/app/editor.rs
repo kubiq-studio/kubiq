@@ -244,8 +244,14 @@ impl AppState {
     /// tab still loading, an untitled buffer, a guest file or a diff.
     pub fn reload_file_if_clean(&mut self, path: &str, cx: &mut Context<Self>) -> bool {
         let key = tab_key(path, Subject::File);
+        let Some(project) = self.project(cx) else {
+            return false;
+        };
         let clean = self.file(&key, cx).is_some_and(|file| {
-            !file.dirty() && !file.is_loading() && !file.untitled && !file.guest
+            !self.file_unsaved(project, file, cx)
+                && !file.is_loading()
+                && !file.untitled
+                && !file.guest
         });
         if clean {
             self.reload_editor_tab(&key, cx);
@@ -1032,7 +1038,7 @@ impl AppState {
             return;
         };
         let key = file.key();
-        if file.dirty() {
+        if self.file_unsaved(project, file, cx) {
             self.workbench.file_dialog = Some(FileDialog::DiscardChanges { key });
             cx.notify();
             return;
@@ -1052,9 +1058,13 @@ impl AppState {
         let Some(at) = index_of_key(&open.editor, key) else {
             return;
         };
-        let path = open.editor.open[at].path.clone();
+        let notebook = (project, open.editor.open[at].path.clone());
         open.editor.close(at);
-        self.notebook_closed(&(project, path), cx);
+        // A notebook's edits are in the host's document, and the yes drops them there too.
+        if self.notebook_unsaved(&notebook, cx) {
+            self.notebook_discard(&notebook, cx);
+        }
+        self.notebook_closed(&notebook, cx);
         self.drop_code_nav_if(|_, of| of == key);
         // A web panel is a session over this buffer, so it goes with the buffer. The browser
         // window may still be on screen; nothing it posts is read from here on.
@@ -1119,7 +1129,7 @@ impl AppState {
             return;
         };
 
-        if open.editor.open[at].dirty() {
+        if self.file_unsaved(project, &open.editor.open[at], cx) {
             self.workbench.file_dialog = Some(FileDialog::DiscardChanges {
                 key: key.to_string(),
             });
@@ -1579,7 +1589,10 @@ impl AppState {
         if file.untitled || file.guest || file.subject != Subject::File {
             return;
         }
-        if file.dirty() {
+        let unsaved = self
+            .project(cx)
+            .is_some_and(|project| self.file_unsaved(project, file, cx));
+        if unsaved {
             self.workbench.file_dialog = Some(FileDialog::ReloadChanges {
                 key: key.to_string(),
             });
@@ -1610,6 +1623,11 @@ impl AppState {
             let state = buffer.read(cx);
             (state.selected_range(), state.scroll_offset())
         });
+        // A notebook's edits are in the host's document: it reads the file again too.
+        let notebook = (project, path.clone());
+        if self.notebook_unsaved(&notebook, cx) {
+            self.notebook_discard(&notebook, cx);
+        }
         if let Some(open) = self.projects.get_mut(&project)
             && let Some(file) = open.editor.find_mut(&path)
         {

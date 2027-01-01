@@ -12,7 +12,8 @@ use chrono::Utc;
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, WindowHandle};
 use gpui_component::Root;
 use kubiq::app::{AppState, BusHub};
-use kubiq::state::notebook::{Key, View, notebooks};
+use kubiq::state::notebook::{Confirm, Key, View, notebooks};
+use kubiq::state::workbench::FileDialog;
 use kubiq::state::{RailMode, WindowRegistry};
 use kubiq_proto::bus::{self, FromClient, To};
 use kubiq_proto::files::{FileContents, FileVersion};
@@ -91,33 +92,7 @@ impl Book {
             rev: 1,
             order: cells.iter().map(|c| c.id.clone()).collect(),
         };
-        window
-            .update(cx, |_, window, cx| {
-                window.activate_window();
-                book.state.update(cx, |state, cx| {
-                    state.set_rail_mode(RailMode::IDE, cx);
-                    state.select_file(PATH.to_string(), cx)
-                });
-            })
-            .unwrap();
-        cx.run_until_parked();
-        book.deliver(
-            Message::ProjectFileContents {
-                project_id: project,
-                rel_path: PATH.into(),
-                contents: FileContents {
-                    bytes: b"{}".to_vec(),
-                    len: 2,
-                    truncated: false,
-                    is_binary: false,
-                    version: Some(FileVersion {
-                        len: 2,
-                        modified: None,
-                    }),
-                },
-            },
-            cx,
-        );
+        book.show(cx);
         book.event(
             NotebookEvent::Snapshot {
                 rev: 1,
@@ -191,6 +166,99 @@ impl Book {
     fn type_text(&self, text: &str, cx: &mut TestAppContext) {
         cx.simulate_input(self.window.into(), text);
         cx.run_until_parked();
+    }
+
+    /// Open the notebook's tab, as a click in the explorer does.
+    fn show(&self, cx: &mut TestAppContext) {
+        self.window
+            .update(cx, |_, window, cx| {
+                window.activate_window();
+                self.state.update(cx, |state, cx| {
+                    state.set_rail_mode(RailMode::IDE, cx);
+                    state.select_file(PATH.to_string(), cx)
+                });
+            })
+            .unwrap();
+        cx.run_until_parked();
+        self.contents(cx);
+    }
+
+    /// The host gives the file that the tab asked for.
+    fn contents(&self, cx: &mut TestAppContext) {
+        self.deliver(
+            Message::ProjectFileContents {
+                project_id: self.key.0,
+                rel_path: PATH.into(),
+                contents: FileContents {
+                    bytes: b"{}".to_vec(),
+                    len: 2,
+                    truncated: false,
+                    is_binary: false,
+                    version: Some(FileVersion {
+                        len: 2,
+                        modified: None,
+                    }),
+                },
+            },
+            cx,
+        );
+    }
+
+    fn close_tab(&self, cx: &mut TestAppContext) {
+        self.state.update(cx, |state, cx| {
+            let at = state.open_project(cx).unwrap().editor.active;
+            state.close_editor_tab(at, cx)
+        });
+        cx.run_until_parked();
+    }
+
+    fn tab_is_open(&self, cx: &mut TestAppContext) -> bool {
+        cx.update(|cx| {
+            let open = self.state.read(cx).open_project(cx).unwrap();
+            open.editor.open.iter().any(|file| file.path == PATH)
+        })
+    }
+
+    /// The question that the window shows about a file.
+    fn question(&self, cx: &mut TestAppContext) -> Option<FileDialog> {
+        cx.update(|cx| self.state.read(cx).workbench.file_dialog.clone())
+    }
+
+    /// Say yes to it.
+    fn answer(&self, cx: &mut TestAppContext) {
+        self.window
+            .update(cx, |_, window, cx| {
+                self.state
+                    .update(cx, |state, cx| state.confirm_file_dialog(window, cx))
+            })
+            .unwrap();
+        cx.run_until_parked();
+    }
+
+    /// Press the element with this selector.
+    fn press(&self, selector: &'static str, cx: &mut TestAppContext) {
+        let mut vcx = VisualTestContext::from_window(self.window.into(), cx);
+        let bounds = vcx.debug_bounds(selector);
+        let bounds = bounds.unwrap_or_else(|| panic!("{selector} is drawn"));
+        vcx.simulate_click(bounds.center(), Default::default());
+        vcx.run_until_parked();
+    }
+
+    /// Open the kernel list at the bottom of the window and press its last row.
+    fn last_kernel_row(&self, cx: &mut TestAppContext) {
+        let key = (self.key.clone(), self.state.entity_id());
+        cx.update(|cx| {
+            let view = notebooks(cx).views.get_mut(&key).unwrap();
+            view.picker = Some((300., 9999.));
+            cx.refresh_windows();
+        });
+        cx.run_until_parked();
+        let mut vcx = VisualTestContext::from_window(self.window.into(), cx);
+        let bottom = vcx.update(|window, _| window.viewport_size().height);
+        // The list stands 8 pixels above the edge, and a row is 28 high.
+        let at = gpui::point(gpui::px(330.), bottom - gpui::px(28.));
+        vcx.simulate_click(at, Default::default());
+        vcx.run_until_parked();
     }
 
     /// The notebook requests since the last call, in order.
@@ -444,24 +512,114 @@ fn a_bash_kernel_is_not_python(cx: &mut TestAppContext) {
     assert_eq!(language, "bash");
 }
 
-/// The tab goes with text still in its pause: the host gets it.
+/// A tab with edits that are not in the file asks before it closes, as a text file's does, and
+/// the yes drops them in the host too.
 #[gpui::test]
-fn closing_the_tab_sends_the_typed_text(cx: &mut TestAppContext) {
-    let book = Book::open(vec![code("a", "")], "python", cx);
+fn closing_a_changed_notebook_asks_first(cx: &mut TestAppContext) {
+    let mut book = Book::open(vec![code("a", "")], "python", cx);
+    let discard = FileDialog::DiscardChanges {
+        key: PATH.to_string(),
+    };
+    // Text that is still in its pause is an edit.
     book.keys("enter", cx);
-    book.type_text("kept", cx);
-    book.window
-        .update(cx, |_, _window, cx| {
-            book.state.update(cx, |state, cx| {
-                let at = state.open_project(cx).unwrap().editor.active;
-                state.close_editor_tab(at, cx)
-            })
-        })
-        .unwrap();
-    cx.run_until_parked();
+    book.type_text("typed", cx);
+    book.close_tab(cx);
+    assert_eq!(book.question(cx), Some(discard.clone()));
+    assert!(book.tab_is_open(cx), "no answer yet");
+    book.answer(cx);
+    assert!(!book.tab_is_open(cx));
     let sent = book.sent();
-    assert_eq!(ops(&sent[0]), [source("a", "kept")]);
-    assert_eq!(sent.len(), 1, "the kernel stays: {sent:?}");
+    assert_eq!(sent, [NotebookRequest::Reload], "nothing of it is kept");
+
+    // So is a change that the host holds. This time the panel goes first, as with a tab's ×.
+    book.show(cx);
+    book.changed(vec![code("a", "theirs")], Origin::Agent("ag".into()), cx);
+    let project = book.key.0;
+    let holds = cx.update(|cx| book.state.read(cx).project_holds(project, cx).files);
+    assert_eq!(holds, 1, "the window's own close counts it");
+    book.sent();
+    book.state
+        .update(cx, |state, cx| state.closed_file_panel(PATH, cx));
+    cx.run_until_parked();
+    assert_eq!(book.question(cx), Some(discard));
+    assert!(book.tab_is_open(cx) && book.sent().is_empty());
+    book.state
+        .update(cx, |state, cx| state.close_file_dialog(cx));
+
+    // A saved notebook closes at once, and the host is not told: the kernel stays.
+    book.event(NotebookEvent::Saved { rev: book.rev }, cx);
+    book.close_tab(cx);
+    assert_eq!(book.question(cx), None);
+    assert!(!book.tab_is_open(cx));
+    book.show(cx);
+    let sent = book.sent();
+    assert!(sent.is_empty(), "the document is still there: {sent:?}");
+}
+
+/// Each window is a client of the host, so each one opens the notebook. Without that, the host
+/// drops the document when the first window goes.
+#[gpui::test]
+fn a_second_window_opens_the_notebook_too(cx: &mut TestAppContext) {
+    let book = Book::open(vec![code("a", "1")], "python", cx);
+    let project = book.key.0;
+    let held: Rc<RefCell<Option<Entity<AppState>>>> = Rc::default();
+    let taken = held.clone();
+    let window = cx.add_window(move |window, cx| {
+        let state = cx.new(|cx| AppState::for_project(Some(project), 'B', window, cx));
+        *taken.borrow_mut() = Some(state.clone());
+        Root::new(state, window, cx)
+    });
+    cx.run_until_parked();
+    let second = held.borrow_mut().take().unwrap();
+    assert!(book.sent().is_empty(), "no tab in it yet");
+    let second = Book {
+        state: second,
+        window,
+        ..book
+    };
+    second.show(cx);
+    let sent = second.sent();
+    let opens = |r: &NotebookRequest| matches!(r, NotebookRequest::Open { .. });
+    assert_eq!(sent.iter().filter(|r| opens(r)).count(), 1, "{sent:?}");
+}
+
+/// The last row of the kernel list ends the kernel: at once when nothing runs, else after a yes.
+#[gpui::test]
+fn the_kernel_list_shuts_the_kernel_down(cx: &mut TestAppContext) {
+    let book = Book::open(vec![code("a", "1")], "python", cx);
+    let shut = [NotebookRequest::Shutdown];
+    book.last_kernel_row(cx);
+    assert_eq!(book.sent(), shut);
+
+    book.event(
+        NotebookEvent::Running {
+            run: NotebookRunId::generate(),
+            cell: "a".into(),
+            origin: Origin::Human,
+        },
+        cx,
+    );
+    book.last_kernel_row(cx);
+    assert!(book.sent().is_empty(), "a cell runs: no kernel ends yet");
+    assert_eq!(
+        book.view(cx, |v| v.confirm.clone()),
+        Some(Confirm::Shutdown)
+    );
+    book.press("nb-confirm-confirm", cx);
+    assert_eq!(book.sent(), shut);
+
+    // No kernel, no such row: the last one is the server's.
+    book.event(
+        NotebookEvent::Kernel {
+            state: KernelState::Off,
+            label: None,
+            language: None,
+        },
+        cx,
+    );
+    book.last_kernel_row(cx);
+    assert!(book.sent().is_empty());
+    assert!(book.view(cx, |v| v.server.is_some()));
 }
 
 /// The token goes to the host once and leaves the field; a kernel of the server starts only after

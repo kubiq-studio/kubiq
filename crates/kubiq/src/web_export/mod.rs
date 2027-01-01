@@ -561,6 +561,9 @@ mod tests {
             .read_to_string()
             .unwrap();
         assert!(script.contains("Plotly.react"), "the chrome is the chart's");
+        // The frames go with the figure, so those of an older figure do not stay.
+        assert!(script.contains("frames: Array.isArray(copy.frames)"));
+        assert!(!script.contains("Plotly.addFrames"));
 
         let frame = bridge::chart_to_value(&bridge::ToChart::Open {
             figure: serde_json::json!({ "data": [] }),

@@ -1584,7 +1584,7 @@ impl AppState {
             PanelKind::Item(item) if item.is_doc() => {
                 self.kb_doc(&item.tab, cx).is_some_and(|doc| doc.dirty())
             }
-            PanelKind::Item(item) => self.item_file(item, cx).is_some_and(|file| file.dirty()),
+            PanelKind::Item(item) => self.item_unsaved(item, cx),
             PanelKind::DbItem(key) => db.is_some_and(|db| db.item_close_blocked(key)),
             PanelKind::DbAdmin(key) => db.is_some_and(|db| db.admin_close_blocked(key)),
             PanelKind::DbDocs(key) => db.is_some_and(|db| db.docs_close_blocked(key)),

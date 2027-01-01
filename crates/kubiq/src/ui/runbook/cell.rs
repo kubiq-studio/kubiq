@@ -15,6 +15,32 @@ pub(super) fn not_saved(tab: &Tab, cell: &kubiq_runbook::model::Cell, unsaved: b
             .is_some_and(|(s, p)| s.differs(p, &cell.id))
 }
 
+/// The words of an agent's request: who requires a permission, which one, and the agent's own
+/// text as a field.
+struct RequestWords {
+    title: String,
+    permission: String,
+    reason: Option<String>,
+}
+
+fn request_words(p: &kubiq_proto::runbook::Pending) -> RequestWords {
+    use kubiq_proto::runbook::PendingKind;
+    let places = p.cells.iter().map(|c| format!("#{c}"));
+    let places = places.collect::<Vec<_>>().join(", ");
+    let cells = match p.cells.len() {
+        1 => format!("cell {places}"),
+        n => format!("{n} cells: {places}"),
+    };
+    RequestWords {
+        title: format!("{} requires permission:", p.by),
+        permission: match p.kind {
+            PendingKind::Run => format!("Run {cells}"),
+            PendingKind::Check => format!("Judge {cells}"),
+        },
+        reason: Some(p.why.trim().to_string()).filter(|why| !why.is_empty()),
+    }
+}
+
 /// The command a cell's row shows: what will run, secrets masked. An edit not yet saved shows the
 /// buffer's text, because the host's still has the saved one. The host's display carries the
 /// preludes' text first: the row shows the cell's own part. The find searches this same text.
@@ -417,23 +443,27 @@ pub(super) fn cell_row(
                 .and_then(|s| s.commands.get(c))
                 .is_some_and(|cmd| p.hashes.get(c) != Some(&cmd.hash))
         });
-        let what = match p.kind {
-            kubiq_proto::runbook::PendingKind::Run => "run",
-            kubiq_proto::runbook::PendingKind::Check => "judge",
-        };
-        let mut text = format!(
-            "{} asks to {what} {}: {}",
-            p.by,
-            p.cells
-                .iter()
-                .map(|c| format!("#{c}"))
-                .collect::<Vec<_>>()
-                .join(", "),
-            p.why
-        );
-        if changed {
-            text.push_str(" — the command changed since it was asked; review it");
-        }
+        let words = request_words(&p);
+        let quiet = |text: String| div().text_color(theme::text_muted()).child(text);
+        let text = div()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .child(words.title)
+            .child(quiet(words.permission))
+            .children(words.reason.map(|reason| {
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(quiet("Reason".into()).flex_none())
+                    .child(div().flex_1().min_w(px(0.)).child(reason))
+            }))
+            .children(changed.then(|| {
+                div()
+                    .text_color(theme::warning())
+                    .child("The command changed after the request. Review it.")
+            }));
         let (k1, cells, req) = (key.clone(), p.cells.clone(), p.id);
         let (k2, fk) = (key.clone(), file_key.to_string());
         let (k3, req3, cells3, kind3) = (key.clone(), p.id, p.cells.clone(), p.kind);
@@ -442,11 +472,7 @@ pub(super) fn cell_row(
             .iter()
             .map(|c| (c.clone(), book.cell(c).and_then(|x| x.confirm.clone())))
             .collect();
-        let mut bar = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(div().flex_1().child(text));
+        let mut bar = div().flex().items_center().gap_2().child(text);
         if p.kind == kubiq_proto::runbook::PendingKind::Run {
             bar = bar.child(button(
                 eid2("rb-req-run", &key.1, p.id),
@@ -1063,4 +1089,32 @@ pub(super) fn target_control(
         .when(!can_edit, |d| d.opacity(0.5))
         .child(picker)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_names_the_permission_and_keeps_the_agents_text_apart() {
+        let mut p = kubiq_proto::runbook::Pending {
+            id: 1,
+            kind: kubiq_proto::runbook::PendingKind::Run,
+            cells: vec!["build".into(), "ship".into()],
+            why: "the fix is in".into(),
+            by: "Ada".into(),
+            at: String::new(),
+            hashes: Default::default(),
+        };
+        let words = request_words(&p);
+        assert_eq!(words.title, "Ada requires permission:");
+        assert_eq!(words.permission, "Run 2 cells: #build, #ship");
+        assert_eq!(words.reason.as_deref(), Some("the fix is in"));
+        p.kind = kubiq_proto::runbook::PendingKind::Check;
+        p.cells.pop();
+        p.why = " ".into();
+        let words = request_words(&p);
+        assert_eq!(words.permission, "Judge cell #build");
+        assert!(words.reason.is_none());
+    }
 }

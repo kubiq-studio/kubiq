@@ -301,8 +301,14 @@ impl AppState {
         cx.notify();
     }
 
-    /// A custom message to a model: the click of a button, Enter in a text field.
-    pub fn press_widget(&self, key: &Key, widget: &str, content: Value) {
+    /// A custom message to a model: the click of a button, Enter in a text field. The values that
+    /// wait for their turn go first, because what runs on the event reads them.
+    pub fn press_widget(&self, key: &Key, widget: &str, content: Value, cx: &mut Context<Self>) {
+        if let Some(tab) = notebooks(cx).tabs.get_mut(key) {
+            for (widget, change) in tab.widgets.flush(Instant::now()) {
+                self.send_widget(key, widget, change);
+            }
+        }
         self.notebook_send(
             key,
             NotebookRequest::WidgetMessage {

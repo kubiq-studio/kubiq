@@ -541,7 +541,8 @@ impl AppState {
             let Some(folder) = known.map(|p| p.record.path.clone()) else {
                 continue;
             };
-            let dirty = open.editor.open.iter().filter(|file| file.dirty());
+            let files = open.editor.open.iter();
+            let dirty = files.filter(|file| self.file_unsaved(*id, file, cx));
             unsaved.extend(dirty.map(|file| Path::new(&folder).join(&file.path)));
             folders.push((*id, folder));
         }

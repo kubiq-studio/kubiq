@@ -9,6 +9,7 @@
 //! of cells drops a row that scrolls away, and this outlives it.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -20,6 +21,7 @@ use kubiq_notebook::table::Table;
 use kubiq_notebook::{html, output as out};
 use kubiq_proto::notebook::Output;
 
+use super::body::{Facts, facts};
 use super::chart as card;
 use super::table::TableOutput;
 use super::widgets::{self, Field, Track};
@@ -81,6 +83,8 @@ type Place = (Key, String);
 #[derive(Default)]
 struct Store {
     read: HashMap<Place, Read>,
+    /// The facts of the outputs of `Output` widgets, and the number they are from.
+    facts: HashMap<Place, (u64, Rc<Vec<Facts>>)>,
     fields: HashMap<Place, Entity<Field>>,
     tracks: HashMap<Place, Entity<Track>>,
     /// The dropdowns that are open.
@@ -89,8 +93,12 @@ struct Store {
 
 impl Global for Store {}
 
-/// What an output was read into, and the hash of what it was read from.
+/// What an output was read into.
 struct Read {
+    /// The number of the content it was read at last. A frame compares only this.
+    rev: u64,
+    /// The hash of what it was read from. A cell gets a new number also when only its source
+    /// changed, and then the table keeps its order and filter.
     hash: u64,
     what: What,
 }
@@ -98,7 +106,8 @@ struct Read {
 #[derive(Clone)]
 enum What {
     Table(Entity<TableOutput>),
-    Chart(Arc<Figure>),
+    /// The figure, and the plain text of the output.
+    Chart(Arc<Figure>, Option<String>),
     /// The text of HTML that has no other form.
     Text(Arc<str>),
     Other,
@@ -109,7 +118,7 @@ impl Store {
     /// store grows.
     fn sweep(cx: &mut App) {
         let store = cx.default_global::<Store>();
-        let held = store.read.len() + store.fields.len() + store.tracks.len();
+        let held = store.read.len() + store.facts.len() + store.fields.len() + store.tracks.len();
         if held < 64 || !held.is_power_of_two() {
             return;
         }
@@ -133,6 +142,7 @@ impl Store {
         };
         let store = cx.default_global::<Store>();
         store.read.retain(|place, _| stays(place));
+        store.facts.retain(|place, _| stays(place));
         store.fields.retain(|place, _| stays(place));
         store.tracks.retain(|place, _| stays(place));
         store.open.retain(stays);
@@ -187,8 +197,32 @@ pub(super) fn set_open(cx: &mut App, key: &Key, place: &str, on: bool) {
     };
 }
 
-/// A hash of the parts of a bundle that are read into something. It runs at each frame, so it
-/// takes eight bytes at a time.
+/// What was read from the outputs of an `Output` widget, kept by [`Model::outputs_rev`]. A cell
+/// has its own (`body::facts_of`).
+///
+/// [`Model::outputs_rev`]: crate::state::notebook_widgets::Model::outputs_rev
+pub(super) fn facts_of(
+    key: &Key,
+    place: &str,
+    rev: u64,
+    outputs: &[Output],
+    cx: &mut App,
+) -> Rc<Vec<Facts>> {
+    let at = (key.clone(), place.to_string());
+    if let Some((held, facts)) = cx.default_global::<Store>().facts.get(&at)
+        && *held == rev
+    {
+        return facts.clone();
+    }
+    Store::sweep(cx);
+    let made = Rc::new(outputs.iter().map(facts).collect::<Vec<_>>());
+    let store = cx.default_global::<Store>();
+    store.facts.insert(at, (rev, made.clone()));
+    made
+}
+
+/// A hash of the parts of a bundle that are read into something. They can be large, so it takes
+/// eight bytes at a time.
 fn fingerprint(bundle: &[(String, String)]) -> u64 {
     const MIX: u64 = 0x517c_c1b7_2722_0a95;
     let mut hash = 0u64;
@@ -224,15 +258,25 @@ fn read(
     i: usize,
     title: &str,
     bundle: &[(String, String)],
+    rev: u64,
     cx: &mut Context<AppState>,
 ) -> What {
     if !bundle.iter().any(|(mime, _)| is_read(mime)) {
         return What::Other;
     }
     let at = (key.clone(), format!("{cell}#{i}"));
+    let held = cx.default_global::<Store>().read.get_mut(&at);
+    if let Some(read) = &held
+        && read.rev == rev
+    {
+        return read.what.clone();
+    }
     let hash = fingerprint(bundle);
-    let before = match cx.default_global::<Store>().read.get(&at) {
-        Some(read) if read.hash == hash => return read.what.clone(),
+    let before = match held {
+        Some(read) if read.hash == hash => {
+            read.rev = rev;
+            return read.what.clone();
+        }
         Some(read) => Some(read.what.clone()),
         None => None,
     };
@@ -242,7 +286,7 @@ fn read(
         // waits for the end of the frame.
         let (view, key, cell, next) = (cx.entity(), key.clone(), cell.to_string(), figure.clone());
         cx.defer(move |cx| view.update(cx, |app, cx| card::follow(app, &key, &cell, i, &next, cx)));
-        What::Chart(figure)
+        What::Chart(figure, find(bundle, "text/plain").map(out::terminal_text))
     } else if let Some(table) = Table::of(bundle) {
         What::Table(match before {
             Some(What::Table(held)) => {
@@ -264,6 +308,7 @@ fn read(
     };
     Store::sweep(cx);
     let read = Read {
+        rev,
         hash,
         what: what.clone(),
     };
@@ -288,55 +333,32 @@ fn picture(
     ))
 }
 
+/// Draw output `i` of `cell`. `facts` is what was read from it once ([`super::body::facts`]), and
+/// `rev` is the number of the content that it is from: a frame reads no output again.
 pub(super) fn output_view(
     key: &Key,
     cell: &str,
     i: usize,
     o: &Output,
+    facts: &Facts,
+    rev: u64,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let id = format!("nb-out-{cell}-{i}");
     let title = format!("Cell {cell} \u{b7} output {}", i + 1);
     match o {
-        Output::Stream { name, text } => {
-            let text = out::terminal_text(text);
-            let lines = text.lines().count();
-            let tone = if name == "stderr" {
-                theme::danger()
-            } else {
-                theme::text()
-            };
-            output::text_block(
-                id,
-                title,
-                format!("{name} \u{b7} {lines} lines"),
-                text,
-                tone,
-            )
-        }
-        Output::Error {
-            ename,
-            evalue,
-            traceback,
-        } => {
-            let text = out::terminal_text(&traceback.join("\n"));
-            let text = if text.trim().is_empty() {
-                format!("{ename}: {evalue}")
-            } else {
-                text
-            };
-            output::text_block(
-                id,
-                title,
-                format!("error \u{b7} {ename}"),
-                text,
-                theme::danger(),
-            )
-        }
-        Output::Data { bundle, .. } => data_view(key, cell, i, id, title, bundle, cx),
+        Output::Stream { .. } | Output::Error { .. } => output::text_block(
+            id,
+            title,
+            format!("{} \u{b7} {}", facts.label, facts.facts),
+            facts.text.clone().unwrap_or_default(),
+            facts.tone.ink(),
+        ),
+        Output::Data { bundle, .. } => data_view(key, cell, i, id, title, bundle, facts, rev, cx),
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn data_view(
     key: &Key,
     cell: &str,
@@ -344,16 +366,17 @@ fn data_view(
     id: String,
     title: String,
     bundle: &[(String, String)],
+    facts: &Facts,
+    rev: u64,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let plain = find(bundle, "text/plain");
     if let Some(model) = find(bundle, WIDGET).and_then(widgets::model_of) {
         return widgets::output(key, &format!("{cell}#{i}"), &model, plain, cx);
     }
-    match read(key, cell, i, &title, bundle, cx) {
-        What::Chart(figure) => {
+    match read(key, cell, i, &title, bundle, rev, cx) {
+        What::Chart(figure, plain) => {
             let picture = picture(&id, &title, bundle, cx);
-            let plain = plain.map(out::terminal_text);
             return card::card(key, cell, i, figure, plain, picture, cx);
         }
         // A picture of a table is the table as its author styled it.
@@ -377,11 +400,7 @@ fn data_view(
             .unwrap_or_else(|| output::placeholder(id, &[mime], None)),
         Some(("text/markdown", md)) => output::markdown_block(id, md.to_string()),
         Some((mime, text)) => {
-            let text = if mime == "text/plain" {
-                out::terminal_text(text)
-            } else {
-                text.to_string()
-            };
+            let text = facts.text.clone().unwrap_or_else(|| text.to_string());
             output::text_block(id, title, mime.to_string(), text, theme::text())
         }
         None => {

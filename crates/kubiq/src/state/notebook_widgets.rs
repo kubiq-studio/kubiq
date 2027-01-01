@@ -7,6 +7,7 @@
 //! position each [`GAP`] and always the last one. [`Widgets::tick`] ends both.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::time::Duration;
 
 use kubiq_notebook::html;
@@ -23,7 +24,10 @@ pub const GAP: Duration = Duration::from_millis(60);
 #[derive(Debug, Default)]
 pub struct Model {
     pub state: Map<String, Value>,
-    pub outputs: Vec<Output>,
+    pub outputs: Rc<Vec<Output>>,
+    /// A new number each time the outputs changed: what is read from them is kept by it. No two
+    /// models of a notebook have the same one.
+    pub outputs_rev: u64,
     held: HashMap<String, Held>,
     unsent: Map<String, Value>,
     sent: Option<Instant>,
@@ -44,6 +48,8 @@ pub struct Widgets {
     pub closed: HashSet<String>,
     /// Whether the loop that calls [`Widgets::tick`] runs.
     pub ticking: bool,
+    /// The last [`Model::outputs_rev`]. [`Widgets::clear`] keeps it.
+    serial: u64,
 }
 
 /// What [`Widgets::tick`] found.
@@ -95,7 +101,12 @@ impl Widgets {
             }
             WidgetChange::Outputs { outputs } => {
                 if let Some(model) = self.models.get_mut(&widget) {
-                    model.outputs = outputs;
+                    // Each window of the process applies the event.
+                    if *model.outputs != outputs {
+                        self.serial += 1;
+                        model.outputs = Rc::new(outputs);
+                        model.outputs_rev = self.serial;
+                    }
                 }
             }
         }
@@ -119,6 +130,19 @@ impl Widgets {
             model.unsent.insert(name, value);
         }
         model.due(now)
+    }
+
+    /// Take every update that waits, whatever the time since the last one: an event of a control
+    /// reads the values of the others, so they go first.
+    pub fn flush(&mut self, now: Instant) -> Vec<(String, Map<String, Value>)> {
+        let mut out = Vec::new();
+        for (widget, model) in &mut self.models {
+            if !model.unsent.is_empty() {
+                model.sent = Some(now);
+                out.push((widget.clone(), std::mem::take(&mut model.unsent)));
+            }
+        }
+        out
     }
 
     /// Send what waited, and let the kernel's late values in.

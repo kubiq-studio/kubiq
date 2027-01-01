@@ -532,6 +532,13 @@ impl AppState {
             .find(|file| file.key() == item.tab)
     }
 
+    /// Whether the file behind an item tab has edits that a close would lose.
+    pub(crate) fn item_unsaved(&self, item: &ItemKey, cx: &App) -> bool {
+        let root = self.item_root(item, cx);
+        root.zip(self.item_file(item, cx))
+            .is_some_and(|(root, file)| self.file_unsaved(root, file, cx))
+    }
+
     /// The file tree of the root an item tab reads from, for its git colour.
     pub fn item_explorer(&self, item: &ItemKey, cx: &App) -> Option<&ExplorerState> {
         let root = self.item_root(item, cx)?;
@@ -725,7 +732,7 @@ impl AppState {
         let Some(root) = item.workspace else {
             return;
         };
-        if self.item_file(item, cx).is_some_and(|file| file.dirty()) {
+        if self.item_unsaved(item, cx) {
             let path = crate::state::editor::from_tab_key(&item.tab).0;
             self.toast(
                 crate::state::settings::Status::Error,

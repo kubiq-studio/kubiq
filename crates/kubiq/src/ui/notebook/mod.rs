@@ -116,9 +116,10 @@ fn render(ctx: &ViewerCtx<'_>, window: &mut Window, cx: &mut Context<AppState>) 
     };
     let key: Key = (project, ctx.file.path.clone());
     let file_key = ctx.file.key();
-    // First draw: subscribe, and ask for the kernels.
-    if !notebooks(cx).tabs.get(&key).is_some_and(|t| t.opened) {
-        notebooks(cx).tabs.entry(key.clone()).or_default().opened = true;
+    // First draw in this window: subscribe, and ask for the kernels. Each window is a client of
+    // the host, which keeps the document and its kernel until the last one is gone.
+    if !std::mem::replace(&mut view(cx, &key).opened, true) {
+        notebooks(cx).tabs.entry(key.clone()).or_default();
         let default_policy = ctx.app.cells_settings().notebook_policy;
         ctx.app
             .notebook_send(&key, NotebookRequest::Open { default_policy });
