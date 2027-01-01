@@ -15,13 +15,16 @@
 mod actions;
 mod body;
 mod cell;
+pub(crate) mod chart;
 mod editing;
 mod find;
 mod header;
 mod menu;
 mod minimap;
 mod navigator;
-mod outputs;
+pub(crate) mod outputs;
+mod table;
+mod widgets;
 
 use std::collections::HashMap;
 use std::rc::Rc;

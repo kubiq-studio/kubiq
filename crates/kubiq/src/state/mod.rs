@@ -57,6 +57,7 @@ pub mod new_agent;
 pub mod new_mission;
 pub mod node;
 pub mod notebook;
+pub mod notebook_charts;
 pub mod notebook_widgets;
 pub mod notifications;
 pub mod onboarding;

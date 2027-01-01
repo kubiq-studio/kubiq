@@ -534,6 +534,44 @@ mod tests {
         close_session(&session.token);
     }
 
+    /// The chart tenant: the data of a figure comes from a notebook, so its policy has no remote
+    /// origin and no way to run text as code.
+    #[test]
+    fn the_chart_chrome_runs_no_text_and_loads_from_nowhere_else() {
+        let session = open_session(bridge::PLOTLY_APP).unwrap();
+        let page = ureq::get(&session.url).call().unwrap();
+        let csp = page
+            .header("Content-Security-Policy")
+            .expect("the chrome names a policy")
+            .to_string();
+        assert!(!csp.contains("http"), "no remote origin: {csp}");
+        assert!(!csp.contains("unsafe-eval"), "no eval: {csp}");
+        assert!(csp.contains("default-src 'none'"), "{csp}");
+        assert!(
+            csp.contains("script-src 'self';"),
+            "no inline script: {csp}"
+        );
+        let body = page.into_body().read_to_string().unwrap();
+        assert!(!body.contains("http"), "the page names no address: {body}");
+
+        let script = ureq::get(&format!("{}app.js", session.url))
+            .call()
+            .unwrap()
+            .into_body()
+            .read_to_string()
+            .unwrap();
+        assert!(script.contains("Plotly.react"), "the chrome is the chart's");
+
+        let frame = bridge::chart_to_value(&bridge::ToChart::Open {
+            figure: serde_json::json!({ "data": [] }),
+            palette: bridge::CanvasPalette::of(&crate::theme::Theme::current()),
+            notice: None,
+        });
+        assert_eq!(frame["type"], "open");
+        assert!(frame["palette"]["vars"]["--color-background-primary"].is_string());
+        close_session(&session.token);
+    }
+
     #[test]
     fn the_vendor_route_looks_up_an_exact_name_with_no_traversal_surface() {
         let dir = tempfile::tempdir().unwrap();

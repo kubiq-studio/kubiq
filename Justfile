@@ -324,6 +324,14 @@ web-assets-canvas *ARGS:
 web-assets-verify-canvas:
     uv run _tools/webassets.py verify --out crates/kubiq-host/src/web_assets/manifest_canvas.rs
 
+# Rewrite the manifest of plotly.js, the charts of a notebook, from its npm tarball
+web-assets-plotly *ARGS:
+    uv run _tools/webassets.py snapshot --tenant plotly {{ARGS}}
+
+# Re-fetch every file of the plotly.js bundle from the CDN and report drift
+web-assets-verify-plotly:
+    uv run _tools/webassets.py verify --out crates/kubiq-host/src/web_assets/manifest_plotly.rs
+
 # Attack a canvas stage in Chromium and fail on a leak. Without --chromium it prints an address to open
 canvas-walls *ARGS="--chromium":
     node _tools/canvas-walls.mjs {{ARGS}}

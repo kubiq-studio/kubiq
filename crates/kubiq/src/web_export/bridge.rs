@@ -39,6 +39,10 @@ pub const DRAWIO_APP: &str = "drawio";
 /// Give a session its bundles with `web_export::set_pack_root`.
 pub const CANVAS_APP: &str = "canvas";
 
+/// The tenant of a notebook's chart: plotly.js over the data of a figure. Its panel is a tab and
+/// not the editor of a file (`app/notebook_outputs.rs`).
+pub const PLOTLY_APP: &str = "plotly";
+
 /// The bundle-backed tenant a viewer opens `Edit` into, or `None` for a viewer with no web panel
 /// at all. The one place a `ViewerKind` becomes an `app` id — everything downstream of `Edit`
 /// (the bundle fetch, the session, the bridge routing) is keyed by the string this returns.
@@ -178,6 +182,22 @@ impl CanvasPalette {
     }
 }
 
+/// Interface -> the chrome of a chart. Serialised by [`chart_to_value`]. The chrome answers with the
+/// `Ready`, `Error` and `Shortcut` of [`FromWeb`] and sends no document.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ToChart {
+    /// The figure to draw: its `data`, `layout` and `frames`, and nothing that runs. `notice` is a
+    /// sentence over the chart. Sent again, it replaces the figure.
+    Open {
+        figure: serde_json::Value,
+        palette: CanvasPalette,
+        notice: Option<String>,
+    },
+    /// The window's theme changed.
+    Palette { palette: CanvasPalette },
+}
+
 /// Interface -> canvas chrome. Serialised by [`canvas_to_value`] and queued with `web_export::send`.
 ///
 /// The chrome holds the document. It gives the page only the files, the data and the palette.
@@ -277,6 +297,11 @@ pub enum FromCanvas {
 
 /// Serialise an outbound frame for `web_export::send`.
 pub fn to_value(frame: &ToWeb) -> serde_json::Value {
+    serde_json::to_value(frame).unwrap_or(serde_json::Value::Null)
+}
+
+/// The same for the chart tenant.
+pub fn chart_to_value(frame: &ToChart) -> serde_json::Value {
     serde_json::to_value(frame).unwrap_or(serde_json::Value::Null)
 }
 

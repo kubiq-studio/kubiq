@@ -14,6 +14,8 @@ const ASSETS: &[&str] = &[
     "web/drawio/index.html",
     "web/drawio/app.js",
     "web/canvas/app.js",
+    "web/plotly/index.html",
+    "web/plotly/app.js",
     "web/canvas/watch.js",
 ];
 

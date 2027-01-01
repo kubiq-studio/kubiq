@@ -8,6 +8,8 @@
 //!   its [`doc::Origin`]s, staleness, reload matched by cell id.
 //! - [`output`] — what an output becomes on screen or for an agent: terminal text, the richest
 //!   MIME type, images.
+//! - [`table`] and [`chart`] — a printed data frame as columns and rows, and a Plotly figure as
+//!   data, both also out of `text/html`, which [`html`] reads and nothing runs.
 //! - [`env`] — the Python environment resolver's rules and kernelspec synthesis, over a
 //!   [`env::Probe`] the host implements.
 //! - [`wire`] — the Jupyter message (HMAC-SHA256 signed) and its ZMTP 3.0 framing.
@@ -16,11 +18,14 @@
 //! interface draws [`doc::CellView`]s and calls [`output`]'s functions. Both re-export through
 //! `kubiq-proto::notebook`.
 
+pub mod chart;
 pub mod doc;
 pub mod env;
+pub mod html;
 pub mod json;
 pub mod nbformat;
 pub mod output;
+pub mod table;
 pub mod wire;
 
 pub use doc::{CellOp, CellView, Notebook, Origin};

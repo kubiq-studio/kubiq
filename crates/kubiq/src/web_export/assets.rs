@@ -213,3 +213,40 @@ pub fn canvas_app_js() -> Asset {
         gzip: true,
     }
 }
+
+/// The chrome of a notebook's chart: static bytes, because its library is a classic script.
+#[cfg(debug_assertions)]
+pub fn plotly_index_html() -> Asset {
+    Asset {
+        bytes: include_str!("../../assets/web/plotly/index.html").as_bytes(),
+        content_type: "text/html; charset=utf-8",
+        gzip: false,
+    }
+}
+
+#[cfg(not(debug_assertions))]
+pub fn plotly_index_html() -> Asset {
+    Asset {
+        bytes: include_bytes!(concat!(env!("OUT_DIR"), "/web-plotly-index.html.gz")),
+        content_type: "text/html; charset=utf-8",
+        gzip: true,
+    }
+}
+
+#[cfg(debug_assertions)]
+pub fn plotly_app_js() -> Asset {
+    Asset {
+        bytes: include_str!("../../assets/web/plotly/app.js").as_bytes(),
+        content_type: "text/javascript; charset=utf-8",
+        gzip: false,
+    }
+}
+
+#[cfg(not(debug_assertions))]
+pub fn plotly_app_js() -> Asset {
+    Asset {
+        bytes: include_bytes!(concat!(env!("OUT_DIR"), "/web-plotly-app.js.gz")),
+        content_type: "text/javascript; charset=utf-8",
+        gzip: true,
+    }
+}

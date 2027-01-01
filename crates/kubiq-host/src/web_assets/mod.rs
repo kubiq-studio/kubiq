@@ -34,6 +34,7 @@ pub mod archive;
 pub mod manifest;
 pub mod manifest_canvas;
 pub mod manifest_drawio;
+pub mod manifest_plotly;
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -156,7 +157,8 @@ impl WebAssets {
         Self::with(shared, Self::pinned(), download)
     }
 
-    /// Every bundle this build pins: the two editors, and the four packs of a companion canvas.
+    /// Every bundle this build pins: the two editors, the four packs of a companion canvas and the
+    /// charts of a notebook.
     fn pinned() -> Vec<Bundle> {
         vec![
             EXCALIDRAW,
@@ -165,6 +167,7 @@ impl WebAssets {
             manifest_canvas::DIAGRAMS,
             manifest_canvas::CHARTS,
             manifest_canvas::THREE_D,
+            manifest_plotly::PLOTLY,
         ]
     }
 

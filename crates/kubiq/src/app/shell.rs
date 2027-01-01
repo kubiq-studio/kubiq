@@ -2356,6 +2356,7 @@ impl Render for AppState {
         // and the sessions and browsers they arrive through are settled first.
         self.settle_web_panels(window, cx);
         self.settle_canvases(window, cx);
+        self.settle_charts(window, cx);
         self.settle_spaces(window, cx);
         self.apply_web_documents(window, cx);
         // The keyboard a file panel asked for waits for its buffer, which `attach_arrived_files`

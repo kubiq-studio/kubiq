@@ -7,7 +7,7 @@ use kubiq_proto::notebook::{KernelState, NotebookEvent, RunPolicy};
 
 use super::*;
 
-fn contents(fx: &mut Fx, rel: &str, text: &str) {
+pub(super) fn contents(fx: &mut Fx, rel: &str, text: &str) {
     let state = fx.state.clone();
     let path = rel.to_string();
     state.update(&mut fx.cx, |s, cx| s.select_file(path, cx));

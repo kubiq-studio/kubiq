@@ -457,6 +457,18 @@ const VENDOR_DOCUMENT_CSP: &str = "default-src 'self'; \
      img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; \
      worker-src 'self' blob:; frame-ancestors 'self'; base-uri 'none'; object-src 'none'";
 
+/// The chrome of a notebook's chart. The page is Kubiq's and the library is the mirrored one. The
+/// data of the figure comes from a notebook, so the policy is the narrow one, widened in two places:
+///
+/// - `style-src` inline, because plotly.js writes its own style rules and style attributes.
+/// - `img-src` takes `data:` and `blob:`: a heat map and a picture in a figure travel like that.
+///
+/// `script-src` has no `'unsafe-eval'`: the bundle is the strict build. `connect-src` names this
+/// origin only, so a map in a figure cannot load its outlines or its tiles.
+const PLOTLY_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+     img-src 'self' data: blob:; connect-src 'self'; form-action 'none'; \
+     frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
+
 /// The chrome of a canvas (`D295`). It holds the token of the bridge, and it frames code that an
 /// agent wrote.
 ///
@@ -623,6 +635,14 @@ fn serve_chrome(request: Request, channel: &super::server::WebChannel) {
             assets::drawio_index_html(),
             vec![csp_header(CHROME_CSP)],
         ),
+        super::bridge::PLOTLY_APP => respond_asset(
+            request,
+            assets::plotly_index_html(),
+            vec![
+                csp_header(PLOTLY_CSP),
+                header("Referrer-Policy", "no-referrer"),
+            ],
+        ),
         super::bridge::EXCALIDRAW_APP => {
             let Ok(nonce) = super::server::mint_token() else {
                 // No secure random is no nonce, and a guessable one is worse than none.
@@ -652,6 +672,7 @@ fn chrome_module(app: &str) -> Option<assets::Asset> {
         super::bridge::EXCALIDRAW_APP => Some(assets::excalidraw_app_js()),
         super::bridge::DRAWIO_APP => Some(assets::drawio_app_js()),
         super::bridge::CANVAS_APP => Some(assets::canvas_app_js()),
+        super::bridge::PLOTLY_APP => Some(assets::plotly_app_js()),
         _ => None,
     }
 }

@@ -1092,6 +1092,8 @@ pub struct AppState {
     pub figures: crate::state::figures::Figures,
     /// The canvases that are open in this window. The records are the conversations'.
     pub canvases: crate::state::canvas::Canvases,
+    /// The interactive charts of notebooks that are open in this window.
+    pub charts: crate::state::notebook_charts::Charts,
     /// The spaces of this window: the hub, what the two rail modes draw, and the docked panels.
     pub spaces: spaces::SpacesState,
     /// The same, for a picture a web panel exported rather than one this window can draw: the
@@ -1737,6 +1739,7 @@ mod nav;
 mod new_agent;
 mod new_mission;
 mod notebook;
+mod notebook_outputs;
 mod notifications;
 mod onboarding;
 mod panels;
@@ -2051,6 +2054,7 @@ pub fn install_key_bindings(cx: &mut App) {
     cx.bind_keys(crate::ui::mdview::blockedit::key_bindings());
     cx.bind_keys(crate::ui::archify::paint::key_bindings());
     cx.bind_keys(crate::ui::cells::keys::key_bindings());
+    cx.bind_keys(crate::ui::notebook::outputs::key_bindings());
     cx.bind_keys(crate::ui::code_nav::key_bindings());
     // Last, so an open list's keys win over the bindings of the field in it.
     cx.bind_keys(crate::ui::kit::menu::key_bindings());
