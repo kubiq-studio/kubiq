@@ -112,17 +112,24 @@ impl Socket {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 impl Socket {
-    /// A socket that swallows what is sent, for a test without a kernel.
-    pub fn sink() -> Socket {
+    /// Two connected sockets, for a test without a kernel.
+    pub fn pair() -> (Socket, Socket) {
         let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let (mut far, _) = listener.accept().unwrap();
-        std::thread::spawn(move || io::copy(&mut far, &mut io::sink()));
-        Socket {
+        let near = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (far, _) = listener.accept().unwrap();
+        let socket = |stream| Socket {
             stream,
             buf: Vec::new(),
-        }
+        };
+        (socket(near), socket(far))
+    }
+
+    /// A socket that swallows what is sent.
+    pub fn sink() -> Socket {
+        let (near, mut far) = Socket::pair();
+        std::thread::spawn(move || io::copy(&mut far.stream, &mut io::sink()));
+        near
     }
 }
