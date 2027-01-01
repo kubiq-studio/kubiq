@@ -71,6 +71,9 @@ The canvas has two policies. `canvas_csp` is for its chrome: `frame-src` names t
 Types refuse each text as markup. `stage_csp` reads `stage-policy.txt`, which `_tools/canvas-walls.mjs` reads too. Only the
 pack route answers with `Access-Control-Allow-Origin: *`, because a sandboxed frame has the origin `null`.
 
+`PLOTLY_CSP` is the policy of a chart. `style-src` is inline, because plotly.js writes its own styles, and `img-src` takes
+`data:` and `blob:` for the pictures of a figure and the export. Scripts come from files of the origin only, with no eval.
+
 No remote origin ever appears in a policy. If the page fails to find a font or a chunk, the
 failure must be loud — a CSP that permits the CDN turns a missing mirror file into a silent
 network fetch, which is the supply-chain hole the whole mirror exists to close.
@@ -110,9 +113,9 @@ that last landed.
 
 ## The manifest generator
 
-`_tools/webassets.py`, run through six recipes: `just web-assets` / `web-assets-drawio` / `web-assets-canvas`
-(snapshot, one per tenant) and `just web-assets-verify` / `web-assets-verify-drawio` / `web-assets-verify-canvas` (re-fetch
-everything in that tenant's committed manifest and report drift). `--tenant {excalidraw,drawio,canvas}`
+`_tools/webassets.py`, run through eight recipes: `just web-assets` / `web-assets-drawio` / `web-assets-canvas` / `web-assets-plotly`
+(snapshot, one per tenant) and `just web-assets-verify`, with the suffix `-drawio`, `-canvas` or `-plotly` (re-fetch
+everything in that tenant's committed manifest and report drift). `--tenant {excalidraw,drawio,canvas,plotly}`
 picks which `snapshot` walks; `verify` reads whatever manifest `--out` names and needs no tenant
 of its own.
 
@@ -136,7 +139,8 @@ The `Entry` type itself is shared with Excalidraw's manifest rather than redecla
 `canvas`'s takes named files out of npm tarballs, checks each tarball against the integrity value of the
 registry, and writes the four packs to `manifest_canvas.rs`. jsDelivr serves a tarball file unchanged, so no `+esm` file and no
 file that jsDelivr minified is on the list. Each pack holds the licence text of each library, and an import map with
-short names. `Bundle::own` holds the small modules that Kubiq wrote.
+short names. `Bundle::own` holds the small modules that Kubiq wrote. `plotly` takes `plotly.js-strict-dist-min` by the same
+rule, and writes `manifest_plotly.rs`.
 
 **One deliberate exception to "the cache path mirrors the URL path exactly."** Excalidraw's entries
 keep the jsDelivr path (`npm/@excalidraw/…`) because one import-map prefix rule has to resolve

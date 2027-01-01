@@ -27,7 +27,7 @@ opened, never fallen into.
 
 **The internal browser tab is not a tenant.** `PanelKind::Browser` (`ui/browser.rs`) calls `ui/web_view.rs`'s `open_browser` and bypasses `web_export` entirely — no loopback origin, no bridge, no chrome page, no CSP, no `EnsureWebBundle` — because it loads whatever the user types. Nothing here applies to it; `D224`.
 
-Four tenants exist: `demo` (static chrome, no vendor bytes), `excalidraw` (templated chrome, an
+Five tenants exist: `demo` (static chrome, no vendor bytes), `excalidraw` (templated chrome, an
 npm package mirrored off jsDelivr) and `drawio` (static chrome framing a whole mirrored webapp in
 an iframe, off GitHub's tree API instead — jsDelivr will not list a package that large). The recipe
 for a further one is in `reference/recipe.md`.
@@ -45,6 +45,16 @@ conversation, not an editor of a file:
 - **It has its own frames**, `ToCanvas` and `FromCanvas` in `bridge.rs`. Its Rust side is `app/canvas.rs`, not `app/web_panel.rs`.
 - **Run `just canvas-walls` after each change** of a file in `assets/web/canvas/`, or of the stage routes. The probe reads the
   files that ship. Add each new attack to it. Never make a wall weaker for a library.
+
+The fifth, `plotly`, draws one chart of a notebook. It is a tab and not an editor of a file:
+
+- **Its tab is the extension panel `kubiq.chart`.** Its Rust side is `app/notebook_outputs.rs`, `ui/notebook/chart.rs`
+  and `state/notebook_charts.rs`, not `app/web_panel.rs`. It has no `ViewerKind`.
+- **Only the data of a figure crosses.** `ToChart::Open` carries the data, the layout and the frames. No script or HTML of a
+  notebook reaches the page. The page answers with `FromWeb`.
+- **The chrome is static**, and `PLOTLY_CSP` has no `unsafe-eval` and no inline script. Keep the strict build of plotly.js
+  for that reason. A map does not draw, because its outlines are on a remote origin.
+- **The local host fetches the bundle**, as for the packs of the canvas.
 
 ## Read first
 
@@ -101,7 +111,7 @@ changing the policy itself, as `D108` and `D109` did for editing and for the lay
 | `Message::{EnsureWebBundle, WebBundlePending, WebBundleReady, WebBundleFailed}` — every one carries a plain `app: String` | a `Bundle` const in `web_assets/mod.rs`, and its entry in `WebAssets::pinned`'s vec |
 | the coordinator's `EnsureWebBundle` arm — it dispatches by string inside `ensure` | `assets/web/<app>/{index.html,app.js}` and their `build.rs` rows |
 | `ui/web_view.rs` — keyed by tab, mark-and-sweep, platform-gated | a `ViewerKind` variant and its extension |
-| `ToWeb`/`FromWeb` — document, palette, save, error, shared by every tenant | a new frame, *only* if the protocol genuinely differs — draw.io's `Preview { svg }` is the one so far, for the Preview position of a format with no native painter. A `format` on `Open` (`web_format`) makes a session read-only. Mermaid's `Interactive` layout uses it in the Excalidraw tenant (`D245`). The canvas has a second pair, `ToCanvas`/`FromCanvas` |
+| `ToWeb`/`FromWeb` — document, palette, save, error, shared by every tenant | a new frame, *only* if the protocol genuinely differs — draw.io's `Preview { svg }` is the one so far, for the Preview position of a format with no native painter. A `format` on `Open` (`web_format`) makes a session read-only. Mermaid's `Interactive` layout uses it in the Excalidraw tenant (`D245`). The canvas has a second pair, `ToCanvas`/`FromCanvas`, and a chart has `ToChart` |
 
 **A bundle-backed tenant reaches an already-generalised path.** `WebPanels::bundles` is a
 `HashMap<String, BundleState>` keyed by app id, and `web_editable`, `ensure_web_session`,

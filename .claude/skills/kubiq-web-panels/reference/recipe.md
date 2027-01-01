@@ -75,7 +75,7 @@ faces of it today, one per `--tenant`. **Three generating rules exist, one per t
 `snapshot_excalidraw` walks jsDelivr's package-file API for an npm package's `dist/prod` plus its
 `+esm` dependency closure; `snapshot_drawio` walks the GitHub tree API for a repository tag
 instead, because jsDelivr refuses to list a package over its size ceiling. The rule of the canvas packs takes pinned files
-out of npm tarballs, for libraries with a ready module or script. **Reach for GitHub's
+out of npm tarballs, for libraries with a ready module or script. The `plotly` tenant uses that rule too. **Reach for GitHub's
 tree API whenever your source is a large, non-npm site** rather than trying to force it through
 jsDelivr. A tenant whose shape fits an existing rule passes its own `--version` and `--out`; one
 that does not gets its own `snapshot_<tenant>` function beside the others, and its manifest goes

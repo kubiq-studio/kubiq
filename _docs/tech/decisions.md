@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-29
+updated: 2027-01-01
 verified: 2026-12-29
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -5984,15 +5984,21 @@ subscription is a message), and `kubiq-host/src/notebook/` runs one blocking loo
 channel with a reader thread each. The host owns the `.ipynb` too: read with no size cap, written
 the way its writer wrote it, edited by id-addressed cell operations from windows and agents alike.
 
+A Jupyter Server is a second carrier of the same messages (feature `jupyter-server`): REST for the
+kernel's life, and one blocking WebSocket that one thread owns. The address must be HTTPS, or HTTP on
+loopback. Only a window names a server, and a dialog confirms it. The token stays in the memory of the host.
+
 **Why:** nteract's `runtimelib`/`jupyter-zmq-client` need `tokio` ≥ 1.54 and `bytes` ≥ 1.12.1,
 newer than the lock pins, and bring an async runtime into a host whose workers are threads; the
 client a notebook needs (DEALER, SUB, REQ; no server side, no CURVE) is a few hundred lines with
 no dependency beyond `sha2`. The IDE's buffer is capped at 2 MiB and a notebook with plots is
-larger, so the document cannot be the tab's.
+larger, so the document cannot be the tab's. A server runs code with the rights of its account, so its
+token must not cross in the clear and must not be in a file of a project.
 
 **Cost:** Kubiq maintains a protocol client: ZMTP 3.1 commands, CURVE and IPC transport are not
 spoken (a kernel needing them does not start). Windows' `JPY_INTERRUPT_EVENT` and Job-object kill
-are not done (`G477`). The viewer is a contributed viewer whose tab still reads the file into a
+are written but have not run on Windows (`G477`). The user types a server's token again after a restart
+(`G704`), and a lost connection ends the kernel for the notebook (`G705`). The viewer is a contributed viewer whose tab still reads the file into a
 buffer it never uses (`G478`).
 
 ### D240 — Notebooks and runbooks share one cell layer, not one document type
@@ -6001,8 +6007,9 @@ What both kinds of cell document decide the same way lives once: the `kubiq-cell
 run status and state, staleness marks, `CellDocument`, the `RunGate` decision, `DocEvent`), the
 host's `cells.rs` executor shape, the doc queue carrying `DocEvent`s for a document's bound agent
 (`QueueDocEvent`, beside `D207`'s comments), both MCP servers in `ALWAYS_MCPS` (binding decides
-who is told, never who may act), and `ui/cells/` (zoom dialog, output blocks, bound-agent control,
-the `CellsView` keymap). Each kind keeps its own document model, worker, message pair and viewer.
+who is told, never who may act), and `ui/cells/` (the page with its virtual list, cell frame, find,
+navigator and minimap, the zoom dialog, output blocks, the bound-agent control and the `CellsView`
+keymap). Each kind keeps its own document model, worker and message pair, and a viewer that gives the page its rows.
 
 **Why:** the user's requirement that the two features share one code path; and the two
 proposals' own analysis that their state models must stay opposite (a kernel's hidden state, a

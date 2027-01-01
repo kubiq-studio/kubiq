@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Prerequisites, the complete command reference, what a first build costs, the checks a change has to pass before it lands, and the runbook for a tool an agent cannot run.
 read_when: you are setting the project up, running or testing it, adding a command, or an agent reports that it cannot run a tool
-updated: 2026-12-29
+updated: 2027-01-01
 verified: 2026-12-29
 code_anchors: [Justfile, _tools/ux-shots.py, crates/kubiq/src/app/tour.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/canvas-walls.mjs, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, _devops/scripts/bundle-version.ps1, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, .github/workflows/postgres-live.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
 depends_on: [tech-structure]
@@ -381,6 +381,8 @@ What the check ids mean, and what to do about each, is in `_docs/_meta/librarian
 | `just web-assets-verify-drawio` | The drift check, against the draw.io manifest |
 | `just web-assets-canvas [args]` | Rewrite the manifest of the four canvas packs from the npm tarballs |
 | `just web-assets-verify-canvas` | The drift check, against the manifest of the packs |
+| `just web-assets-plotly [args]` | Rewrite the manifest of plotly.js, for the charts of a notebook, from its npm tarball |
+| `just web-assets-verify-plotly` | The drift check, against the plotly.js manifest |
 | `just canvas-walls [args]` | Attack a canvas stage in the installed Playwright Chromium, and fail on a leak (`D295`). `just canvas-walls ""` prints an address to open in another browser |
 
 The snapshots are taken when the pinned version of a tenant changes, never at runtime, and downloads
@@ -388,9 +390,9 @@ land in a scratch directory outside the tree. Excalidraw's manifest is generated
 `dist/prod` off jsDelivr; draw.io's has no npm package to walk — its webapp is mirrored from the
 `jgraph/drawio` GitHub repository's tree at a tag, because jsDelivr refuses to list a package that
 large, and its own hashes are taken at snapshot rather than read from the source, since GitHub
-publishes none either. The hashes of the canvas packs come from the npm tarballs, after each
-tarball matched the integrity value of the registry. So a pack lists no file that jsDelivr makes itself.
-`_tools/webassets.py snapshot --tenant {excalidraw,drawio,canvas}` is the one script behind these six recipes; `verify` reads whichever manifest `--out` names and needs no
+publishes none either. The hashes of the canvas packs and of plotly.js come from the npm tarballs, after each
+tarball matched the integrity value of the registry. So they list no file that jsDelivr makes itself.
+`_tools/webassets.py snapshot --tenant {excalidraw,drawio,canvas,plotly}` is the one script behind these eight recipes; `verify` reads whichever manifest `--out` names and needs no
 tenant of its own. `web-assets-verify` and `web-assets-verify-drawio` are the cheap check for the one
 event worth failing on: the upstream source changing a file at the pinned version or hash underneath
 the manifest the repository is committed to.

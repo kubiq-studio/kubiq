@@ -23,6 +23,9 @@ Re-exports live in `state/mod.rs`; the work's own records are **not** re-exporte
 | `conversation.rs` | One live agent's conversation (`Conversation`, `ConvBlock`, `Pending`, `Run`) — the largest state module |
 | `figures.rs` | Agents' figures: the shared record (`Shared`), the pictures of a revision, the dialog and its steps, the Copy and Save menu, `fit`, `closed_mermaid`, the composer texts |
 | `canvas.rs` | Agents' canvases: one `Tab` for each open canvas (its session, comments, looks, prompt), and the limits on what a page sends |
+| `notebook.rs` | An open notebook: `Tab`, the mirror of the host's cells that the windows share, and `View`, what one window has of it (selection, mode, open editor). `needs_typed_text` lists the requests that the typed text goes before |
+| `notebook_widgets.rs`, `notebook_charts.rs` | A widget model as a `Control`, with the values that a drag holds; and the open chart tabs with their sessions |
+| `runbook.rs` | The `Runbooks` global: an open runbook's parse, selection and editor |
 | `html_engine.rs`, `html_engine/` | An agent's `html` figure: the `HtmlEngine` seam and its `Registry`, `render` (check, thread, time limit), `takumi.rs` (the engine and its fonts, feature `html-figures`), `raster.rs` (what the SVG costs to rasterise) |
 | `diagrams.rs` | Mermaid: source in, picture out, plus the disk tier that stops it being drawn twice. `Keyed` is a source that keeps its cache keys |
 | `pictures.rs` | `Pictures`: the memory cache of the diagrams and of the figures, limited by count and by bytes, oldest out first |
@@ -91,6 +94,7 @@ this far: a pane is an ID, a title, and an emulator reading one end of the bus.
 | `agents.rs` | The agents screen's behaviour: columns, bench, composers |
 | `figures.rs` | Agents' figures: `picture_of` (the one format `match`), the dialog, the playback, exports, `FigureRender`/`FigureShow` |
 | `canvas.rs` | Agents' canvases: the tab's life (`advance_canvas`), the packs, the requests of the toolbar, and the frames of the page (`canvas_frame`) |
+| `notebook.rs`, `notebook_outputs.rs` | A notebook's requests, events and typed text (`TYPING_PAUSE`, `notebook_flush`); and its charts (the tab, the bundle, the frames) and widget values |
 | `chat.rs`, `panels.rs` | Chat tabs, and the dock's panels |
 | `place.rs` | The return to a project and rail mode: the displayed tab of each group, and the keyboard |
 | `present.rs` | The browser's full screen presentation: enter, leave, double Escape, the window's full screen |
@@ -171,6 +175,9 @@ process, a path on disk or a file descriptor.
 | `conversation/mod.rs` | One live agent's conversation, drawn once for every surface that shows one. `ConversationView` carries `header`/`footer`/`composer` flags; `lifecycle` and `lifecycle_menu_enabled` are read in exactly one place regardless of caller |
 | `conversation/figure.rs`, `conversation/fence.rs` | An agent's figure (card, dialog controls, tab, menus), and a closed Mermaid fence in an agent's prose |
 | `conversation/canvas.rs` | An agent's canvas: the card, and the tab with its toolbar, page, state and prompt line |
+| `cells/` | **The page that a notebook and a runbook both draw in**: `page.rs` (what one window keeps of one document), `list.rs` (the virtual list), `frame.rs` (cell and result boxes, buttons, prose row, notice), `find.rs`, `navigator.rs`, `minimap.rs`, `keys.rs` (the one key table), `output.rs`, `agent.rs`, `zoom.rs`, `settings.rs`. Change the look or a gesture here, not in one viewer |
+| `notebook/` | The notebook viewer over `cells/`: `mod.rs`, `header.rs`, `body.rs`, `cell.rs`, `editing.rs` (the one open editor), `actions.rs` (the keys), `menu.rs`, `outputs.rs` with `table.rs`, `chart.rs` and `widgets.rs`. **A new plain command key goes into the `CellsControl` list** in `outputs::key_bindings`, or it acts on cells while a person types in an output's field |
+| `runbook/` | The runbook viewer over `cells/`: its rows, cells, runs, editors, header and keys |
 | `logs.rs` | The log console, a dock panel like any other |
 | `search.rs` | The project search panel. `hit_line`/`nav_hit_line` draw a hit line for the References panel too |
 | `references.rs` | The References panel (`PanelKind::References`): one name's occurrences grouped by file, the role filters, the status line |
@@ -210,5 +217,6 @@ window headless over a seeded fake bus and writes PNGs to `target/shots/`.
 `db_agent.rs` drives an agent-controlled SQL tab: the tab a host-side shared editor opens, its text
 adopted without echoing back as an edit, one `DbEditorEdit` in flight at a time (T-292), and its
 placement in the centre.
+`notebook.rs` drives the notebook viewer over a fake host, and `notebook_outputs.rs` its tables, charts and widgets.
 `mdview.rs` drives an `MdView` over a buffer (debounced reparse, block commit); `files.rs` holds
 the tab-level half — a block committed in a markdown tab's preview dirties the tab.

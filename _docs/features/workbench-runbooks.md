@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The runbook kind of cell document — a `*.runbook.md` whose fenced cells run as fresh processes with an evidence log — its format and graph, the gate that holds an agent's run, the evidence, the raw output excerpt, the in-place editing in Preview, the viewer's navigator, find and minimap, the agent's tools and the news the bound agent receives.
 read_when: you are changing a runbook — its format, graph, lints, a run, the gate, the evidence, an excerpt, the `kubiq-runbook` tools, the bound agent's news, the provider seam, or the runbook viewer and its in-place editor
-updated: 2026-12-08
+updated: 2027-01-01
 verified: 2026-12-08
 code_anchors: [crates/kubiq-runbook/src/lib.rs, crates/kubiq-runbook/src/edit.rs, crates/kubiq-runbook/src/graph.rs, crates/kubiq-runbook/src/service.rs, crates/kubiq-runbook/src/shell.rs, crates/kubiq-runbook/src/structure.rs, crates/kubiq-runbook/src/guide.md, crates/kubiq-runbook/src/excerpt.rs, crates/kubiq-runbook/src/view.rs, crates/kubiq-runbook/src/evidence.rs, crates/kubiq-runbook/src/project.rs, crates/kubiq/src/app/runbook.rs, crates/kubiq-proto/src/runbook.rs, crates/kubiq-host/src/runbook.rs, crates/kubiq-host/src/mcp/runbook.rs, crates/kubiq/src/ui/runbook/mod.rs, crates/kubiq/src/ui/runbook/body.rs, crates/kubiq/src/ui/runbook/cell.rs, crates/kubiq/src/ui/runbook/runs.rs, crates/kubiq/src/ui/runbook/editing.rs, crates/kubiq/src/ui/runbook/menu.rs, crates/kubiq/src/ui/runbook/prose.rs, crates/kubiq/src/ui/runbook/header.rs, crates/kubiq/src/ui/runbook/actions.rs, crates/kubiq/src/ui/runbook/find.rs, crates/kubiq/src/ui/runbook/navigator.rs, crates/kubiq/src/ui/runbook/minimap.rs, crates/kubiq/src/state/runbook.rs]
 depends_on: [feat-workbench-cells, feat-workbench-ide, tech-transport, tech-architecture]
@@ -355,7 +355,7 @@ document says only what a runbook does. The agent-facing format reference is the
   header's *Collapse all* / *Expand all* does every code cell. A cell's latest run is open, an
   earlier one shut; a click on the run header opens or shuts it. All of that is view state: the
   file is not written. The command and run boxes draw with half the code block's usual padding
-  (`output::text_block_with`, `tight`); notebooks keep theirs. Keys: Shift/Ctrl-Enter approve and run the selected cell
+  (`output::text_block_marked`, `tight`), as the cells of a notebook do. Keys: Shift/Ctrl-Enter approve and run the selected cell
   (answering its pending request), `I I` stops it, F zooms its command.
 - **Keyboard navigation.** The keys act in command mode only: the page has focus and no cell
   editor, find field, navigator field, reason, rename, form or settings field is open. The
@@ -378,21 +378,24 @@ document says only what a runbook does. The agent-facing format reference is the
   second Enter runs it and Escape cancels it. A click on a cell leaves results mode. Row-level
   scrolling only: a result below the fold of a very tall cell is not scrolled to.
 - **Drawing cost.** One parse per text change (`Parsed`), one layout per parse and field; a new
-  layout splices only the changed rows. A `gpui::list` builds only the rows on screen. View state
-  (collapse, an open editor, the find, the scroll) lives in one `Runbooks` global keyed by project
-  and path, so every pane that shows a document in a window shares it.
+  layout splices only the changed rows. The shared `ui/cells/list.rs` builds only the rows on screen.
+  Collapse and an open editor live in the `Runbooks` global, keyed by project and path. The scroll, the
+  find, the navigator and the minimap live in `ui/cells/page.rs`, keyed by the document and the window.
 - **Notify controls.** With an agent bound: an auto-send switch (`RefreshCw`, lit when on) and,
   while it is off, Notify (`Bell`) with `pending_notify` as a badge; the words are tooltips.
-- **Navigator** (`navigator.rs`). *N headings · M cells ▾* in the tab's top row (not in Source)
+- **The shared page.** The navigator, the find, the minimap and the frame of a cell are modules of
+  `ui/cells`, which the notebook uses too. The runbook's own `navigator.rs`, `find.rs` and `minimap.rs`
+  give them its headings, its searched text and its colours.
+- **Navigator.** *N headings · M cells ▾* in the tab's top row (not in Source)
   opens the Markdown view's jump popover: headings and cells in order, a cell under its heading,
   with a status dot (`structure::Mark`): green done, red failed, grey not run, orange stale, blue
   running, muted skipped; a ring for overridden, invalid, interrupted, prelude. The top row's
   entry is marked; a pick scrolls to the row and selects the cell.
-- **Find** (`find.rs`). ⌘F opens the Markdown view's bar (Enter, Shift-Enter, Escape). It searches
+- **Find.** ⌘F opens the Markdown view's bar (Enter, Shift-Enter, Escape). It searches
   the model, not the drawn rows: prose, each command as shown, and each open run box of an
   expanded cell. A step scrolls to the hit's row. Prose hits are highlighted by the Markdown
   renderer; a command or run box with hits is styled text, not selectable while the bar is open.
-- **Minimap** (`minimap.rs`). Off by default; the tab's `⋯` shows it (per tab, not saved): one
+- **Minimap.** Off by default; the tab's `⋯` shows it (per tab, not saved): one
   block for each row in its state's colour, the viewport as a band; a press or drag scrolls.
 - **Prose and type.** Each prose section, and each plain fence (an example, ```` ```mermaid ````
   included), is drawn by the Markdown view's own renderer (`ui::mdview::blocks::row`, one block at

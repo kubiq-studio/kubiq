@@ -5,7 +5,7 @@ kind: tech
 status: draft
 summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, API, store, browser, figure, canvas, publish, share, remote-tool, connector, repository, MCP sign-in, task-source, project provider, assist, notification, web asset, drone-mode, extension and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
 read_when: you are adding, changing or removing a message, or wiring either half to the bus
-updated: 2026-12-29
+updated: 2027-01-01
 verified: 2026-12-27
 code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/ext.rs, crates/kubiq-host/src/ext.rs, crates/kubiq-host/src/mcp/ext.rs, crates/kubiq-proto/src/nav.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/mcp/code_nav.rs, crates/kubiq-proto/src/workspace.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/exec.rs, crates/kubiq-host/src/exec/mod.rs, crates/kubiq-host/src/exec/store.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/figure.rs, crates/kubiq-host/src/figures/mod.rs, crates/kubiq-host/src/figures/placing.rs, crates/kubiq-host/src/figures/illustrator.rs, crates/kubiq-host/src/mcp/figure.rs, crates/kubiq-proto/src/canvas.rs, crates/kubiq-host/src/canvas/mod.rs, crates/kubiq-host/src/canvas/page.rs, crates/kubiq-host/src/canvas/runs.rs, crates/kubiq-host/src/canvas/store.rs, crates/kubiq-host/src/canvas/save.rs, crates/kubiq-host/src/mcp/canvas.rs, crates/kubiq-host/src/shelf.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-proto/src/publish.rs, crates/kubiq-host/src/publish.rs, crates/kubiq/src/app/publish.rs, crates/kubiq-proto/src/share.rs, crates/kubiq-host/src/share/mod.rs, crates/kubiq-host/src/share/send.rs, crates/kubiq-host/src/share/pack.rs, crates/kubiq/src/app/share.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/tests.rs, crates/kubiq-host/src/tests/mod.rs, crates/kubiq-host/src/mcp/testing.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/providers.rs, crates/kubiq-host/src/tasksrc/projects/mod.rs, crates/kubiq-host/src/tasksrc/rights.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/mcp/workspaces.rs, crates/kubiq-host/src/drone_modes.rs, crates/kubiq-host/src/mcp/proxy.rs, crates/kubiq-host/src/mcp/relay.rs, crates/kubiq-host/src/mcp/auth.rs, crates/kubiq-host/src/mcp/sign_in.rs, crates/kubiq-proto/src/api.rs, crates/kubiq-proto/src/spaces.rs, crates/kubiq-spaces/src/proto.rs]
 depends_on: [tech-architecture]
@@ -1171,16 +1171,30 @@ way carries an enum; the records are in `kubiq-proto/src/notebook.rs`, the model
 | `Notebook` | UI → host | `project_id`, `path`, `request: NotebookRequest` | `NotebookEvent` |
 | `NotebookEvent` | host → UI | `project_id`, `path`, `event: Box<NotebookEvent>` | — |
 
-`NotebookRequest` is `Open { default_policy }`, `Close`, `Edit { rev, ops }`, `Undo`,
-`Save { strip_outputs }`, `ResolveKernels { run_project }` (consent to run the project's own
-interpreters to probe them),
-`StartKernel`, `Execute { run, cell }`, `Interrupt`, `Restart { run_all }`, `Shutdown`,
-`InputReply`, `SetPolicy`, `DecideRun`, `Env`, `Bind`, `Ask`. The `Snapshot` (to `Open`) and
-`Kernels` (to `ResolveKernels`) go to the asker; every other event — `Changed` (cell views by id,
-order, stale ids, origin), `Saved`, `Conflict`, `Kernel`, `Running`, `Done`, `InputRequest`,
-`RunRequested`, `RunDecided`, `Policy`, `Bound`, `EnvDone` — goes to every window. `Failed` answers
-the asker. A project served by a drone is refused: kernels run on the host's own machine.
-`NotebookRunId` is minted by whoever asks for a run.
+`NotebookRequest` by group:
+
+| Group | Requests |
+|---|---|
+| The document | `Open { default_policy }`, `Close`, `Edit { rev, ops }`, `Undo`, `Redo`, `Save { strip_outputs, overwrite }`, `Reload` |
+| The clipboard, one for each window, in the host | `Copy { cells, cut }`, `Paste { index }`, `Duplicate { cell }` |
+| The kernel | `ResolveKernels { run_project }` (consent to run the project's own interpreters to probe them), `ListServer { url, token }`, `StartKernel { choice }`, `Interrupt`, `Restart { run_all }`, `Shutdown`, `Env` |
+| A run | `Execute { run, cell }`, `ExecuteRange { range }` (`All`, `Above`, `FromHere`), `InputReply`, `SetPolicy`, `DecideRun` |
+| A widget | `WidgetUpdate { widget, state }`, `WidgetMessage { widget, content }` |
+| The bound agent | `Bind`, `Ask`, `AutoNotify { on }`, `NotifyAgent` |
+
+- **To the asker:** `Snapshot` (to `Open`), `Kernels` (to `ResolveKernels`), `ServerKernels` (to
+  `ListServer`), `EnvDone` and `Failed`.
+- **To every window:** `Changed` (cell views by id, order, stale ids, origin), `Saved`, `Conflict`,
+  `Kernel`, `Widget`, `Notify`, `Running`, `Done`, `InputRequest`, `RunRequested`, `RunDecided`, `Policy`
+  and `Bound`. A window that opens a notebook also receives the live widgets.
+
+`Save` writes nothing when the file differs from the version that the host last read or wrote. The answer is
+`Conflict`, and `overwrite` writes anyway. `KernelChoice` is a `Candidate`, an `Interpreter` by path, or a
+`Server { url, name }`. The token of a Jupyter Server crosses only in a `Secret`, from the window to the
+host, and never comes back. A `ListServer` with no token uses the one that the host holds for that address.
+
+A project served by a drone is refused: kernels run on the host's own machine, or on the Jupyter Server
+that the host calls. `NotebookRunId` is minted by whoever asks for a run.
 
 `QueueDocEvent { project_id, agent_id, event: DocEvent }` (UI → host, and posted by the host's own
 document workers into its inbox) queues a cell document's event for its bound agent on the doc
@@ -4722,10 +4736,10 @@ are the host's — `crates/kubiq-host/src/web_assets/manifest.rs`, generated by 
 and `WebBundleReady` says which one it got. A bundle is versioned by file, so a host that pins
 a newer one simply answers a different `path`.
 
-**`app` names a tenant or a canvas pack.** The host pins six bundles: `excalidraw`, `drawio`, `canvas-core`,
+**`app` names a tenant or a canvas pack.** The host pins seven bundles: `excalidraw`, `drawio`, `plotly`, `canvas-core`,
 `canvas-diagrams`, `canvas-charts` and `canvas-3d` (`Pack::app()`, `web_assets/manifest_canvas.rs`). A pack can also
-have a few small files of Kubiq (`Bundle::own`), which come from the build. A canvas asks the local host for its
-packs, because the page is served on this machine. The two editors ask the active host (`G620`).
+have a few small files of Kubiq (`Bundle::own`), which come from the build. A canvas and a notebook's chart ask the
+local host for their bundles, because the page is served on this machine. The two editors ask the active host (`G620`).
 
 **The first report carries the total with nothing done.** `total` is known before the first byte
 fetched, so the host sends a `WebBundlePending` with `done` at zero before touching the network,

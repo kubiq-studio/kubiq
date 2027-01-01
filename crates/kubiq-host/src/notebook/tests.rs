@@ -933,3 +933,36 @@ fn a_notebook_that_moves_keeps_its_unsaved_edits_and_its_kernel() {
     rig.save(&me, false).unwrap();
     assert_eq!(conflicts(&rig.events()), 1);
 }
+
+/// The windows of one process share a mirror, and the snapshot for a second window empties it.
+#[test]
+fn a_second_window_gets_the_runs_the_question_and_the_conflict() {
+    let mut rig = Rig::new();
+    let first = rig.open();
+    rig.insert(&first, "b", CellKind::Code, "b");
+    let all = RunRange::All;
+    rig.window(&first, NotebookRequest::ExecuteRange { range: all })
+        .unwrap();
+    let id = rig.doc().current.as_ref().unwrap().msg_id.clone();
+    let question = r#"{"prompt":"Name?","password":true}"#;
+    rig.says(Channel::Stdin, "input_request", &id, question);
+    rig.doc().conflict = true;
+    rig.events();
+
+    rig.open();
+    let events = rig.events();
+    let running: Vec<&str> = events
+        .iter()
+        .filter_map(|e| match e {
+            NotebookEvent::Running { cell, .. } => Some(cell.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(matches!(events[0], NotebookEvent::Snapshot { .. }));
+    assert_eq!(running, [rig.cell.as_str(), "b"]);
+    assert!(events.iter().any(|e| matches!(
+        e,
+        NotebookEvent::InputRequest { prompt, password: true, .. } if prompt == "Name?"
+    )));
+    assert_eq!(conflicts(&events), 1);
+}

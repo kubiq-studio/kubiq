@@ -5,7 +5,7 @@ kind: product
 status: current
 summary: What a person can do with Kubiq, grouped by area — agents and chat, panes and layout, projects, the IDE, Git, knowledge base, database, tasks and missions, teams, remote hosts, connectors, notifications and settings — each pointing at the document that owns it.
 read_when: you want the list of what Kubiq does, or you are checking whether a capability exists before proposing it
-updated: 2026-12-28
+updated: 2027-01-01
 verified: 2026-10-09
 review_cycle: quarterly
 depends_on: [prod-overview, feat-workbench, feat-chat, feat-panes, feat-sessions, feat-workbench-agents, feat-workbench-ide, feat-workbench-git, feat-workbench-db, feat-workbench-api, feat-workbench-tasks, feat-workbench-teams, feat-drone, feat-connectors, feat-notifications, feat-logs, feat-stats]
@@ -101,7 +101,7 @@ Owned by [IDE mode](../features/workbench-ide.md).
 - **Untitled buffers.** Open a new buffer and save it where you choose.
 - **Diff against HEAD.** Open a file's change as a tab.
 - **Search panel.** Search file contents across the project.
-- **Notebooks and runbooks.** Run the cells of a Jupyter notebook or of a runbook ([Cell documents](../features/workbench-cells.md), [Runbooks](../features/workbench-runbooks.md)).
+- **Notebooks and runbooks.** Run the cells of a Jupyter notebook or of a runbook. A notebook runs on a local kernel or on a Jupyter Server. It sorts and filters tables, opens interactive Plotly charts and draws the controls of `ipywidgets` ([Cell documents](../features/workbench-cells.md), [Runbooks](../features/workbench-runbooks.md)).
 - **Tests.** Discover and run a project's tests, and read each result.
 
 ## Spaces

@@ -6279,6 +6279,7 @@ dependencies = [
  "kubiq-test",
  "libc",
  "percent-encoding",
+ "serde_json",
  "tempfile",
  "tracing",
 ]

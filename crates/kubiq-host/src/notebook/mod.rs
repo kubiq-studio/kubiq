@@ -296,6 +296,14 @@ struct Run {
     kernel: Option<u64>,
 }
 
+/// The open stdin question of a run.
+struct Input {
+    /// The header of the kernel's request, which the answer names.
+    parent: Json,
+    prompt: String,
+    password: bool,
+}
+
 struct Current {
     run: NotebookRunId,
     origin: Origin,
@@ -306,9 +314,21 @@ struct Current {
     idle: bool,
     replied: bool,
     clear_wait: bool,
-    input_parent: Option<Json>,
+    input: Option<Input>,
     /// An interrupt was sent for this run: an error after it is the interrupt's.
     interrupted: bool,
+}
+
+impl Current {
+    fn input_request(&self) -> Option<NotebookEvent> {
+        let input = self.input.as_ref()?;
+        Some(NotebookEvent::InputRequest {
+            run: self.run,
+            cell: self.cell.clone(),
+            prompt: input.prompt.clone(),
+            password: input.password,
+        })
+    }
 }
 
 impl Run {
@@ -983,6 +1003,22 @@ impl Worker {
                 for p in &doc.pending {
                     asker.send(Self::message(key, run_question(p)));
                 }
+                // The windows of one process share a mirror, and a snapshot empties it.
+                let current = doc.current.iter().map(|c| (c.run, &c.cell, &c.origin));
+                let queued = doc.queue.iter().map(|r| (r.run, &r.cell, &r.origin));
+                let mut live: Vec<NotebookEvent> = current
+                    .chain(queued)
+                    .map(|(run, cell, origin)| NotebookEvent::Running {
+                        run,
+                        cell: cell.clone(),
+                        origin: origin.clone(),
+                    })
+                    .collect();
+                live.extend(doc.current.as_ref().and_then(Current::input_request));
+                live.extend(doc.conflict.then_some(NotebookEvent::Conflict));
+                for event in live {
+                    asker.send(Self::message(key, event));
+                }
             }
             NotebookRequest::Close => self.leave(client, key),
             NotebookRequest::Edit { rev: _, ops } => self.edit(key, |nb| {
@@ -1139,7 +1175,8 @@ impl Worker {
                     .current
                     .as_mut()
                     .filter(|c| c.run == run)
-                    .and_then(|c| c.input_parent.take());
+                    .and_then(|c| c.input.take())
+                    .map(|input| input.parent);
                 if let (Some(parent), Some(kernel)) = (parent, doc.kernel.as_mut()) {
                     kernel.input_reply(parent, &value)?;
                 }
@@ -1655,7 +1692,7 @@ impl Worker {
                         idle: false,
                         replied: false,
                         clear_wait: false,
-                        input_parent: None,
+                        input: None,
                         interrupted: false,
                     });
                     // Every cell's stale mark may have moved.
@@ -1905,10 +1942,8 @@ impl Worker {
             }
             (Channel::Stdin, "input_request") => {
                 if let Some(current) = doc.current.as_mut() {
-                    current.input_parent = Some(msg.header.clone());
-                    events.push(NotebookEvent::InputRequest {
-                        run: current.run,
-                        cell: current.cell.clone(),
+                    current.input = Some(Input {
+                        parent: msg.header.clone(),
                         prompt: msg
                             .content
                             .get("prompt")
@@ -1917,6 +1952,7 @@ impl Worker {
                             .to_string(),
                         password: msg.content.get("password") == Some(&Json::Bool(true)),
                     });
+                    events.extend(current.input_request());
                 }
             }
             _ => {}

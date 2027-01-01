@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Every folder in the workspace, what belongs in it, what must never go in it, and the two crates' division of labour.
 read_when: you are adding a file and are not certain where it goes, or you are new to the repository
-updated: 2026-12-29
+updated: 2027-01-01
 verified: 2026-12-29
 code_anchors: [crates/kubiq-host/src/trust.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq/src/app/browser.rs, Cargo.toml, crates/kubiq-host/src/store/usage.rs, crates/kubiq-host/src/store/project_dir.rs, crates/kubiq-host/src/kb/mod.rs, crates/kubiq-host/src/lib.rs, crates/kubiq/Cargo.toml, crates/kubiq-proto/Cargo.toml, crates/kubiq-host/Cargo.toml, crates/kubiq-app/Cargo.toml, crates/kubiq-drone/Cargo.toml, crates/kubiq-tunnel/Cargo.toml, vendor/gpui-terminal/Cargo.toml, _tools/icns.py]
 depends_on: [tech-architecture]
@@ -463,7 +463,7 @@ interface does not depend on the host, so a module in the wrong crate does not c
 | `kubiq-host/src/mcp/testing.rs`, `mcp/discovery.rs` | The `kubiq-tests` server (run, results, cancel) and the `kubiq-discovery` server (propose, withdraw, note, done) | A tool that saves a discovery |
 | `kubiq-http/src/` | The HTTP request engine: OpenCollection files, variables, masking, curl, and behind `client` the blocking client | A GPUI type or a Kubiq crate |
 | `kubiq-cells/src/` | The shared layer of the cell documents: `Origin`, `RunStatus`, `RunMarks`, `CellDocument`, and behind `process` the process control | A common document type |
-| `kubiq-notebook/src/` | The notebook engine: the `.ipynb` file, the live notebook, outputs, the Jupyter wire | A GPUI type, another Kubiq crate than `kubiq-cells`, or I/O |
+| `kubiq-notebook/src/` | The notebook engine: the `.ipynb` file, the live notebook, outputs with their tables, charts and widget models, the Jupyter wire | A GPUI type, another Kubiq crate than `kubiq-cells`, or I/O |
 | `kubiq-runbook/src/` | The runbook engine: format, model, lint, graph, evidence, and behind `service` the worker | A GPUI type or a stored derived state |
 | `kubiq-archify/src/` | The Archify engine: format, validation, layout, scene, SVG | A GPUI type, a process, a socket or a window |
 | `kubiq-figure/src/` | Agent figures: the model the wire holds, the page and A2UI checks, the time limit, and behind `draw` the layout | A GPUI type |
