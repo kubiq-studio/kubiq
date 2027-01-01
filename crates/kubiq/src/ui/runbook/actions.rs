@@ -145,185 +145,119 @@ pub(super) fn actions(
     };
     let fold = Rc::new(fold);
     let fold_open = fold.clone();
-    root.on_action(cx.listener(move |this, _: &keys::RunAdvance, _w, cx| {
-        r1(this, cx);
-        with_tab(cx, &k_adv, |t| t.result = None);
-        m1(cx, true);
-    }))
-    .on_action(cx.listener(move |this, _: &keys::RunInPlace, _w, cx| r2(this, cx)))
-    .on_action(cx.listener(move |_this, _: &keys::SelectNext, _w, cx| m2(cx, true)))
-    .on_action(cx.listener(move |_this, _: &keys::SelectPrev, _w, cx| m3(cx, false)))
-    .on_action(
-        cx.listener(move |this, _: &keys::CollapseSelected, _w, cx| {
-            fold(this, &k_fold, &ids_fold, &res_fold, false, cx)
-        }),
-    )
-    .on_action(cx.listener(move |this, _: &keys::ExpandSelected, _w, cx| {
-        fold_open(this, &k_open, &ids_open, &res_open, true, cx)
-    }))
-    // Shift-Down: open the cell and enter results mode on its first result.
-    .on_action(cx.listener(move |_this, _: &keys::EnterResults, _w, cx| {
-        with_tab(cx, &k_res, |t| {
-            let at = t
-                .selected
-                .as_ref()
-                .and_then(|s| ids_res.iter().position(|i| i == s));
-            if let Some(cell) = t.selected.clone() {
-                t.shut.remove(&cell);
-            }
-            t.result = first_result(&counts_res, at);
-        });
-        cx.notify();
-    }))
-    // Enter: answers the run confirmation when one is open, else runs the selected cell. A
-    // confirmation takes its answer from this key, so the next Enter runs it.
-    .on_action(cx.listener(move |this, _: &keys::EditMode, window, cx| {
-        let confirm = runbooks(cx)
-            .tabs
-            .get(&k_enter)
-            .and_then(|t| t.confirm.clone());
-        if let Some(c) = confirm {
-            this.runbook_send(
-                &k_enter,
-                RunbookRequest::Run {
-                    approvals: c.approvals,
-                    options: c.options,
-                },
-            );
-            with_tab(cx, &k_enter, |t| t.confirm = None);
-        } else {
-            r3(this, cx);
-            focus_page(&k_enter, window, cx);
-        }
-        cx.notify();
-    }))
-    // Escape: cancels the confirmation, else leaves results mode. Anything else is not ours.
-    .on_action(cx.listener(move |_this, _: &keys::Back, window, cx| {
-        let used = with_tab(cx, &k_back, |t| {
-            t.confirm.take().is_some() || t.result.take().is_some()
-        });
-        if used == Some(true) {
-            focus_page(&k_back, window, cx);
-            cx.notify();
-        } else {
-            cx.propagate();
-        }
-    }))
-    .on_action(
-        cx.listener(move |_this, _: &keys::GoToCell, window, cx| {
-            navigator::open(&k_nav, window, cx)
-        }),
-    )
-    .on_action(cx.listener(move |this, _: &keys::InterruptChord, _w, cx| {
-        let second = with_tab(cx, &k_stop, |t| {
-            let second = t.chord == Some('i');
-            t.chord = if second { None } else { Some('i') };
-            second
-        });
-        if second == Some(true)
-            && let Some(cell) = runbooks(cx)
-                .tabs
-                .get(&k_stop)
-                .and_then(|t| t.selected.clone())
-        {
-            this.runbook_send(&k_stop, RunbookRequest::Stop { cell });
-        }
-    }))
-    .on_action(cx.listener(move |_this, _: &keys::ZoomCell, _w, cx| {
-        let Some(tab) = runbooks(cx).tabs.get(&k_zoom) else {
-            return;
-        };
-        let Some(cell) = tab.selected.clone() else {
-            return;
-        };
-        let shown = tab
-            .snapshot
-            .as_ref()
-            .and_then(|s| s.commands.get(&cell))
-            .map(|c| (c.display.clone(), format!("{} · hash {}", c.shell, c.hash)));
-        if let Some((text, facts)) = shown {
-            cells::zoom::open_text(cx, format!("#{cell}"), facts, text, None);
-        }
-    }))
-    .on_action({
-        let k = key.clone();
-        cx.listener(move |_this, _: &keys::FindInCells, window, cx| open_find(&k, window, cx))
-    })
-    // The minimap's drag, tracked on the whole tab: its first pixel is usually off the strip.
-    .on_mouse_move({
-        let k = key.clone();
-        cx.listener(move |_this, event: &gpui::MouseMoveEvent, _w, cx| {
-            let tab = md_tab(cx, &k);
-            let mini = tab.mini.clone();
-            if !mini.borrow().dragging {
-                return;
-            }
-            if event.pressed_button != Some(gpui::MouseButton::Left) {
-                mini.borrow_mut().dragging = false;
-                return;
-            }
-            if let Some(list) = tab.list.clone() {
-                minimap::scrub(&mini, &list, event.position.y);
-                cx.notify();
-            }
-        })
-    })
-    .on_mouse_up(gpui::MouseButton::Left, {
-        let k = key.clone();
-        cx.listener(move |_this, _: &gpui::MouseUpEvent, _w, cx| {
-            md_tab(cx, &k).mini.borrow_mut().dragging = false;
-        })
-    })
-    .on_action(cx.listener(move |this, _: &keys::SaveCells, window, cx| {
-        commit_edit(&k_save, &b_save, window, cx);
-        this.save_file(&f_save, window, cx);
-    }))
-    // The prose's text selections, as in the Markdown view: a press drops them (before the block
-    // under the pointer starts its own), ⌘C copies one, Escape closes the zoom.
-    .capture_any_mouse_down({
-        let k = key.clone();
-        cx.listener(move |_this, _, _w, cx| {
-            // Every selection is cleared, so no short-circuit here.
-            let mut cleared = false;
-            for selection in md_tab(cx, &k).selections.values() {
-                cleared |= selection.clear();
-            }
-            if cleared {
-                cx.notify();
-            }
-        })
-    })
-    .on_key_down({
-        let k = key.clone();
-        cx.listener(move |_this, event: &gpui::KeyDownEvent, window, cx| {
-            let key = event.keystroke.key.as_str();
-            let secondary = event.keystroke.modifiers.secondary(cx);
-            let tab = md_tab(cx, &k);
-            if key == "escape" && tab.zoom.is_some() {
-                tab.zoom = None;
-                cx.stop_propagation();
-                cx.notify();
-            } else if key == "escape" && tab.find.open {
-                close_find(&k, window, cx);
-                cx.stop_propagation();
-            } else if key == "c" && secondary {
-                let selections: Vec<Selection> = tab.selections.values().cloned().collect();
-                if selections.iter().any(|s| s.copy(cx)) {
-                    cx.stop_propagation();
+    let root = root
+        .on_action(cx.listener(move |this, _: &keys::RunAdvance, _w, cx| {
+            r1(this, cx);
+            with_tab(cx, &k_adv, |t| t.result = None);
+            m1(cx, true);
+        }))
+        .on_action(cx.listener(move |this, _: &keys::RunInPlace, _w, cx| r2(this, cx)))
+        .on_action(cx.listener(move |_this, _: &keys::SelectNext, _w, cx| m2(cx, true)))
+        .on_action(cx.listener(move |_this, _: &keys::SelectPrev, _w, cx| m3(cx, false)))
+        .on_action(
+            cx.listener(move |this, _: &keys::CollapseSelected, _w, cx| {
+                fold(this, &k_fold, &ids_fold, &res_fold, false, cx)
+            }),
+        )
+        .on_action(cx.listener(move |this, _: &keys::ExpandSelected, _w, cx| {
+            fold_open(this, &k_open, &ids_open, &res_open, true, cx)
+        }))
+        // Shift-Down: open the cell and enter results mode on its first result.
+        .on_action(cx.listener(move |_this, _: &keys::EnterResults, _w, cx| {
+            with_tab(cx, &k_res, |t| {
+                let at = t
+                    .selected
+                    .as_ref()
+                    .and_then(|s| ids_res.iter().position(|i| i == s));
+                if let Some(cell) = t.selected.clone() {
+                    t.shut.remove(&cell);
                 }
+                t.result = first_result(&counts_res, at);
+            });
+            cx.notify();
+        }))
+        // Enter: answers the run confirmation when one is open, else runs the selected cell. A
+        // confirmation takes its answer from this key, so the next Enter runs it.
+        .on_action(cx.listener(move |this, _: &keys::EditMode, window, cx| {
+            let confirm = runbooks(cx)
+                .tabs
+                .get(&k_enter)
+                .and_then(|t| t.confirm.clone());
+            if let Some(c) = confirm {
+                this.runbook_send(
+                    &k_enter,
+                    RunbookRequest::Run {
+                        approvals: c.approvals,
+                        options: c.options,
+                    },
+                );
+                with_tab(cx, &k_enter, |t| t.confirm = None);
+            } else {
+                r3(this, cx);
+                focus_page(&k_enter, window, cx);
             }
-        })
-    })
+            cx.notify();
+        }))
+        // Escape: cancels the confirmation, else leaves results mode. Anything else is not ours.
+        .on_action(cx.listener(move |_this, _: &keys::Back, window, cx| {
+            let used = with_tab(cx, &k_back, |t| {
+                t.confirm.take().is_some() || t.result.take().is_some()
+            });
+            if used == Some(true) {
+                focus_page(&k_back, window, cx);
+                cx.notify();
+            } else {
+                cx.propagate();
+            }
+        }))
+        .on_action(cx.listener(move |_this, _: &keys::GoToCell, window, cx| {
+            cells::navigator::open(&k_nav, window, cx)
+        }))
+        .on_action(cx.listener(move |this, _: &keys::InterruptChord, _w, cx| {
+            let second = with_tab(cx, &k_stop, |t| {
+                let second = t.chord == Some('i');
+                t.chord = if second { None } else { Some('i') };
+                second
+            });
+            if second == Some(true)
+                && let Some(cell) = runbooks(cx)
+                    .tabs
+                    .get(&k_stop)
+                    .and_then(|t| t.selected.clone())
+            {
+                this.runbook_send(&k_stop, RunbookRequest::Stop { cell });
+            }
+        }))
+        .on_action(cx.listener(move |_this, _: &keys::ZoomCell, _w, cx| {
+            let Some(tab) = runbooks(cx).tabs.get(&k_zoom) else {
+                return;
+            };
+            let Some(cell) = tab.selected.clone() else {
+                return;
+            };
+            let shown = tab
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.commands.get(&cell))
+                .map(|c| (c.display.clone(), format!("{} · hash {}", c.shell, c.hash)));
+            if let Some((text, facts)) = shown {
+                cells::zoom::open_text(cx, format!("#{cell}"), facts, text, None);
+            }
+        }))
+        .on_action(cx.listener(move |this, _: &keys::SaveCells, window, cx| {
+            commit_edit(&k_save, &b_save, window, cx);
+            this.save_file(&f_save, window, cx);
+        }));
+    cells::page::gestures(root, key, cx)
 }
 
 /// Scrolls the body so `cell`'s row is on screen.
 fn reveal(key: &Key, cell: &str, cx: &mut Context<AppState>) {
-    let tab = md_tab(cx, key);
-    let row = tab
+    let row = md_tab(cx, key)
         .layout
         .as_ref()
         .and_then(|l| l.anchors.get(cell).copied());
-    if let (Some(list), Some(row)) = (tab.list.clone(), row) {
+    if let (Some(list), Some(row)) = (page(cx, key).list.clone(), row) {
         list.scroll_to_reveal_item(row);
     }
 }

@@ -9,23 +9,10 @@ pub(super) fn more_button(
     id: gpui::ElementId,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let (entity, k) = (cx.entity(), key.clone());
-    kit::icon_button_if(
-        id,
-        IconName::EllipsisVertical,
-        "More",
-        true,
-        move |event, window, cx| {
-            let at = event.position();
-            let at: (f32, f32) = (at.x.into(), at.y.into());
-            let (k, section) = (k.clone(), section.clone());
-            handler(&entity, move |_this, _w, cx| {
-                with_tab(cx, &k, |t| t.menu = Some((section.clone(), at)));
-                cx.notify();
-            })(window, cx)
-        },
-    )
-    .into_any_element()
+    let k = key.clone();
+    cells::frame::more_button(id, cx, move |at, cx| {
+        with_tab(cx, &k, |t| t.menu = Some((section.clone(), at)));
+    })
 }
 
 /// What a section menu row does.

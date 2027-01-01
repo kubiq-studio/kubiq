@@ -6,10 +6,7 @@
 //! are drawn inside its row, so a cell is one row with its results.
 
 use super::*;
-use gpui::{ListAlignment, ListState, list};
-
-/// Pixels built past each edge of the viewport, so a scroll does not show a row appear.
-const OVERDRAW: f32 = 300.;
+use crate::ui::cells::list::{self, Tones};
 
 /// One row of the body.
 pub(super) enum Row {
@@ -52,9 +49,6 @@ pub(super) struct Layout {
     pub(super) serial: u64,
 }
 
-/// The layouts built so far: each gets the next number as its serial.
-static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 /// A row's text, hashed: its kind and the bytes of every block it draws.
 fn signature(row: &Row, text: &str, blocks: &[kubiq_runbook::format::Block]) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -76,21 +70,6 @@ fn signature(row: &Row, text: &str, blocks: &[kubiq_runbook::format::Block]) -> 
     }
     std::mem::discriminant(row).hash(&mut h);
     h.finish()
-}
-
-/// The rows of `new` that differ from `old`, as `ListState::splice` takes them: the range of old
-/// rows to replace and how many new rows stand there. `None` when every row is the same.
-fn changed(old: &[u64], new: &[u64]) -> Option<(std::ops::Range<usize>, usize)> {
-    let head = old.iter().zip(new).take_while(|(a, b)| a == b).count();
-    let tail = old[head..]
-        .iter()
-        .rev()
-        .zip(new[head..].iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
-    let range = head..old.len() - tail;
-    let count = new.len() - head - tail;
-    (!range.is_empty() || count > 0).then_some((range, count))
 }
 
 /// The rows of `parsed` with the editor open on `target`, if any.
@@ -197,7 +176,7 @@ fn build(parsed: &Parsed, target: Option<&Target>) -> Layout {
     let signatures = rows.iter().map(|r| signature(r, text, blocks)).collect();
     Layout {
         signatures,
-        serial: SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        serial: list::serial(),
         generation: parsed.generation,
         target: target.cloned(),
         place,
@@ -216,17 +195,10 @@ struct RowCtx {
     parsed: Rc<Parsed>,
     layout: Rc<Layout>,
     file_key: String,
-    page: Metrics,
+    metrics: Metrics,
     buffer: Entity<EditorState>,
     unsaved: bool,
     can_edit: bool,
-}
-
-/// The tab's list state; the list measures the rows it draws and keeps their heights.
-pub(super) fn list_state(tab: &mut MdTab) -> ListState {
-    tab.list
-        .get_or_insert_with(|| ListState::new(0, ListAlignment::Top, px(OVERDRAW)))
-        .clone()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -235,7 +207,7 @@ pub(super) fn body(
     parsed: &Rc<Parsed>,
     file_key: &str,
     app: &AppState,
-    page: &Metrics,
+    metrics: &Metrics,
     buffer: &Entity<EditorState>,
     unsaved: bool,
     cx: &mut Context<AppState>,
@@ -246,41 +218,26 @@ pub(super) fn body(
         .get(key)
         .and_then(|t| t.edit.as_ref())
         .map(|e| e.target.clone());
-    let (layout, state) = {
+    let state = list::list_state(page(cx, key));
+    let layout = {
         let tab = md_tab(cx, key);
-        let state = list_state(tab);
-        let layout = match &tab.layout {
+        match &tab.layout {
             Some(l) if l.generation == parsed.generation && l.target == target => l.clone(),
             _ => {
                 let l = Rc::new(build(parsed, target.as_ref()));
-                // Only the rows whose text moved are spliced: the others keep their measured
-                // height, and the list keeps the reader's place across rows added above it.
-                let old: &[u64] = match &tab.layout {
-                    Some(o) if state.item_count() == o.signatures.len() => &o.signatures,
-                    _ => &[],
-                };
-                let old = if old.is_empty() && state.item_count() > 0 {
-                    // No layout the list's rows were counted from: replace them all.
-                    state.reset(l.rows.len());
-                    None
-                } else {
-                    changed(old, &l.signatures)
-                };
-                if let Some((range, count)) = old {
-                    state.splice(range, count);
-                }
+                let old = tab.layout.as_ref().map(|o| o.signatures.as_slice());
+                list::splice(&state, old, &l.signatures);
                 tab.layout = Some(l.clone());
                 l
             }
-        };
-        (layout, state)
+        }
     };
     // The rows read the diagrams back while they draw.
     for doc in &layout.diagrams {
-        mdview::fences::publish(app, doc, Some(page.column));
+        mdview::fences::publish(app, doc, Some(metrics.column));
     }
     // A link's jump, answered from the rows' numbers.
-    if let Some(target) = md_tab(cx, key).jump.take() {
+    if let Some(target) = page(cx, key).jump.take() {
         match layout.anchors.get(&target) {
             Some(row) => {
                 state.scroll_to_reveal_item(*row);
@@ -295,83 +252,53 @@ pub(super) fn body(
             }
         }
     }
-    let (width, selections) = {
-        let tab = md_tab(cx, key);
-        (
-            tab.width.clone(),
-            tab.selections.values().cloned().collect::<Vec<_>>(),
-        )
-    };
     // The find's hits, for the rows to read back while they draw.
     find::refresh(key, parsed, &layout, unsaved, cx);
-    let find_bar = find_bar(key, cx);
-    let strip = minimap::shown(file_key, cx).then(|| {
-        let snap = runbooks(cx).tabs.get(key).and_then(|t| t.snapshot.clone());
-        let mini = md_tab(cx, key).mini.clone();
-        let tones = minimap::tones_for(&mini, &layout, &parsed.book, snap.as_ref());
-        minimap::strip(key, mini, state.clone(), tones, cx)
-    });
-    let mini = md_tab(cx, key).mini.clone();
-    let bar = crate::ui::kit::scrollbar(
-        eid("rb-body-bar", &key.1),
-        &minimap::bar(&mini, &layout, &state),
-    );
-    let rows = Rc::new(RowCtx {
+    let snap = runbooks(cx).tabs.get(key).and_then(|t| t.snapshot.clone());
+    let tones = {
+        let (layout, parsed) = (layout.clone(), parsed.clone());
+        Tones {
+            stamp: snap.as_ref().map_or(0, |s| Rc::as_ptr(s) as u64),
+            tones: move || minimap::tones(&layout, &parsed.book, snap.as_deref()),
+        }
+    };
+    let serial = layout.serial;
+    let rows = RowCtx {
         key: key.clone(),
         parsed: parsed.clone(),
         layout,
         file_key: file_key.to_string(),
-        page: page.clone(),
+        metrics: metrics.clone(),
         buffer: buffer.clone(),
         unsaved,
         can_edit,
-    });
-    let view = cx.entity();
-    let column = div()
-        .flex_1()
-        .min_w(px(0.))
-        .h_full()
-        .relative()
-        .flex()
-        .flex_col()
-        .child(
-            list(state, move |ix, window, cx| {
-                // Rows are built lazily, after the tab's own draw has ended.
-                let rows = rows.clone();
-                view.update(cx, |_this, cx| row(&rows, ix, window, cx))
-            })
-            .flex_1()
-            .min_h(px(0.)),
-        )
-        .child(page_canvas(width, selections))
-        .child(bar)
-        .children(find_bar);
-    div()
-        .id(eid("rb-body", &key.1))
-        .flex_1()
-        .min_h(px(0.))
-        .relative()
-        .flex()
-        .flex_row()
-        .child(column)
-        .children(strip)
-        .into_any_element()
+    };
+    list::body(
+        key,
+        file_key,
+        serial,
+        tones,
+        move |_this, ix, window, cx| row(&rows, ix, window, cx),
+        cx,
+    )
 }
 
-/// The one row the list asked for. The gaps are padding: a root element's margin is invisible to
-/// `gpui::list`.
-fn row(r: &RowCtx, ix: usize, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
-    let Some(item) = r.layout.rows.get(ix) else {
-        return div().into_any_element();
-    };
+/// The one row the list asked for.
+fn row(
+    r: &RowCtx,
+    ix: usize,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
+    let item = r.layout.rows.get(ix)?;
     let (key, book) = (&r.key, &r.parsed.book);
-    let drawn = match item {
+    match item {
         Row::Editor => Some(editor_view(key, &r.buffer, None, cx)),
         Row::Prose { block, doc } => Some(prose_row(
             key,
             *block,
             doc.clone(),
-            &r.page,
+            &r.metrics,
             r.can_edit,
             &r.buffer,
             cx,
@@ -405,23 +332,12 @@ fn row(r: &RowCtx, ix: usize, window: &mut Window, cx: &mut Context<AppState>) -
             _ => None,
         },
         Row::First => r.can_edit.then(|| first_section(key, &r.buffer, cx)),
-    };
-    let Some(drawn) = drawn else {
-        return div().into_any_element();
-    };
-    let last = ix + 1 == r.layout.rows.len();
-    div()
-        .w_full()
-        .px_3()
-        .when(ix == 0, |d| d.pt_2())
-        .map(|d| if last { d.pb_2() } else { d.pb_1p5() })
-        .child(drawn)
-        .into_any_element()
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::changed;
+    use crate::ui::cells::list::changed;
 
     #[test]
     fn only_the_rows_that_moved_are_spliced() {

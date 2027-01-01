@@ -214,7 +214,17 @@ pub(super) fn header(
             cx,
         ));
         if let Some(agent) = bound {
-            bar.push(notify_controls(app, key, agent, snap.as_deref(), cx));
+            let (k1, k2) = (key.clone(), key.clone());
+            bar.push(cells::agent::notify_controls(
+                app,
+                &format!("rb-notify-{}", key.1),
+                agent,
+                snap.as_ref().is_some_and(|s| s.auto_notify),
+                snap.as_ref().map_or(0, |s| s.pending_notify as usize),
+                move |this, on, cx| this.runbook_set_auto_notify(&k1, on, cx),
+                move |this, cx| this.runbook_notify_agent(&k2, cx),
+                cx,
+            ));
         }
     }
 
@@ -260,24 +270,15 @@ pub(super) fn header(
             );
         }
     }
-    let banner = |text: String, colour: gpui::Rgba, soft: gpui::Rgba| {
-        kit::slab(colour)
-            .w_full()
-            .px_2()
-            .py_1()
-            .bg(soft)
-            .text_size(theme::font(Family::Chrome, Role::Body))
-            .child(text)
-    };
     if shut {
     } else if let Some(why) = &locked {
-        col = col.child(banner(
+        col = col.child(band(
             format!("Runs nothing: {why}"),
             theme::info(),
             theme::info_soft(),
         ));
     } else if unsaved {
-        col = col.child(banner(
+        col = col.child(band(
             "Unsaved changes: save to run — a run binds the saved command".into(),
             theme::warning(),
             theme::warning_soft(),
@@ -290,33 +291,23 @@ pub(super) fn header(
         } else {
             (theme::success(), theme::success_soft())
         };
-        col = col.child(
-            kit::slab(edge)
-                .w_full()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .pl_2()
-                .bg(soft)
-                .text_size(theme::font(Family::Chrome, Role::Body))
-                .child(notice_text(key, text, notice_cell, cx))
-                .child(button(
-                    eid("rb-notice-x", &key.1),
-                    IconName::Close,
-                    "Dismiss",
-                    true,
-                    cx,
-                    move |_this, _w, cx| {
-                        with_tab(cx, &k, |t| t.notice = None);
-                    },
-                )),
-        );
+        let words = notice_text(key, text, notice_cell, cx);
+        col = col.child(cells::frame::notice(
+            eid("rb-notice-x", &key.1),
+            edge,
+            soft,
+            words,
+            cx,
+            move |cx| {
+                with_tab(cx, &k, |t| t.notice = None);
+            },
+        ));
     }
     if let Some(c) = confirm {
         let (entity, k, k2) = (cx.entity(), key.clone(), key.clone());
         let c2 = c.clone();
         col = col.child(
-            banner(c.message.clone(), theme::warning(), theme::warning_soft())
+            band(c.message.clone(), theme::warning(), theme::warning_soft())
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -429,185 +420,29 @@ fn notice_text(
     .into_any_element()
 }
 
-/// While cells run: a dot in the running colour, `#id` (or `3 running`) and how long the oldest
-/// has run. A click jumps to a running cell and selects it, the next one on each click. A timer
-/// draws the header again each second, so the time moves while a cell prints nothing.
+/// The running cells of `snap`, as the shared indicator takes them, and how long the oldest has
+/// run.
 fn running_indicator(
     key: &Key,
     snap: Option<&kubiq_proto::runbook::Snapshot>,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let running: Vec<(String, String)> = snap
-        .map(|s| {
-            s.attempts
-                .iter()
-                .filter(|a| a.status == "running")
-                .map(|a| (a.cell.clone(), a.at.clone()))
-                .collect()
-        })
-        .unwrap_or_default();
-    let elapsed = running
-        .iter()
-        .filter_map(|(_, at)| chrono::DateTime::parse_from_rfc3339(at).ok())
+    let running = || {
+        snap.into_iter()
+            .flat_map(|s| s.attempts.iter().filter(|a| a.status == "running"))
+    };
+    let elapsed = running()
+        .filter_map(|a| chrono::DateTime::parse_from_rfc3339(&a.at).ok())
         .min()
         .map(|start| {
-            let secs = (chrono::Utc::now() - start.with_timezone(&chrono::Utc))
-                .num_seconds()
-                .max(0);
-            if secs >= 3600 {
-                format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
-            } else {
-                format!("{}:{:02}", secs / 60, secs % 60)
-            }
+            (chrono::Utc::now() - start.with_timezone(&chrono::Utc))
+                .to_std()
+                .unwrap_or_default()
         });
-    let label = match running.as_slice() {
-        [(cell, _)] => format!("#{cell}"),
-        many => format!("{} running", many.len()),
-    };
-    // One tick at a time: the timer redraws, and the next draw starts the next.
-    if elapsed.is_some() && !std::mem::replace(&mut md_tab(cx, key).ticking, true) {
-        let k = key.clone();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_secs(1))
-                .await;
-            this.update(cx, |_this, cx| {
-                md_tab(cx, &k).ticking = false;
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-    let cells: Vec<String> = running.into_iter().map(|(c, _)| c).collect();
-    let tip = if cells.len() == 1 {
-        "Go to the running cell".to_string()
-    } else {
-        format!(
-            "Go to the next running cell: {}",
-            cells
-                .iter()
-                .map(|c| format!("#{c}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    };
-    let (entity, k) = (cx.entity(), key.clone());
-    div()
-        .id(eid("rb-running", &key.1))
-        .flex()
-        .items_center()
-        .gap_1p5()
-        .px_1()
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::hover()))
-        .text_size(theme::font(Family::Chrome, Role::Label))
-        .text_color(theme::info())
-        .child(
-            div()
-                .size(px(7.))
-                .flex_none()
-                .rounded_full()
-                .bg(theme::info()),
-        )
-        .child(div().font_family(theme::MONO_FONT).child(label))
-        .children(elapsed.map(|e| {
-            div()
-                .font_family(theme::MONO_FONT)
-                .text_color(theme::text_muted())
-                .child(e)
-        }))
-        .tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-        })
-        .on_click(move |_, window, cx| {
-            let (k, cells) = (k.clone(), cells.clone());
-            handler(&entity, move |_this, _w, cx| {
-                // The link jump: scrolls the list to the cell's row and selects it.
-                let tab = md_tab(cx, &k);
-                let at = tab.running_at % cells.len().max(1);
-                tab.running_at = at + 1;
-                tab.jump = cells.get(at).cloned();
-                cx.notify();
-            })(window, cx)
-        })
-        .into_any_element()
-}
-
-/// Beside the bound agent: the auto-send switch, and while it is off the Notify button with the
-/// count of queued events as a badge. Icon buttons, the words in their tooltips.
-fn notify_controls(
-    app: &AppState,
-    key: &Key,
-    agent: kubiq_proto::work::AgentId,
-    snap: Option<&kubiq_proto::runbook::Snapshot>,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let name = app
-        .open_project(cx)
-        .and_then(|open| {
-            open.work
-                .agents
-                .iter()
-                .find(|a| a.id == agent)
-                .map(|a| a.title_or_handle().to_string())
-        })
-        .unwrap_or_else(|| "the agent".into());
-    let auto = snap.is_some_and(|s| s.auto_notify);
-    let pending = snap.map_or(0, |s| s.pending_notify);
-    let (entity, k) = (cx.entity(), key.clone());
-    let switch_tip = if auto {
-        format!("Stop notifying {name} automatically")
-    } else {
-        format!("Notify {name} automatically")
-    };
-    let switch = kit::icon_button(
-        eid("rb-auto-notify", &key.1),
-        IconName::RefreshCw,
-        switch_tip,
-        auto,
-        move |_, window, cx| {
-            let k = k.clone();
-            handler(&entity, move |this, _w, cx| {
-                this.runbook_set_auto_notify(&k, !auto, cx)
-            })(window, cx)
-        },
-    );
-    let mut row = div().flex().items_center().child(switch);
-    if !auto {
-        let (entity, k) = (cx.entity(), key.clone());
-        let tip = match pending {
-            0 => format!("Nothing to notify {name} of"),
-            1 => format!("Notify {name} of 1 event"),
-            n => format!("Notify {name} of {n} events"),
-        };
-        let button = kit::icon_button_if(
-            eid("rb-notify", &key.1),
-            IconName::Bell,
-            tip,
-            pending > 0,
-            move |_, window, cx| {
-                let k = k.clone();
-                handler(&entity, move |this, _w, cx| {
-                    this.runbook_notify_agent(&k, cx)
-                })(window, cx)
-            },
-        );
-        row = row.child(div().relative().child(button).when(pending > 0, |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .right_0()
-                    .px_0p5()
-                    .bg(theme::accent())
-                    .text_color(theme::on_accent())
-                    .text_size(theme::font(Family::Chrome, Role::Micro))
-                    .child(pending.to_string()),
-            )
-        }));
-    }
-    row.into_any_element()
+    let cells = running()
+        .map(|a| (a.cell.clone(), format!("#{}", a.cell)))
+        .collect();
+    cells::frame::running_indicator(key, cells, elapsed, cx)
 }
 
 /// A provider action's fields: choice pills for a closed set, a text field otherwise.

@@ -114,7 +114,7 @@ fn field(
     text_field(id, input, width, window, cx).into_any_element()
 }
 
-fn word(text: impl Into<SharedString>, colour: gpui::Rgba) -> AnyElement {
+fn word(text: impl Into<gpui::SharedString>, colour: gpui::Rgba) -> AnyElement {
     div()
         .flex_none()
         .w(px(STATE_WIDTH))

@@ -7,6 +7,7 @@
 
 use std::rc::Rc;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
     Styled as _, Window, div,
@@ -153,4 +154,82 @@ pub fn bound_agent(
                 .children(rows),
         )
         .into_any_element()
+}
+
+/// What `agent` is called in this project.
+pub fn agent_name(app: &AppState, agent: AgentId, cx: &gpui::App) -> Option<String> {
+    app.open_project(cx).and_then(|open| {
+        open.work
+            .agents
+            .iter()
+            .find(|a| a.id == agent)
+            .map(|a| a.title_or_handle().to_string())
+    })
+}
+
+/// Beside the bound agent: the auto-send switch, and while it is off the Notify button with the
+/// count of queued events as a badge. Icon buttons, the words in their tooltips.
+#[allow(clippy::too_many_arguments)]
+pub fn notify_controls(
+    app: &AppState,
+    id: &str,
+    agent: AgentId,
+    auto: bool,
+    pending: usize,
+    on_auto: impl Fn(&mut AppState, bool, &mut Context<AppState>) + 'static,
+    on_notify: impl Fn(&mut AppState, &mut Context<AppState>) + 'static,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let name = agent_name(app, agent, cx).unwrap_or_else(|| "the agent".into());
+    let entity = cx.entity();
+    let on_auto = Rc::new(on_auto);
+    let switch_tip = if auto {
+        format!("Stop notifying {name} automatically")
+    } else {
+        format!("Notify {name} automatically")
+    };
+    let switch = kit::icon_button(
+        eid(id, "auto-notify"),
+        IconName::RefreshCw,
+        switch_tip,
+        auto,
+        move |_, window, cx| {
+            let on_auto = on_auto.clone();
+            handler(&entity, move |this, _w, cx| on_auto(this, !auto, cx))(window, cx)
+        },
+    );
+    let mut row = div().flex().items_center().child(switch);
+    if !auto {
+        let entity = cx.entity();
+        let on_notify = Rc::new(on_notify);
+        let tip = match pending {
+            0 => format!("Nothing to notify {name} of"),
+            1 => format!("Notify {name} of 1 event"),
+            n => format!("Notify {name} of {n} events"),
+        };
+        let button = kit::icon_button_if(
+            eid(id, "notify"),
+            IconName::Bell,
+            tip,
+            pending > 0,
+            move |_, window, cx| {
+                let on_notify = on_notify.clone();
+                handler(&entity, move |this, _w, cx| on_notify(this, cx))(window, cx)
+            },
+        );
+        row = row.child(div().relative().child(button).when(pending > 0, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .px_0p5()
+                    .bg(theme::accent())
+                    .text_color(theme::on_accent())
+                    .text_size(theme::font(Family::Chrome, Role::Micro))
+                    .child(pending.to_string()),
+            )
+        }));
+    }
+    row.into_any_element()
 }

@@ -46,11 +46,8 @@ use actions::*;
 use body::*;
 use cell::*;
 use editing::*;
-use find::*;
 use header::*;
 use menu::*;
-use minimap::Mini;
-use navigator::Nav;
 use prose::*;
 use runs::*;
 use settings::*;
@@ -58,7 +55,6 @@ use settings::*;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::SharedString;
 use kubiq_md::Document;
 
 use gpui::Entity;
@@ -83,13 +79,11 @@ use crate::state::runbook::{
     Ask, Delete, Edit, Key, Parsed, Saved, Section, Tab, first_result, runbooks, step_selection,
 };
 use crate::theme::{self, Family, Role};
+use crate::ui::cells::find::{Spot, find_marks};
+use crate::ui::cells::frame::{band, button, jump_label};
+use crate::ui::cells::page::page;
 use crate::ui::cells::{self, keys, output};
-use crate::ui::mdview::{
-    self,
-    blocks::Metrics,
-    selection::Selection,
-    zoom::{Action as MdAction, BlockUi, ToolHandler, Zoom},
-};
+use crate::ui::mdview::{self, blocks::Metrics};
 use crate::ui::{self, eid, eid2, handler, kit};
 
 const LAYOUTS: &[ViewLayout] = &[ViewLayout::Preview, ViewLayout::Source];
@@ -106,7 +100,7 @@ pub fn register(reg: &mut Registry<ViewerSpec>) {
             language: Some(FileLanguage::Markdown),
             live_reload: true,
             render,
-            menu: Some(minimap::menu),
+            menu: Some(cells::minimap::menu),
             header_left: Some(navigator::control),
             header_right: None,
         },
@@ -233,13 +227,13 @@ fn render(ctx: &ViewerCtx<'_>, window: &mut Window, cx: &mut Context<AppState>) 
     }
 
     let header = header(ctx.app, &key, book, ctx.buffer, dirty || behind, window, cx);
-    let page = md_page(ctx.app, &key, window, cx);
+    let metrics = cells::page::metrics(ctx.app, &key, window, cx);
     let body = body(
         &key,
         &parsed,
         &file_key,
         ctx.app,
-        &page,
+        &metrics,
         ctx.buffer,
         dirty || behind,
         cx,
@@ -247,17 +241,11 @@ fn render(ctx: &ViewerCtx<'_>, window: &mut Window, cx: &mut Context<AppState>) 
     let focus = runbooks(cx).tabs.get(&key).and_then(|t| t.focus.clone());
     // An open editor, the find field or the navigator's field is edit mode: the letter keys type
     // instead of acting on cells.
-    let (layout, nav) = match md_tab(cx, &key).layout.clone() {
-        Some(layout) => {
-            let nav = navigator::nav_entity(&key, &layout, book, cx);
-            (Some(layout), Some(nav))
-        }
-        None => (None, None),
-    };
-    let find_input = md_tab(cx, &key).find.typing_input();
-    let typing = find_input
-        .is_some_and(|i| gpui::Focusable::focus_handle(i.read(cx), cx).is_focused(window))
-        || nav.as_ref().is_some_and(|n| n.read(cx).is_open());
+    let layout = md_tab(cx, &key).layout.clone();
+    let nav = layout
+        .as_ref()
+        .map(|layout| navigator::nav_entity(&key, layout, book, cx));
+    let typing = cells::find::typing(&key, window, cx);
     // A reason, rename, form or settings field is a text input too: no cell key may fire there.
     let fields = runbooks(cx).tabs.get(&key).is_some_and(|t| {
         t.ask.is_some()
@@ -312,7 +300,7 @@ fn render(ctx: &ViewerCtx<'_>, window: &mut Window, cx: &mut Context<AppState>) 
     ) {
         layers = layers.child(dialog);
     }
-    if let Some(zoom) = md_zoom(&key, &page, window, cx) {
+    if let Some(zoom) = cells::page::zoom(&key, &metrics, window, cx) {
         layers = layers.child(zoom);
     }
     if let (Some(layout), Some(nav)) = (&layout, &nav)
@@ -321,26 +309,6 @@ fn render(ctx: &ViewerCtx<'_>, window: &mut Window, cx: &mut Context<AppState>) 
         layers = layers.child(popover);
     }
     layers.into_any_element()
-}
-
-fn button(
-    id: gpui::ElementId,
-    icon: impl Into<Icon>,
-    tip: &'static str,
-    enabled: bool,
-    cx: &mut Context<AppState>,
-    f: impl Fn(&mut AppState, &mut Window, &mut Context<AppState>) + 'static,
-) -> AnyElement {
-    let entity = cx.entity();
-    let f = Rc::new(f);
-    let icon: Icon = icon.into();
-    kit::icon_button_if(id, icon, tip, enabled, move |_, window, cx| {
-        // A button on a clickable header (a run's) acts alone.
-        cx.stop_propagation();
-        let f = f.clone();
-        handler(&entity, move |this, window, cx| f(this, window, cx))(window, cx)
-    })
-    .into_any_element()
 }
 
 // ── shared helpers ─────────────────────────────────────────────────────────────────────────

@@ -128,36 +128,14 @@ pub(super) fn cell_row(
     };
     let code_shut = tab_code_shut(key, &id, cx);
     let chevron = {
-        let (entity, k, c) = (cx.entity(), key.clone(), id.clone());
-        div()
-            .id(eid2("rb-cell-chevron", &key.1, &id))
-            .flex_none()
-            .cursor_pointer()
-            .child(
-                Icon::new(if shut {
-                    IconName::ChevronRight
-                } else {
-                    IconName::ChevronDown
-                })
-                .with_size(Size::XSmall)
-                .text_color(theme::text_faint()),
-            )
-            .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(if shut { "Expand" } else { "Collapse" })
-                    .build(window, cx)
-            })
-            .on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                let (k, c) = (k.clone(), c.clone());
-                handler(&entity, move |_this, _w, cx| {
-                    with_tab(cx, &k, |t| {
-                        if !t.shut.remove(&c) {
-                            t.shut.insert(c.clone());
-                        }
-                    });
-                    cx.notify();
-                })(window, cx)
-            })
+        let (k, c) = (key.clone(), id.clone());
+        cells::frame::chevron(eid2("rb-cell-chevron", &key.1, &id), shut, cx, move |cx| {
+            with_tab(cx, &k, |t| {
+                if !t.shut.remove(&c) {
+                    t.shut.insert(c.clone());
+                }
+            });
+        })
     };
     // The status: a prelude's chip, a step's state, or a check's.
     let status = if cell.prelude {
@@ -172,12 +150,7 @@ pub(super) fn cell_row(
             kit::state_chip(w, c, 0.8).into_any_element()
         })
     };
-    let mut title = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_2()
-        .text_size(theme::font(Family::Chrome, Role::Label))
+    let mut title = cells::frame::title_row()
         .child(chevron)
         .child(
             div()
@@ -400,7 +373,7 @@ pub(super) fn cell_row(
     }
 
     let shown = shown_command(cell, snap.as_deref(), not_saved);
-    let marks = find_marks(key, Spot::Command(cell.block), cx);
+    let marks = find_marks(key, Spot::Source(cell.block as u64), cx);
     let facts = match &command {
         _ if not_saved => "not saved: the host runs the saved command until ⌘S".to_string(),
         Some(c) => format!("{} · hash {}", c.shell, c.hash),
@@ -716,32 +689,22 @@ fn container(
     body: AnyElement,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let (entity, k1, c1) = (cx.entity(), key.clone(), id.to_string());
-    let edge = if selected {
-        theme::accent()
-    } else {
-        theme::border()
-    };
-    kit::slab(edge)
-        .id(eid2("rb-row", &key.1, id))
-        .w_full()
-        .pl_2()
-        .py_1()
-        .when(on_cell, |d| d.bg(theme::hover()))
-        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-            let (k1, c1) = (k1.clone(), c1.clone());
-            handler(&entity, move |_this, _w, cx| {
-                with_tab(cx, &k1, |t| {
-                    if t.selected.as_deref() != Some(c1.as_str()) {
-                        t.result = None;
-                    }
-                    t.selected = Some(c1.clone())
-                });
-                cx.notify();
-            })(window, cx)
-        })
-        .child(body)
-        .into_any_element()
+    let (k1, c1) = (key.clone(), id.to_string());
+    cells::frame::cell_box(
+        eid2("rb-row", &key.1, id),
+        selected,
+        on_cell,
+        body,
+        cx,
+        move |cx| {
+            with_tab(cx, &k1, |t| {
+                if t.selected.as_deref() != Some(c1.as_str()) {
+                    t.result = None;
+                }
+                t.selected = Some(c1.clone())
+            });
+        },
+    )
 }
 
 /// The first two lines of a command, and a line that says how many more there are. `None` when
@@ -851,7 +814,7 @@ pub(super) fn after_popover(key: &Key, cx: &mut Context<AppState>) -> Option<Any
                     let (k, t) = (k.clone(), t.clone());
                     handler(&entity, move |_this, _w, cx| {
                         with_tab(cx, &k, |tab| tab.after = None);
-                        md_tab(cx, &k).jump = Some(t.clone());
+                        page(cx, &k).jump = Some(t.clone());
                         cx.notify();
                     })(window, cx)
                 })
@@ -921,7 +884,7 @@ pub(super) fn required_popover(key: &Key, cx: &mut Context<AppState>) -> Option<
                     let (k, t) = (k.clone(), t.clone());
                     handler(&entity, move |_this, _w, cx| {
                         with_tab(cx, &k, |tab| tab.required = None);
-                        md_tab(cx, &k).jump = Some(t.clone());
+                        page(cx, &k).jump = Some(t.clone());
                         cx.notify();
                     })(window, cx)
                 })

@@ -203,68 +203,36 @@ pub(super) fn output_block(
     let needed = fetch
         .as_ref()
         .is_some_and(|f| needs_excerpt(runbooks(cx).tabs.get(key), f));
-    let marks = find_marks(key, Spot::Run(i), cx);
+    let marks = find_marks(key, Spot::Output(i as u64, 0), cx);
 
-    let (entity, k, rk) = (cx.entity(), key.clone(), run_key.clone());
+    let (k, rk) = (key.clone(), run_key.clone());
     let ask = fetch.clone().filter(|_| !open && needed);
-    let mut head = div()
-        .id(eid2("rb-run-head", &key.1, i))
-        // The chat's tool-box header: one 24px row, Label text, an XSmall chevron.
-        .min_h_6()
-        .flex()
-        .items_center()
-        .gap_2()
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::hover()))
-        .child(
-            Icon::new(if open {
-                IconName::ChevronDown
-            } else {
-                IconName::ChevronRight
-            })
-            .with_size(Size::XSmall)
-            .text_color(theme::text_faint()),
-        )
-        .child(
-            div()
-                .flex_none()
-                .font_family(theme::MONO_FONT)
-                .text_size(theme::font(Family::Chrome, Role::Label))
-                .child(jump_label(
-                    key,
-                    eid2("rb-run-cell", &key.1, i),
-                    &cell,
-                    format!("#{cell}"),
-                    tone,
-                    cx,
-                )),
-        )
-        .child(
-            div().flex_1().min_w(px(0.)).child(
-                kit::elided(
-                    eid2("rb-run-facts", &key.1, i),
-                    facts.clone(),
-                    theme::text_muted(),
-                    theme::font(Family::Chrome, Role::Label),
-                )
-                .font_family(theme::MONO_FONT),
-            ),
-        )
-        .on_click(move |_, window, cx| {
-            let (k, rk, ask) = (k.clone(), rk.clone(), ask.clone());
-            handler(&entity, move |this, _w, cx| {
-                with_tab(cx, &k, |t| t.runs_open.insert(rk.clone(), !open));
-                if let Some((cell, attempt)) = &ask {
-                    with_tab(cx, &k, |t| {
-                        t.excerpts_asked
-                            .insert((cell.clone(), *attempt), web_time::Instant::now())
-                    });
-                    // Marks the box pending and asks, or notes that an old drone cannot answer.
-                    this.runbook_open_excerpt(&k, cell, *attempt, cx);
-                }
-                cx.notify();
-            })(window, cx)
-        });
+    let label = jump_label(
+        key,
+        eid2("rb-run-cell", &key.1, i),
+        &cell,
+        format!("#{cell}"),
+        tone,
+        cx,
+    );
+    let mut head = cells::frame::result_head(
+        eid2("rb-run-head", &key.1, i),
+        open,
+        label,
+        (eid2("rb-run-facts", &key.1, i), facts.clone()),
+        cx,
+        move |this, cx| {
+            with_tab(cx, &k, |t| t.runs_open.insert(rk.clone(), !open));
+            if let Some((cell, attempt)) = &ask {
+                with_tab(cx, &k, |t| {
+                    t.excerpts_asked
+                        .insert((cell.clone(), *attempt), web_time::Instant::now())
+                });
+                // Marks the box pending and asks, or notes that an old drone cannot answer.
+                this.runbook_open_excerpt(&k, cell, *attempt, cx);
+            }
+        },
+    );
     if let Some(attempt) = attempt {
         let (k, c) = (key.clone(), cell.clone());
         head = head.child(button(
@@ -296,24 +264,7 @@ pub(super) fn output_block(
             ));
         }
     }
-    // Indented one spacing step inside the cell: a run belongs to the cell, apart from its code.
-    // The right edge stays the cell's (a flex child stretches to what the margin leaves).
-    let mut block = div()
-        .ml_3()
-        .pl_2()
-        .pr_1()
-        .py_1()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .bg(if picked {
-            theme::selected()
-        } else {
-            theme::surface()
-        })
-        .border_l_2()
-        .border_color(theme::fade(tone, 0.5))
-        .child(head);
+    let mut block = cells::frame::result_box(tone, picked, head);
     // The excerpt with each line's real number in a gutter; a skipped range is a dim separator.
     let id = format!("rb-out-{}-{i}", key.1);
     let title = format!("#{cell} — output");

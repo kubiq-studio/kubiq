@@ -5,12 +5,22 @@
 //!   search, line numbers) or an image fitted to the window.
 //! - [`output`] — a selectable, copyable text block with its zoom button; images decoded once.
 //! - [`agent`] — the bound-agent control: who hears this document's events.
+//! - [`page`] — what one window keeps of one document's view, and the Markdown sections in it.
+//! - [`list`] — the virtualised body: only the rows on screen are built.
+//! - [`frame`] — the cell's box, a result's box, the toolbars, the notice, the running indicator.
+//! - [`find`], [`navigator`], [`minimap`] — ⌘F, ⇧⌘N and the strip, over the viewer's rows.
 //! - [`keys`] — the one key context (`CellsView`) and its actions, Jupyter's keymap.
 //! - [`run_chip`] — a run state's colour and label.
 
 pub mod agent;
+pub mod find;
+pub mod frame;
 pub mod keys;
+pub mod list;
+pub mod minimap;
+pub mod navigator;
 pub mod output;
+pub mod page;
 pub mod settings;
 pub mod zoom;
 
