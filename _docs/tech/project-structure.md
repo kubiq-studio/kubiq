@@ -438,6 +438,7 @@ interface does not depend on the host, so a module in the wrong crate does not c
 | `kubiq-proto/src/bus.rs` | The hub, a client's end of it, and a pane's `Read`/`Write` byte-stream ends | A pane's contents, a descriptor, or any knowledge of what the bytes mean |
 | `kubiq-proto/src/wire.rs` | The socket wire format — a length-prefixed MessagePack frame, via `rmp-serde` — that a later network pump drives over `bus::detached()`'s endpoints | A socket, a thread, or any notion of a connection |
 | `kubiq-proto/src/log.rs` | The process-wide sink every subsystem writes to | Anything either half has to be handed |
+| `kubiq-proto/src/vitals.rs` | The process-wide work counters, which `kubiq-host/src/vitals.rs` logs beside the processor time | Anything but a number |
 | `kubiq-proto/src/blocks.rs` | The mdast walk that splits a markdown document into annotatable blocks — shared logic rather than a message, because the host's index and the window's optimistic cache must split a document identically and neither half may depend on the other (`D163`) | A block id, a sidecar, or anything about what an annotation *says* |
 | `kubiq-proto/src/repos.rs` | A remote repository, a clone's request, its stages and its errors, and the one repository-URL parser both halves call | A token, a credential, or a `git2` type |
 | `kubiq-proto/src/browser.rs` | The browser records: `BrowserCmd`, `BrowserContentFormat`, `BrowserHistoryEntry` and the history and timeout constants | A webview type, or a reply's JSON shape beyond the command it answers |

@@ -5,9 +5,9 @@ kind: feature
 status: current
 summary: One sink every subsystem writes its diagnostics to, and the console panel that reads it back with a subsystem selector and a level floor.
 read_when: you are adding a log event, adding or renaming a subsystem, changing what the console shows or where it sits, or chasing why something the application did left no trace
-updated: 2026-12-28
+updated: 2027-01-01
 verified: 2026-12-15
-code_anchors: [crates/kubiq-proto/src/log.rs, crates/kubiq/src/state/logs.rs, crates/kubiq/src/ui/logs.rs, crates/kubiq/src/state/dock.rs, crates/kubiq-app/src/lib.rs]
+code_anchors: [crates/kubiq-proto/src/log.rs, crates/kubiq-proto/src/vitals.rs, crates/kubiq-host/src/vitals.rs, crates/kubiq/src/state/logs.rs, crates/kubiq/src/ui/logs.rs, crates/kubiq/src/state/dock.rs, crates/kubiq-app/src/lib.rs]
 depends_on: [tech-architecture, feat-panes]
 review_cycle: monthly
 ---
@@ -36,10 +36,10 @@ terms as Kubiq's own modules.
 **A record's subsystem is derived, not declared.** The event's target is the emitting module's path,
 and the map from module to subsystem lives in one function. Ten subsystems: **UI** for the window,
 its screens, the state they draw and the emulator; **Coordinator** for the coordinator, the
-conversation bridge and the bus; **PTY** for pseudo-terminals; **Harness** for the embedded library
+conversation bridge, the bus and the processor time of the process; **PTY** for pseudo-terminals; **Harness** for the embedded library
 and, in this crate, `kubiq_host::agent` — the seam where Kubiq composes a run, signs an account's
 config home in, and retires a run directory; **MCP** for the surface Kubiq exposes to the agents it
-hosts; **Search** for the file search worker and the project watcher; **Database** (`Subsystem::Db`) for
+hosts; **Search** for the file search worker, the project watcher and the index; **Database** (`Subsystem::Db`) for
 the database engine's statement log (`kubiq_db`, under the target `kubiq_db::sql`) and the host's
 sessions (`kubiq_host::db`), whose lines carry the project, connection, session, elapsed time and
 row count but never a connection string or a password; **Web** for a web panel's
@@ -105,6 +105,21 @@ frames out; `RUST_LOG=agent_manager::io=trace` is what turns them on for a run t
 reason is not the one that keeps terminal bytes out below — it is that a diagnostic ring is a poor
 place to keep the user's own code, and a reader who wants it there should have said so. No control
 in the console asks for it, which is a row in [`../backlog.md`](../backlog.md).
+
+**The log says where the processor time goes.** Each minute, a `debug` record names the components
+that used the processor, in cores, and what the work counters grew by. When the process uses 0.9
+cores or more for 30 seconds, a `warn` record says the same, with the busiest processes that Kubiq
+started. It comes again each five minutes while the use stays high, and an `info` record says when it
+ends. Both are in Coordinator, so a run of many hours with `KUBIQ_LOG_FILE` set can be read back:
+
+```text
+high processor use: 3.38 cores in 30 s, kubiq-index=3.31 main=0.05 ended=0.02, bus_to_host=+12 … index_builds=+9 index_queue=4 children=claude(4121)=0.12
+```
+
+A component is the name of a thread without its id. `main` is the thread that draws. `ended` is the
+time of threads that started or ended between two samples. `unnamed` is the threads with no name.
+On macOS that includes the background tasks of the interface, and on Linux they are `Worker`. On
+Windows the whole process is `ended`.
 
 **Terminal bytes are never logged.** A harness drives a screen at full refresh; putting that stream
 in a diagnostic ring would cost more than the harness it is diagnosing and would leak what the agent
@@ -196,8 +211,8 @@ tests the specific prefixes first, because `kubiq_host::pty` is also `kubiq_host
 `kubiq` arm is last because every one of Kubiq's crates starts with it, so a host module that no
 earlier arm names files under UI. A target is the emitting
 module's path, so it carries the crate name: the map is `kubiq_host::pty`, `kubiq_host::coordinator`,
-`kubiq_host::conversation`, `kubiq_proto::bus`, `kubiq_host::mcp`, `kubiq_host::search`,
-`kubiq_host::watch`, and — tested before the bare `kubiq` arm — `kubiq_host::web_assets`,
+`kubiq_host::conversation`, `kubiq_host::vitals`, `kubiq_proto::bus`, `kubiq_host::mcp`,
+`kubiq_host::search`, `kubiq_host::watch`, `kubiq_host::index`, and — tested before the bare `kubiq` arm — `kubiq_host::web_assets`,
 `kubiq::web_export`, `kubiq::app::web_panel` and `kubiq::ui::web_view` for Web, and `kubiq_host::agent`
 for Harness, and a crate renamed without the map following it files every record under External
 while compiling perfectly.
@@ -233,6 +248,12 @@ is what a level is reported in, on a row and on the tab's dot alike.
 that drains the sink's nudges and asks the window to redraw. The console's keyboard belongs to its
 panel, like every other panel's. `pick_log_subsystem()`, `pick_log_level()`, `toggle_log_follow()`
 and `clear_logs()` are the rest.
+
+`crates/kubiq-host/src/vitals.rs` writes the records of the processor time. The coordinator starts
+one sampler thread for each process. It reads the time of every thread each two seconds: from
+`/proc/self/task` on Linux and from the Mach thread list on macOS. `Alarm` decides when high use is a
+warning. The counters are in `crates/kubiq-proto/src/vitals.rs`, because the bus counts there and
+both halves can add to them. A new counter is one `static` and one row of `ALL`.
 
 The events themselves are spread across the subsystems that own them: a window opening, a workspace
 started or failed, a conversation started, updated, failed or stopped, a pane closed and its harness

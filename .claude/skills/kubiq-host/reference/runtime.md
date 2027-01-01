@@ -189,14 +189,16 @@ re-registering every time a directory appears:
   `refs/`, it sets the `repository` flag on the next flush instead;
 - everything else is dropped if the project's ignore rules exclude it.
 
-Events coalesce by path over `QUIET` (150ms) and the batch is bounded at `BOUND` (64 paths), past
-which it flushes with `truncated` and the reader re-lists the subtree rather than patching named
+An event that says only that a file was read is dropped. Events coalesce by path over `QUIET` (150ms)
+and the batch is bounded at `BOUND` (64 paths), past
+which it is sent with `truncated` and the reader re-lists the subtree rather than patching named
 paths. What crosses is `ProjectFilesChanged` — project-relative paths and the git flag, never
 content and never an absolute path.
 
 The same flush feeds the index **directly**: `watch::Job.index` carries the index sender, so the
 coordinator never sees a change and has nothing to relay. One extra send per flush, downstream of a
-debounce that already coalesced the burst. A watch that will not start is logged and the project
+debounce that already coalesced the burst. The index gets the names even of a `truncated` batch, and no
+hidden path. A watch that will not start is logged and the project
 simply has none.
 
 `watch_project` is keyed `(ClientId, ProjectId)` and retains by "same client, different project"

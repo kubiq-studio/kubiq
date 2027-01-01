@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: What Kubiq keeps about a project so a search need not re-read it — a per-project level defaulting from an application setting, a full-text index that selects candidate files for the existing content search rather than answering it, and at `full` an in-memory symbol table the nav worker answers go-to-definition from.
 read_when: you are changing what Kubiq indexes, how a content search is answered, or what the indexing level means
-updated: 2026-12-27
+updated: 2027-01-01
 verified: 2026-12-27
 code_anchors: [crates/kubiq-host/src/index/mod.rs, crates/kubiq-host/src/mcp/code_nav.rs, crates/kubiq-host/src/index/admit.rs, crates/kubiq-host/src/nav/references.rs, crates/kubiq-code/src/project.rs, crates/kubiq-host/src/index/text.rs, crates/kubiq-host/src/index/symbols.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/nav/lookup.rs, crates/kubiq-host/src/index/ceiling.rs, crates/kubiq-host/src/search/worker.rs, crates/kubiq-host/src/search/hits.rs, crates/kubiq-host/src/search/walk.rs, crates/kubiq-host/src/watch/mod.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/sink/project.rs]
 depends_on: [tech-architecture, tech-transport, tech-structure, feat-workbench]
@@ -87,10 +87,10 @@ their walk found by path before `FILES` cuts it, so both halves hold the same fi
 build. A table cut short says so, and every lookup it answers is `partial`. Keys are
 project-relative and forward-slashed on every platform, as the watcher reports them. A second
 `Build` for an open project builds or drops only the table, so `light` ↔ `full` never rebuilds
-the text half. A truncated burst rebuilds both.
+the text half. A rebuild after lost events fills both.
 
 **A change goes through the build's rules.** The watcher filters by the root `.gitignore` and the
-excludes only. `index/admit.rs` applies the rest of what the walk applies — hidden entries, every
+excludes, and names no hidden path to the index. `index/admit.rs` applies the rest of what the walk applies — hidden entries, every
 nested `.gitignore` and `.ignore`, a nested repository's own rules — one directory at a time, so a
 change to a file the build skips never enters either half. A path that is a directory is walked
 again: what is under it is written, and what the table held under it and the walk does not find
@@ -196,8 +196,23 @@ sender into `index::Job::Changed` beside its mailbox — one extra send per flus
 debounce that coalesced the burst.
 
 Per path it is delete-then-add, which is one code path for create, modify and delete; a rename
-arrives as two paths that each do the right thing. A `truncated` burst — the watcher dropped the
-names — clears the index and rebuilds from the tree, and searches walk while that runs.
+arrives as two paths that each do the right thing. A burst that is too large for the interface still
+names every path to the index, because to read those files costs less than to read the project.
+
+**Changes that wait are joined.** Before the index thread takes a change, it joins every later change
+of that project in its queue (`join_changes`), up to a `Build` or a `Drop`. A path that ten batches
+name is read one time.
+
+**Only lost events cause a rebuild.** `Job::Changed.truncated` says that the platform dropped events,
+so nobody can name what changed. The project is then `stale`: the symbol table is unpublished and
+searches walk until the rebuild ends. The project rests between two reads of the whole tree, for
+`REBUILD_REST` times as long as the last one took. So a platform that drops events all the time
+uses at most a tenth of the time for rebuilds.
+
+**A read must never count as a change.** The index opens every file that it reads, and Linux reports
+each open. If the watch sent those events, each rebuild would cause the next one and all cores would
+stay busy. The watch drops them (`is_read` in `watch/mod.rs`), and
+`tests/watch.rs::a_read_is_not_a_change` holds that.
 
 Commits are debounced: the queue going quiet for `COMMIT_QUIET`, or `COMMIT_PENDING` paths piling
 up, whichever comes first. A commit is the expensive part of an incremental update and an editor
@@ -225,7 +240,7 @@ same sink and the same accumulator.
 | When | What happens |
 |---|---|
 | The level is `none` | No index directory. The walk answers |
-| The index is cold, building, or rebuilding after a truncated burst | The walk answers, and nothing says which ran |
+| The index is cold, building, or owes a rebuild after lost events | The walk answers, and nothing says which ran |
 | The query is a regex, or shorter than three characters | The walk answers |
 | The index errors, or its thread has gone | Logged once, and the walk answers |
 | A file is over the size ceiling, or binary | Never indexed; found by the walk alone |
@@ -236,7 +251,7 @@ same sink and the same accumulator.
 | A project is closed or forgotten | The handle is dropped; the directory goes with the project's own |
 | Two windows hold one project | Two watches, so every change is reported twice. Delete-then-add is idempotent, so the cost is a wasted read (`G155`) |
 | The level is `full` | The full-text index, plus the symbol table once its build finishes. Until then the nav worker searches and parses |
-| The symbol table is building, or rebuilding after a truncated burst | Unpublished. The nav worker searches and parses, and the answer is the same |
+| The symbol table is building, or owes a rebuild after lost events | Unpublished. The nav worker searches and parses, and the answer is the same |
 | `FILES` is hit at `full`, or a lookup below it names more than `MAX_PARSED` files | `DefinitionsFound` and `SymbolsListed` carry `partial` |
 | A nav thread panics on a request | The request answers empty, and the thread goes on to the next one |
 

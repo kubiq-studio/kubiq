@@ -21,12 +21,15 @@ pub mod ceiling;
 pub mod symbols;
 pub mod text;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use kubiq_proto::ids::ProjectId;
+use kubiq_proto::vitals;
 
 /// The handle the coordinator holds. Dropping it ends the thread.
 pub struct Index {
@@ -66,7 +69,7 @@ pub enum Job {
         root: PathBuf,
         /// Project-relative paths. A path that no longer exists is a delete.
         paths: Vec<String>,
-        /// The watcher dropped the names — what changed is unknown, so the index is rebuilt.
+        /// The platform dropped events — what changed is unknown, so the index is rebuilt.
         truncated: bool,
     },
     /// Forget this project's index and delete it from disk. What a level of `none` means, and
@@ -157,15 +160,44 @@ struct Open {
     /// Paths written since the last commit. Committing is the expensive part of an incremental
     /// update, and an editor saving a file produces a burst rather than one event.
     pending: usize,
-    /// The symbol table, at the `full` level only. The same handle is published.
+    /// The symbol table, at the `full` level only. The same handle is published, except while a
+    /// rebuild is owed.
     table: Option<Arc<RwLock<symbols::Table>>>,
+    /// The platform dropped events, so a rebuild is owed. Until it runs, searches walk.
+    stale: bool,
+    /// When the next rebuild may start ([`ceiling::REBUILD_REST`]).
+    rested: Instant,
+}
+
+impl Open {
+    /// How long until the rebuild that is owed may start. `None` when none is owed.
+    fn rebuild_in(&self) -> Option<Duration> {
+        self.stale
+            .then(|| self.rested.saturating_duration_since(Instant::now()))
+    }
+}
+
+/// When a project whose whole tree took `took` to read may be read whole again.
+fn rest_after(took: Duration) -> Instant {
+    Instant::now() + took * ceiling::REBUILD_REST
 }
 
 fn worker(queue: flume::Receiver<Job>, published: Published) {
     let mut open: HashMap<ProjectId, Open> = HashMap::new();
+    // What the queue held, taken out so that waiting changes can be joined.
+    let mut waiting: VecDeque<Job> = VecDeque::new();
 
     loop {
-        match queue.recv_timeout(ceiling::COMMIT_QUIET) {
+        waiting.extend(queue.try_iter());
+        vitals::INDEX_QUEUE.store(waiting.len() as u64, Ordering::Relaxed);
+        let owed = open.values().filter_map(Open::rebuild_in).min();
+        let next = match waiting.pop_front() {
+            Some(job) => Ok(join_changes(job, &mut waiting)),
+            None => queue.recv_timeout(owed.map_or(ceiling::COMMIT_QUIET, |owed| {
+                owed.min(ceiling::COMMIT_QUIET)
+            })),
+        };
+        match next {
             Ok(job) => {
                 handle(job, &mut open, &published);
                 // A burst that never goes quiet must still land, so a big change is not held back
@@ -186,7 +218,83 @@ fn worker(queue: flume::Receiver<Job>, published: Published) {
             }
             Err(flume::RecvTimeoutError::Disconnected) => break,
         }
+        for (project_id, entry) in &mut open {
+            if entry.rebuild_in().is_some_and(|wait| wait.is_zero()) {
+                rebuild(*project_id, entry, &published);
+            }
+        }
     }
+}
+
+/// Join a change with every later change of the same project that waits, so a path named in ten
+/// batches is read once. It stops at a `Build` or a `Drop` of that project, whose order counts.
+fn join_changes(job: Job, waiting: &mut VecDeque<Job>) -> Job {
+    let Job::Changed {
+        project_id,
+        root,
+        mut paths,
+        mut truncated,
+    } = job
+    else {
+        return job;
+    };
+    let mut kept = VecDeque::with_capacity(waiting.len());
+    let mut open = true;
+    for job in waiting.drain(..) {
+        match job {
+            Job::Changed {
+                project_id: of,
+                paths: more,
+                truncated: lost,
+                ..
+            } if open && of == project_id => {
+                paths.extend(more);
+                truncated |= lost;
+            }
+            other => {
+                open &= !matches!(&other,
+                    Job::Build { project_id: of, .. } | Job::Drop(of) if *of == project_id);
+                kept.push_back(other);
+            }
+        }
+    }
+    *waiting = kept;
+    // In order, so a directory comes before what is in it.
+    paths.sort();
+    paths.dedup();
+    Job::Changed {
+        project_id,
+        root,
+        paths,
+        truncated,
+    }
+}
+
+/// Read a project's whole tree again, for a change that nobody could name.
+fn rebuild(project_id: ProjectId, entry: &mut Open, published: &Published) {
+    let started = Instant::now();
+    entry.stale = false;
+    entry.pending = 0;
+    if entry.text.clear().is_ok() {
+        fill(&mut entry.text, &entry.root, &entry.excludes);
+        entry.text.set_ready(true);
+    }
+    if entry.table.is_some() {
+        let table = Arc::new(RwLock::new(build_symbols(
+            project_id,
+            &entry.root,
+            &entry.excludes,
+        )));
+        published.table(project_id, Some(table.clone()));
+        entry.table = Some(table);
+    }
+    let took = started.elapsed();
+    entry.rested = rest_after(took);
+    tracing::info!(
+        project = %project_id,
+        elapsed_ms = took.as_millis(),
+        "the index is rebuilt, because the platform dropped file events"
+    );
 }
 
 fn handle(job: Job, open: &mut HashMap<ProjectId, Open>, published: &Published) {
@@ -209,7 +317,10 @@ fn handle(job: Job, open: &mut HashMap<ProjectId, Open>, published: &Published) 
                             &existing.root,
                             &existing.excludes,
                         )));
-                        published.table(project_id, Some(table.clone()));
+                        // A rebuild that is owed publishes its own.
+                        if !existing.stale {
+                            published.table(project_id, Some(table.clone()));
+                        }
                         existing.table = Some(table);
                     }
                     (false, true) => {
@@ -222,6 +333,7 @@ fn handle(job: Job, open: &mut HashMap<ProjectId, Open>, published: &Published) 
             }
             // A build is a whole walk anyway, so what is known of nested repositories is renewed.
             crate::search::walk::invalidate(&root);
+            let started = Instant::now();
             match build(project_id, &root, &home, &excludes) {
                 Ok(text) => {
                     if let Ok(mut readers) = published.readers.lock() {
@@ -239,6 +351,8 @@ fn handle(job: Job, open: &mut HashMap<ProjectId, Open>, published: &Published) 
                             excludes,
                             pending: 0,
                             table,
+                            stale: false,
+                            rested: rest_after(started.elapsed()),
                         },
                     );
                 }
@@ -260,42 +374,37 @@ fn handle(job: Job, open: &mut HashMap<ProjectId, Open>, published: &Published) 
             let Some(entry) = open.get_mut(&project_id) else {
                 return;
             };
-            if truncated {
-                // The watcher dropped the names, so what changed is unknown. Rebuilding is the
-                // only honest answer, and searches walk while it runs — the same fallback the
-                // explorer takes on the same signal.
-                tracing::debug!(project = %project_id, "a truncated burst; rebuilding the index");
+            if truncated && !entry.stale {
+                // What changed is unknown, so the tree is read again. Searches walk until that is
+                // done — the same fallback the explorer takes on the same signal.
+                tracing::debug!(project = %project_id, "file events were lost; the index needs a rebuild");
+                entry.stale = true;
                 entry.text.set_ready(false);
-                if entry.text.clear().is_ok() {
-                    let root = entry.root.clone();
-                    let excludes = entry.excludes.clone();
-                    fill(&mut entry.text, &root, &excludes);
-                    entry.text.set_ready(true);
-                }
-                // The table is rebuilt the same way, and unpublished while it is: the nav worker
-                // falls back to the search for as long as that takes.
-                if entry.table.is_some() {
-                    published.table(project_id, None);
-                    let table = Arc::new(RwLock::new(build_symbols(
-                        project_id,
-                        &entry.root,
-                        &entry.excludes,
-                    )));
-                    published.table(project_id, Some(table.clone()));
-                    entry.table = Some(table);
-                }
-                entry.pending = 0;
+                published.table(project_id, None);
+            }
+            // The rebuild that is owed reads these too.
+            if entry.stale {
                 return;
             }
+            vitals::INDEX_PATHS.add(paths.len() as u64);
             // The build's own rules, so a change never brings in a file the build left out.
             let mut admit = admit::Admit::new(&root, &entry.excludes);
+            // Directories of this batch that are read again, whole.
+            let mut rescanned: HashSet<String> = HashSet::new();
             for rel in paths {
+                // One batch can name many paths, and what is written must not wait for its end.
+                if entry.pending >= ceiling::COMMIT_PENDING {
+                    commit(entry);
+                }
                 let rel = rel.replace('\\', "/");
                 let abs = root.join(&rel);
                 match std::fs::metadata(&abs) {
+                    // Read with the directory above it.
+                    Ok(_) if inside(&rel, &rescanned) => {}
                     // A directory that appeared, or was moved in: what is under it is read again.
                     Ok(meta) if meta.is_dir() => {
                         entry.pending += rescan(entry, &root, &rel, &mut admit);
+                        rescanned.insert(rel);
                     }
                     Ok(_) => {
                         let body = if admit.admits(&rel, false) {
@@ -337,6 +446,14 @@ fn handle(job: Job, open: &mut HashMap<ProjectId, Open>, published: &Published) 
             // Only the handle goes. The directory stays, and the next `Build` empties and refills it.
         }
     }
+}
+
+/// Whether a directory above `rel` is in `dirs`.
+fn inside(rel: &str, dirs: &HashSet<String>) -> bool {
+    !dirs.is_empty()
+        && rel
+            .match_indices('/')
+            .any(|(at, _)| dirs.contains(&rel[..at]))
 }
 
 fn commit(entry: &mut Open) {
@@ -394,6 +511,7 @@ fn build(
 /// Past [`ceiling::FILES`] it keeps the first files in path order — the same files
 /// [`build_symbols`] keeps, so the two halves always hold the same part of the project.
 fn fill(text: &mut text::Text, root: &std::path::Path, excludes: &[String]) {
+    vitals::INDEX_BUILDS.add(1);
     let (ready, capped) = first_files(walk_files(root, root, excludes, |_, body| body));
     if capped {
         tracing::warn!(

@@ -211,6 +211,7 @@ pub mod tests;
 pub mod trust;
 #[cfg(feature = "listener")]
 pub mod updates;
+pub mod vitals;
 pub mod watch;
 #[cfg(feature = "listener")]
 pub mod web_assets;

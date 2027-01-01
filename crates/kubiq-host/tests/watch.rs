@@ -4,11 +4,11 @@
 use std::fs;
 use std::time::{Duration, Instant};
 
-use tempfile::TempDir;
 use kubiq_host::watch;
 use kubiq_proto::bus::{self, To};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::messages::Message;
+use tempfile::TempDir;
 
 /// Generous: a platform watcher's first event can lag the write by a lot on a loaded machine.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -312,11 +312,17 @@ fn a_listing_names_the_topmost_folders_the_watch_drops() {
     .expect("the watch to start");
 
     let top = files::listing(&root, "", 1).unwrap();
-    assert_eq!(top[0].unwatched, vec![("build".to_string(), Unwatched::Ignored)]);
+    assert_eq!(
+        top[0].unwatched,
+        vec![("build".to_string(), Unwatched::Ignored)]
+    );
 
     // Inside the marked folder nothing is marked again.
     let inside = files::listing(&root, "build", 2).unwrap();
-    assert!(inside.iter().all(|listing| listing.unwatched.is_empty()), "{inside:?}");
+    assert!(
+        inside.iter().all(|listing| listing.unwatched.is_empty()),
+        "{inside:?}"
+    );
 
     let many = files::listing(&root, "many", 1).unwrap();
     assert!(many[0].truncated);
@@ -327,5 +333,111 @@ fn a_listing_names_the_topmost_folders_the_watch_drops() {
 
     drop(watcher);
     let after = files::listing(&root, "", 1).unwrap();
-    assert!(after[0].unwatched.is_empty(), "a dropped watch marks nothing");
+    assert!(
+        after[0].unwatched.is_empty(),
+        "a dropped watch marks nothing"
+    );
+}
+
+// ── What does not count as a change ─────────────────────────────
+
+/// Start a watch on `root` that feeds a channel in place of the index.
+#[cfg(feature = "index")]
+fn watched(
+    root: &std::path::Path,
+) -> (
+    watch::Watcher,
+    flume::Receiver<kubiq_host::index::Job>,
+    bus::Client,
+) {
+    let (hub, host) = bus::hub();
+    let client = hub.connect();
+    let (to_index, at_index) = flume::unbounded();
+    let watcher = watch::start(watch::Job {
+        project_id: ProjectId::generate(),
+        root: root.to_path_buf(),
+        excludes: Vec::new(),
+        index: Some(to_index),
+        reply_to: host.mailbox(To::Client(client.id())),
+    })
+    .expect("the watch to start");
+    (watcher, at_index, client)
+}
+
+/// Every path that the index is told of until nothing came for a second, and whether it was told
+/// that names were lost.
+#[cfg(feature = "index")]
+fn told(
+    at_index: &flume::Receiver<kubiq_host::index::Job>,
+) -> (std::collections::BTreeSet<String>, bool) {
+    let mut named = std::collections::BTreeSet::new();
+    let mut lost = false;
+    while let Ok(job) = at_index.recv_timeout(Duration::from_secs(2)) {
+        if let kubiq_host::index::Job::Changed {
+            paths, truncated, ..
+        } = job
+        {
+            named.extend(paths);
+            lost |= truncated;
+        }
+    }
+    (named, lost)
+}
+
+/// The index opens every file that it reads. Were an open a change, one rebuild would cause the
+/// next, and the processor would never rest.
+#[cfg(feature = "index")]
+#[test]
+fn a_read_is_not_a_change() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    for n in 0..200 {
+        fs::write(root.join(format!("f{n}.rs")), "fn a() {}\n").unwrap();
+    }
+    // FSEvents can still report what was written just before the watch.
+    std::thread::sleep(Duration::from_secs(1));
+    let (_watcher, at_index, client) = watched(&root);
+    let _ = told(&at_index);
+    while client.from_host().try_recv().is_ok() {}
+
+    for n in 0..200 {
+        fs::read(root.join(format!("f{n}.rs"))).unwrap();
+    }
+    let (named, lost) = told(&at_index);
+    assert!(
+        named.is_empty() && !lost,
+        "reads reached the index: {named:?}"
+    );
+    assert!(
+        client.from_host().try_recv().is_err(),
+        "reads reached the interface"
+    );
+}
+
+/// A burst too large for the interface still names its files to the index, so the index reads those
+/// and not the whole project. Hidden files are not in the index, so it hears of none.
+#[cfg(feature = "index")]
+#[test]
+fn a_burst_names_its_files_to_the_index_and_leaves_out_hidden_ones() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::create_dir_all(root.join(".cache/out")).unwrap();
+    let (_watcher, at_index, client) = watched(&root);
+
+    for n in 0..300 {
+        fs::write(root.join(format!(".cache/out/{n}.o")), "x").unwrap();
+        fs::write(root.join(format!("f{n}.rs")), "fn a() {}\n").unwrap();
+    }
+    let (named, lost) = told(&at_index);
+    assert!(!lost, "no event was lost, so no rebuild is needed");
+    let want: std::collections::BTreeSet<String> = (0..300).map(|n| format!("f{n}.rs")).collect();
+    assert_eq!(named, want);
+
+    let truncated = client.from_host().try_iter().any(|message| {
+        matches!(message, Message::ProjectFilesChanged { truncated: true, changed, .. } if changed.is_empty())
+    });
+    assert!(
+        truncated,
+        "the interface is told that the burst is too large"
+    );
 }

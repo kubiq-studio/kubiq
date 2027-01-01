@@ -40,7 +40,7 @@ pub const DEFAULT_FILTER: &str = "kubiq=debug,kubiq_app=debug,kubiq_host=debug,k
 pub enum Subsystem {
     /// The window: `AppState`, the screens under `ui/`, the state they draw, and the emulator.
     Ui,
-    /// The coordinator and the bus it answers.
+    /// The coordinator, the bus it answers, and the processor time of the whole process.
     Coordinator,
     /// Pseudo-terminals: the one place a descriptor or a process is held.
     Pty,
@@ -48,7 +48,7 @@ pub enum Subsystem {
     Harness,
     /// The MCP surface Kubiq exposes to the agents it hosts.
     Mcp,
-    /// The file search worker and the project watcher.
+    /// The file search worker, the project watcher and the index.
     Search,
     /// The database explorer: the engine's statement log (`kubiq_db`) and the host's sessions.
     Db,
@@ -102,11 +102,14 @@ impl Subsystem {
         } else if target.starts_with("kubiq_host::coordinator")
             || target.starts_with("kubiq_host::conversation")
             || target.starts_with("kubiq_proto::bus")
+            || target.starts_with("kubiq_host::vitals")
         {
             Subsystem::Coordinator
         } else if target.starts_with("kubiq_host::mcp") {
             Subsystem::Mcp
-        } else if target.starts_with("kubiq_host::search") || target.starts_with("kubiq_host::watch")
+        } else if target.starts_with("kubiq_host::search")
+            || target.starts_with("kubiq_host::watch")
+            || target.starts_with("kubiq_host::index")
         {
             Subsystem::Search
         } else if target.starts_with("kubiq_db") || target.starts_with("kubiq_host::db") {

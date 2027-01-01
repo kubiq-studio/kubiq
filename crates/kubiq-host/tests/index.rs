@@ -8,9 +8,9 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use tempfile::TempDir;
 use kubiq_host::index::{Index, Job};
 use kubiq_proto::ids::ProjectId;
+use tempfile::TempDir;
 
 /// Long enough for a build over a handful of small files on a loaded machine.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -407,4 +407,35 @@ fn a_change_the_build_would_skip_stays_out() {
         &["src/gen/out.rs", ".cache/c.rs", "src/main.rs"],
     );
     wait_for_symbol(&index, project_id, "skip", &["src/main.rs"]);
+}
+
+/// Many bursts that lost their names, one after the other, are not as many rebuilds. This is the
+/// only test of this file that reads the counter, and the other tests lose names at most once.
+#[test]
+fn lost_events_that_wait_are_one_rebuild() {
+    let dir = project();
+    for n in 0..500 {
+        fs::write(dir.path().join(format!("n{n}.txt")), "filler text\n").unwrap();
+    }
+    let home = TempDir::new().unwrap();
+    let index = Index::start();
+    let project_id = ProjectId::generate();
+    build(&index, project_id, dir.path(), home.path());
+    let reader = wait_for_reader(&index, project_id);
+    wait_for_candidates(&reader, "needle", &["a.txt"]);
+
+    let before = kubiq_proto::vitals::INDEX_BUILDS.get();
+    fs::write(dir.path().join("late.txt"), "needle late\n").unwrap();
+    for _ in 0..200 {
+        index.submit(Job::Changed {
+            project_id,
+            root: dir.path().to_path_buf(),
+            paths: Vec::new(),
+            truncated: true,
+        });
+    }
+    wait_for_candidates(&reader, "needle", &["a.txt", "late.txt"]);
+    let builds = kubiq_proto::vitals::INDEX_BUILDS.get() - before;
+    // The other tests of this file run beside this one, and each builds once or twice.
+    assert!(builds < 50, "200 lost bursts caused {builds} builds");
 }

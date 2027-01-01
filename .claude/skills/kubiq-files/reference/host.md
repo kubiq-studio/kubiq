@@ -180,8 +180,9 @@ index and the symbol table hold the same files.
 | `COMMIT_PENDING` | `512` | …or this many paths, whichever first |
 
 Per changed path it is **delete-then-add** — one code path for create, modify and delete, and a
-rename arrives as two paths that each do the right thing. A `truncated` burst clears the index and
-rebuilds from the tree; searches walk while that runs.
+rename arrives as two paths that each do the right thing. Changes that wait in the queue are joined.
+`truncated` on `Job::Changed` means that the platform dropped events: the project is `stale`, searches
+walk, and one rebuild runs after the rest that `REBUILD_REST` gives.
 
 ---
 
@@ -195,9 +196,11 @@ re-registered every time a directory appears:
   `refs/`, it sets `repository` on the next flush instead;
 - everything else is dropped if the project's ignore rules exclude it.
 
-`QUIET` = 150ms (coalesced by path), `BOUND` = 64 paths — at which the batch flushes with
-`truncated` and the reader re-lists the subtree instead of patching names. An event with
-`need_rescan()` (the platform dropped events) names no path and flushes as the same burst.
+`QUIET` = 150ms (coalesced by path), `BOUND` = 64 paths — at which the message carries
+`truncated` and the reader re-lists the subtree instead of patching names. The batch still waits for
+`QUIET` or `LATEST` (1.2 s), and the index gets its names. An event with
+`need_rescan()` (the platform dropped events) names no path and is sent as the same burst, to the
+index too. An access event (a read) is dropped first: the index's own reads must not feed it.
 
 `watch::Rules` is what one watch drops (root `.gitignore` + excludes + each nested repository's
 rules + any `.git` folder). Each live watch publishes its rules in the static `LIVE`, removed when

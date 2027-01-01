@@ -43,3 +43,8 @@ pub const COMMIT_QUIET: Duration = Duration::from_secs(1);
 /// How many pending paths force a commit regardless of quiet. A bulk change — a branch switch, a
 /// generated directory landing — must not sit uncommitted until the user stops working.
 pub const COMMIT_PENDING: usize = 512;
+
+/// How long a project rests after its index was read from the whole tree, as a multiple of the time
+/// that took. A platform that drops events again and again asks for a rebuild each time, and this
+/// keeps rebuilds to a tenth of the time. Searches walk while one is owed.
+pub const REBUILD_REST: u32 = 9;

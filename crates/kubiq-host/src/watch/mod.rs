@@ -12,9 +12,13 @@
 //!   `refs/`, it sets `repository` on the next flush instead
 //! - everything else is dropped if the project's ignore rules exclude it
 //!
+//! A read is not a change. Linux reports each open and close of a file, and the index opens every
+//! file that it reads, so an access event is dropped before anything else looks at it.
+//!
 //! Events are coalesced by path over a 150ms quiet window, and the batch is bounded like a search
-//! batch: at 64 paths it flushes with `truncated`, and the reader re-lists the subtree instead of
-//! patching the named paths.
+//! batch: past 64 paths it is sent with `truncated`, and the reader re-lists the subtree instead of
+//! patching the named paths. The index gets the names of such a batch all the same, because to read
+//! the named files again costs less than to read the whole project.
 //!
 //! The quiet window is a floor and not the only trigger: a project under a build writes into
 //! `target/` without a 150ms gap for as long as the build runs, and every one of those events is
@@ -22,7 +26,7 @@
 //! real change back until the noise stopped. A change waits [`LATEST`] at the very most.
 //!
 //! An event that says the platform dropped events (`need_rescan`) names no path, and is flushed as
-//! a burst. The rules a live watch applies are kept in [`LIVE`], so a listing can name the folders
+//! a burst that the index cannot follow by name either. The rules a live watch applies are kept in [`LIVE`], so a listing can name the folders
 //! the watch drops ([`live_rules`], `DirListing::unwatched`).
 
 use std::collections::HashSet;
@@ -32,10 +36,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use notify::{RecursiveMode, Watcher as _};
 use kubiq_proto::bus::Mailbox;
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::messages::Message;
+use kubiq_proto::vitals;
+use notify::{RecursiveMode, Watcher as _};
 
 /// How long a project has to be quiet before its changes are sent. An editor saving a directory
 /// emits a burst of creates and renames; this collapses it to one change per path.
@@ -209,8 +214,7 @@ fn debounce(
     queue: flume::Receiver<notify::Event>,
     outside: Vec<PathBuf>,
 ) {
-    let mut changed: HashSet<String> = HashSet::new();
-    let mut repository = false;
+    let mut batch = Batch::default();
     // When the oldest change still held was noticed. `None` means there is nothing to send.
     let mut since: Option<Instant> = None;
 
@@ -223,80 +227,79 @@ fn debounce(
         };
         match queue.recv_timeout(wait) {
             Ok(event) => {
+                vitals::WATCH_EVENTS.add(1);
                 // The platform dropped events (FSEvents `MustScanSubDirs`, an inotify queue
                 // overflow). Such an event names no path, so nothing below would see it: it is a
                 // burst, and the reader re-lists everything it shows.
                 if event.need_rescan() {
-                    changed.clear();
-                    since = None;
-                    if !flush(&job, Vec::new(), true, std::mem::take(&mut repository)) {
-                        return;
-                    }
-                    continue;
-                }
-                // A `.git` appearing or going is a repository nested or un-nested: the list is
-                // renewed. Plumbing moving inside one is not, and costs no rescan.
-                if matches!(
-                    event.kind,
-                    notify::EventKind::Create(_) | notify::EventKind::Remove(_)
-                ) && event
-                    .paths
-                    .iter()
-                    .any(|path| path.file_name().is_some_and(|name| name == ".git"))
-                {
-                    crate::search::walk::invalidate(&job.root);
-                    rules = Arc::new(Rules::load(&job.root, &job.excludes));
-                    publish(id, &rules);
-                }
-                for path in &event.paths {
-                    if !outside.is_empty() && !path.starts_with(&job.root) {
-                        if outside_move(&outside, path) {
-                            repository = true;
-                            since = since.or_else(|| Some(Instant::now()));
-                        }
-                        continue;
-                    }
-                    match classify(&job.root, path, rules.for_path(path)) {
-                        Some(Change::Repository) => repository = true,
-                        Some(Change::File(rel)) => {
-                            changed.insert(rel);
-                        }
-                        None => continue,
-                    }
+                    batch.lost = true;
                     since = since.or_else(|| Some(Instant::now()));
-                }
-                // A burst larger than the window can carry: say so and drop the names.
-                if changed.len() >= BOUND {
-                    changed.clear();
-                    since = None;
-                    if !flush(&job, Vec::new(), true, std::mem::take(&mut repository)) {
-                        return;
+                } else if !is_read(&event.kind) {
+                    // A `.git` appearing or going is a repository nested or un-nested: the list is
+                    // renewed. Plumbing moving inside one is not, and costs no rescan.
+                    if matches!(
+                        event.kind,
+                        notify::EventKind::Create(_) | notify::EventKind::Remove(_)
+                    ) && event
+                        .paths
+                        .iter()
+                        .any(|path| path.file_name().is_some_and(|name| name == ".git"))
+                    {
+                        crate::search::walk::invalidate(&job.root);
+                        rules = Arc::new(Rules::load(&job.root, &job.excludes));
+                        publish(id, &rules);
                     }
-                    continue;
+                    for path in &event.paths {
+                        if !outside.is_empty() && !path.starts_with(&job.root) {
+                            if outside_move(&outside, path) {
+                                batch.repository = true;
+                                since = since.or_else(|| Some(Instant::now()));
+                            }
+                            continue;
+                        }
+                        match classify(&job.root, path, rules.for_path(path)) {
+                            Some(Change::Repository) => batch.repository = true,
+                            Some(Change::File(rel)) => {
+                                batch.changed.insert(rel);
+                            }
+                            None => continue,
+                        }
+                        since = since.or_else(|| Some(Instant::now()));
+                    }
                 }
                 // The project is not going quiet, and the oldest change has waited long enough.
                 if since.is_some_and(|first| first.elapsed() >= LATEST) {
-                    let names: Vec<String> = changed.drain().collect();
                     since = None;
-                    if !flush(&job, names, false, std::mem::take(&mut repository)) {
+                    if !flush(&job, std::mem::take(&mut batch)) {
                         return;
                     }
                 }
             }
             Err(flume::RecvTimeoutError::Timeout) => {
-                if changed.is_empty() && !repository {
-                    since = None;
-                    continue;
-                }
-                let names: Vec<String> = changed.drain().collect();
-                since = None;
-                if !flush(&job, names, false, std::mem::take(&mut repository)) {
+                if since.take().is_some() && !flush(&job, std::mem::take(&mut batch)) {
                     return;
                 }
             }
             Err(flume::RecvTimeoutError::Disconnected) => return,
         }
     }
+}
+
+/// Whether an event says only that something looked at a file. The close of a file that was open
+/// for writing is an access event too, and it is a change.
+fn is_read(kind: &notify::EventKind) -> bool {
+    use notify::event::{AccessKind, AccessMode};
+    matches!(kind, notify::EventKind::Access(access)
+        if *access != AccessKind::Close(AccessMode::Write))
+}
+
+/// What one watch holds until it sends.
+#[derive(Default)]
+struct Batch {
+    changed: HashSet<String>,
+    /// The platform dropped events, so `changed` is not the whole of what changed.
+    lost: bool,
+    repository: bool,
 }
 
 /// What one watch drops: the project's own ignore rules, and those of every repository nested in
@@ -346,46 +349,57 @@ impl Rules {
             return true;
         }
         let path = self.root.join(rel_path);
-        self.for_path(&path).is_some_and(|ignore| {
-            ignore
-                .matched_path_or_any_parents(&path, true)
-                .is_ignore()
-        })
+        self.for_path(&path)
+            .is_some_and(|ignore| ignore.matched_path_or_any_parents(&path, true).is_ignore())
     }
 }
 
 /// Send one batch. `false` means the window has gone and there is nothing left to tell.
-fn flush(job: &Job, changed: Vec<String>, truncated: bool, repository: bool) -> bool {
+fn flush(job: &Job, batch: Batch) -> bool {
+    vitals::WATCH_BATCHES.add(1);
+    let names: Vec<String> = batch.changed.into_iter().collect();
     // The index is told before the interface, and its failure is not the interface's problem: an
     // index thread that has gone means searches walk, which is what they did before one existed.
     // Only a file change matters — repository plumbing moving changes no file's content.
-    notify_index(job, &changed, truncated);
+    notify_index(job, &names, batch.lost);
 
+    // More names than the window can use: say so and drop them.
+    let truncated = batch.lost || names.len() >= BOUND;
     job.reply_to.send(Message::ProjectFilesChanged {
         project_id: job.project_id,
-        changed,
+        changed: if truncated { Vec::new() } else { names },
         truncated,
-        repository,
+        repository: batch.repository,
     })
 }
 
+/// Tell the index what changed. `lost` is the one case in which it has to read the whole project.
+///
+/// A hidden path is not named: the walk that fills the index never enters one, at any depth, so the
+/// index holds nothing there. The interface does hear of it, because the explorer shows it.
 #[cfg(feature = "index")]
-fn notify_index(job: &Job, changed: &[String], truncated: bool) {
-    if let Some(index) = &job.index
-        && (!changed.is_empty() || truncated)
-    {
+fn notify_index(job: &Job, names: &[String], lost: bool) {
+    let Some(index) = &job.index else {
+        return;
+    };
+    let paths: Vec<String> = names
+        .iter()
+        .filter(|rel| !rel.split('/').any(|part| part.starts_with('.')))
+        .cloned()
+        .collect();
+    if !paths.is_empty() || lost {
         let _ = index.send(crate::index::Job::Changed {
             project_id: job.project_id,
             root: job.root.clone(),
-            paths: changed.to_vec(),
-            truncated,
+            paths,
+            truncated: lost,
         });
     }
 }
 
 /// Without `index` there is no index thread to tell.
 #[cfg(not(feature = "index"))]
-fn notify_index(_job: &Job, _changed: &[String], _truncated: bool) {}
+fn notify_index(_job: &Job, _names: &[String], _lost: bool) {}
 
 enum Change {
     /// A project file, as a project-relative forward-slashed path.

@@ -113,6 +113,7 @@ pub mod tasksrc;
 pub mod tests;
 pub mod tools;
 pub mod tunnel;
+pub mod vitals;
 pub mod wire;
 pub mod work;
 pub mod workspace;

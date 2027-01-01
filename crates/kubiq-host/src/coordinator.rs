@@ -1769,6 +1769,7 @@ impl Coordinator {
         // Machine facts start sampling now so the first attach already has them; the thread keeps
         // them fresh every twenty seconds after that (`crate::host_meta`).
         let meta = host_meta::start(root.path.clone());
+        crate::vitals::start();
 
         // The conversations the last process left behind, back as launch recipes.
         //

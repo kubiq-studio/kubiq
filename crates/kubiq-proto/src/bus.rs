@@ -307,6 +307,7 @@ impl Mailbox {
     /// pane has gone, nothing is left to draw its output.
     pub fn send(&self, message: Message) -> bool {
         tape().record(Direction::Inbound, &message);
+        crate::vitals::BUS_TO_UI.add(1);
         post(&self.0, message)
     }
 }
@@ -402,6 +403,7 @@ impl Client {
     /// rather than surfaced.
     pub fn send(&self, message: Message) {
         tape().record(Direction::Outbound, &message);
+        crate::vitals::BUS_TO_HOST.add(1);
         let _ = self.to_host.send(FromClient::Said {
             client: self.id,
             message,
@@ -456,6 +458,7 @@ pub struct Outbox {
 
 impl Outbox {
     pub fn send(&self, message: Message) {
+        crate::vitals::BUS_TO_HOST.add(1);
         let _ = self.to_host.send(FromClient::Said {
             client: self.client,
             message,
