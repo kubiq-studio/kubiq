@@ -96,9 +96,8 @@ impl Table {
         let data = self.columns.iter().filter(|c| !c.index).count() as u64;
         let held = self.held() as u64;
         let (rows, columns) = self.shape.unwrap_or((held, data));
-        let plural = |n: u64, one: &str| {
-            format!("{} {one}{}", grouped(n), if n == 1 { "" } else { "s" })
-        };
+        let plural =
+            |n: u64, one: &str| format!("{} {one}{}", grouped(n), if n == 1 { "" } else { "s" });
         let mut out = format!("{} × {}", plural(rows, "row"), plural(columns, "column"));
         if self.partial() {
             out.push_str(&format!(" · partial output, {} here", plural(held, "row")));
@@ -216,9 +215,12 @@ pub fn number(cell: &str) -> Option<f64> {
         return text.parse().ok();
     }
     // `f64` also reads `infinity` and `nan`, which are words in a cell.
-    let digits = text
-        .bytes()
-        .all(|b| matches!(b, b'0'..=b'9' | b'.' | b',' | b'-' | b'+' | b'e' | b'E' | b'_'));
+    let digits = text.bytes().all(|b| {
+        matches!(
+            b,
+            b'0'..=b'9' | b'.' | b',' | b'-' | b'+' | b'e' | b'E' | b'_'
+        )
+    });
     if !digits {
         return None;
     }
@@ -374,7 +376,9 @@ pub fn from_html(source: &str) -> Option<Table> {
                     aside.push_str(&html::decode(text));
                     aside.push(' ');
                 } else if in_caption {
-                    caption.get_or_insert_default().push_str(&html::decode(text));
+                    caption
+                        .get_or_insert_default()
+                        .push_str(&html::decode(text));
                 } else if open && let Some(cell) = rows.last_mut().and_then(|r| r.1.last_mut()) {
                     push_text(&mut cell.text, text);
                 }
@@ -511,7 +515,9 @@ fn assemble(rows: Vec<(Section, Vec<Cell>)>) -> Option<Table> {
         levels.push(kinds.remove(0));
     }
     let at = |row: &[(String, bool)], column: usize| {
-        row.get(column).map_or("", |(text, _)| text.as_str()).to_string()
+        row.get(column)
+            .map_or("", |(text, _)| text.as_str())
+            .to_string()
     };
     // pandas gives the names of the index a header row of their own, with nothing over the data.
     let names = levels
@@ -637,7 +643,9 @@ pub fn from_resource(text: &str) -> Option<Table> {
                     other => row
                         .get(name)
                         // A name with several levels is written as one text in the row.
-                        .or(other.filter(|_| pairs.len() == fields.len()).map(|(_, v)| v)),
+                        .or(other
+                            .filter(|_| pairs.len() == fields.len())
+                            .map(|(_, v)| v)),
                 };
                 held.map(shown).unwrap_or_default()
             });
@@ -673,7 +681,10 @@ mod tests {
     fn a_pandas_frame() {
         let t = from_html(include_str!("../fixtures/frame.html")).unwrap();
         assert_eq!(names(&t), ["", "name", "price", "n", "when"]);
-        assert_eq!(cells(&t, 1), ["1", "<b>Bo</b>", "-3.25", "20", "2024-03-01"]);
+        assert_eq!(
+            cells(&t, 1),
+            ["1", "<b>Bo</b>", "-3.25", "20", "2024-03-01"]
+        );
         assert_eq!(cells(&t, 0)[1], "Ada & Co");
         let numeric: Vec<bool> = t.columns.iter().map(|c| c.numeric).collect();
         assert_eq!(numeric, [true, false, true, true, false]);
@@ -690,7 +701,10 @@ mod tests {
         assert!(t.rows[3].gap && t.partial());
         assert_eq!(names(&t), ["", "c0", "c1", "c2", "...", "c9", "c10", "c11"]);
         assert!(t.columns[1].numeric && !t.columns[4].numeric);
-        assert_eq!(t.facts(), "1,000 rows × 12 columns · partial output, 6 rows here");
+        assert_eq!(
+            t.facts(),
+            "1,000 rows × 12 columns · partial output, 6 rows here"
+        );
         let down = View {
             sort: Some((1, true)),
             ..View::default()
@@ -701,7 +715,10 @@ mod tests {
     #[test]
     fn a_multi_index() {
         let t = from_html(include_str!("../fixtures/multi.html")).unwrap();
-        assert_eq!(names(&t), ["k", "i", "X / lo", "X / hi", "Y / lo", "Y / hi"]);
+        assert_eq!(
+            names(&t),
+            ["k", "i", "X / lo", "X / hi", "Y / lo", "Y / hi"]
+        );
         assert_eq!(cells(&t, 1), ["a", "2", "4", "5", "6", "7"]);
         assert_eq!(t.columns.iter().filter(|c| c.index).count(), 2);
     }
@@ -753,7 +770,10 @@ mod tests {
         assert_eq!(names(&from_html(one).unwrap()), ["a"]);
         assert_eq!(from_html(&format!("{one}{one}")), None);
         assert_eq!(from_html(&format!("<img src=x>{one}")), None);
-        assert_eq!(from_html(&format!("<p>{}</p>{one}", "word ".repeat(80))), None);
+        assert_eq!(
+            from_html(&format!("<p>{}</p>{one}", "word ".repeat(80))),
+            None
+        );
         assert_eq!(from_html("<b>no table</b>"), None);
         assert_eq!(from_html("<table></table>"), None);
         // A table in a cell is the text of the cell.
@@ -783,7 +803,10 @@ mod tests {
         for (at, _) in json.char_indices() {
             let _ = from_resource(&json[..at]);
         }
-        assert_eq!(from_resource(r#"{"schema":{"fields":[]},"data":[1]}"#), None);
+        assert_eq!(
+            from_resource(r#"{"schema":{"fields":[]},"data":[1]}"#),
+            None
+        );
         assert!(from_resource(r#"{"schema":{"fields":[{"name":"a"}]},"data":[1,{}]}"#).is_some());
     }
 
@@ -798,15 +821,37 @@ mod tests {
     #[test]
     fn order_filter_and_copy() {
         let t = from_html(include_str!("../fixtures/frame.html")).unwrap();
-        let sort = |column, down| t.view(&View { sort: Some((column, down)), filter: String::new() });
-        assert_eq!(sort(3, false), [3, 0, 1, 2], "3, 20, 100 is a number's order");
+        let sort = |column, down| {
+            t.view(&View {
+                sort: Some((column, down)),
+                filter: String::new(),
+            })
+        };
+        assert_eq!(
+            sort(3, false),
+            [3, 0, 1, 2],
+            "3, 20, 100 is a number's order"
+        );
         assert_eq!(sort(2, false), [1, 3, 0, 2], "a missing value is last");
         assert_eq!(sort(2, true), [0, 3, 1, 2], "and last when descending");
         assert_eq!(sort(1, false), [1, 0, 2, 3]);
-        let found = t.view(&View { sort: None, filter: " ADA ".into() });
+        let found = t.view(&View {
+            sort: None,
+            filter: " ADA ".into(),
+        });
         assert_eq!(found, [0]);
-        assert_eq!(t.tsv(&found), "\tname\tprice\tn\twhen\n0\tAda & Co\t1200.50\t3\t2024-01-02");
-        assert_eq!(t.view(&View { sort: Some((99, true)), filter: String::new() }).len(), 4);
+        assert_eq!(
+            t.tsv(&found),
+            "\tname\tprice\tn\twhen\n0\tAda & Co\t1200.50\t3\t2024-01-02"
+        );
+        assert_eq!(
+            t.view(&View {
+                sort: Some((99, true)),
+                filter: String::new()
+            })
+            .len(),
+            4
+        );
     }
 
     #[test]

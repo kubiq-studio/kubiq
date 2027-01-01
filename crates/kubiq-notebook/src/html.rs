@@ -125,9 +125,9 @@ pub fn attribute(attributes: &str, name: &str) -> Option<String> {
         let (value, tail) = match tail.strip_prefix('=').map(str::trim_start) {
             None => ("", tail),
             Some(tail) => match tail.chars().next() {
-                Some(quote @ ('"' | '\'')) => tail[1..]
-                    .split_once(quote)
-                    .unwrap_or((&tail[1..], "")),
+                Some(quote @ ('"' | '\'')) => {
+                    tail[1..].split_once(quote).unwrap_or((&tail[1..], ""))
+                }
                 _ => tail.split_at(
                     tail.find(|c: char| c.is_ascii_whitespace())
                         .unwrap_or(tail.len()),
@@ -184,7 +184,11 @@ fn entity(name: &str) -> Option<char> {
             Some(hex) => u32::from_str_radix(hex, 16).ok()?,
             None => number.parse().ok()?,
         };
-        return Some(char::from_u32(code).filter(|c| *c != '\0').unwrap_or('\u{FFFD}'));
+        return Some(
+            char::from_u32(code)
+                .filter(|c| *c != '\0')
+                .unwrap_or('\u{FFFD}'),
+        );
     }
     Some(match name {
         "amp" => '&',
@@ -248,9 +252,34 @@ fn entity(name: &str) -> Option<char> {
 
 /// The elements that start a line of their own.
 const BLOCKS: &[&str] = &[
-    "p", "div", "li", "ul", "ol", "dl", "dt", "dd", "tr", "table", "caption", "h1", "h2", "h3",
-    "h4", "h5", "h6", "pre", "blockquote", "section", "article", "header", "footer", "details",
-    "summary", "hr", "figure", "figcaption",
+    "p",
+    "div",
+    "li",
+    "ul",
+    "ol",
+    "dl",
+    "dt",
+    "dd",
+    "tr",
+    "table",
+    "caption",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "pre",
+    "blockquote",
+    "section",
+    "article",
+    "header",
+    "footer",
+    "details",
+    "summary",
+    "hr",
+    "figure",
+    "figcaption",
 ];
 
 /// The text of an HTML document as a person reads it: no markup, no script and no style.
@@ -352,7 +381,10 @@ mod tests {
 
     #[test]
     fn entities() {
-        assert_eq!(decode("a &amp; b &lt;c&gt; &#233;&#x41; &nope; & &;"), "a & b <c> éA &nope; & &;");
+        assert_eq!(
+            decode("a &amp; b &lt;c&gt; &#233;&#x41; &nope; & &;"),
+            "a & b <c> éA &nope; & &;"
+        );
         assert_eq!(decode("&#1114112;"), "\u{FFFD}");
     }
 

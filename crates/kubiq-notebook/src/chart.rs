@@ -26,7 +26,12 @@ pub struct Figure {
 impl Figure {
     /// The figure of an output's MIME bundle.
     pub fn of(bundle: &[(String, String)]) -> Option<Figure> {
-        let get = |mime: &str| bundle.iter().find(|(m, _)| m == mime).map(|(_, v)| v.as_str());
+        let get = |mime: &str| {
+            bundle
+                .iter()
+                .find(|(m, _)| m == mime)
+                .map(|(_, v)| v.as_str())
+        };
         get(MIME)
             .and_then(from_json)
             .or_else(|| get("text/html").and_then(from_html))
@@ -156,7 +161,10 @@ fn value_end(text: &str) -> Option<usize> {
 fn figure(data: Json, layout: Option<Json>, frames: Option<Json>) -> Option<Figure> {
     let mut traces: Vec<(String, usize)> = Vec::new();
     for trace in data.as_array()? {
-        let kind = trace.get("type").and_then(Json::as_str).unwrap_or("scatter");
+        let kind = trace
+            .get("type")
+            .and_then(Json::as_str)
+            .unwrap_or("scatter");
         match traces.iter_mut().find(|(known, _)| known == kind) {
             Some((_, count)) => *count += 1,
             None => traces.push((kind.chars().take(40).collect(), 1)),
@@ -166,11 +174,19 @@ fn figure(data: Json, layout: Option<Json>, frames: Option<Json>) -> Option<Figu
     let title = layout.as_ref().and_then(|layout| layout.get("title"));
     let title = title
         .and_then(|title| title.as_str().or_else(|| title.get("text")?.as_str()))
-        .map(|title| html::text(title).split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|title| {
+            html::text(title)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
         .filter(|title| !title.is_empty());
     let mut root = vec![
         ("data".to_string(), data),
-        ("layout".to_string(), layout.unwrap_or(Json::Obj(Vec::new()))),
+        (
+            "layout".to_string(),
+            layout.unwrap_or(Json::Obj(Vec::new())),
+        ),
     ];
     if let Some(frames @ Json::Arr(_)) = frames {
         root.push(("frames".to_string(), frames));
@@ -206,7 +222,10 @@ mod tests {
     fn a_plotly_express_figure() {
         let f = from_json(include_str!("../fixtures/figure.json")).unwrap();
         assert_eq!(f.title.as_deref(), Some("Sales by shop"));
-        assert_eq!(f.traces, [("bar".to_string(), 1), ("scatter".to_string(), 1)]);
+        assert_eq!(
+            f.traces,
+            [("bar".to_string(), 1), ("scatter".to_string(), 1)]
+        );
         assert_eq!(f.facts(), "2 traces: 1 bar, 1 scatter");
         assert!(f.json.starts_with(r#"{"data":["#) && f.json.contains(r#""bdata":"AwU=""#));
         assert!(!f.on_a_map());
@@ -232,7 +251,10 @@ mod tests {
         assert!(!from_html(html).unwrap().json.contains("frames"));
         let html = html.replace("'i'", "\"i\"");
         let f = from_html(&html).unwrap();
-        assert_eq!(f.json, r#"{"data":[{"y":[1,null]}],"layout":{"title":"T"},"frames":[{"name":"1"}]}"#);
+        assert_eq!(
+            f.json,
+            r#"{"data":[{"y":[1,null]}],"layout":{"title":"T"},"frames":[{"name":"1"}]}"#
+        );
     }
 
     #[test]
@@ -240,7 +262,10 @@ mod tests {
         let one = "<script>Plotly.newPlot(\"i\", [], {})</script>";
         assert!(from_html(one).is_some());
         assert_eq!(from_html(&format!("{one}{one}")), None);
-        assert_eq!(from_html("<script>Plotly.newPlot(\"i\", steal(), {})</script>"), None);
+        assert_eq!(
+            from_html("<script>Plotly.newPlot(\"i\", steal(), {})</script>"),
+            None
+        );
         assert_eq!(from_html("<p>Plotly.newPlot(\"i\", [], {})</p>"), None);
         assert_eq!(from_json("[1]"), None);
         assert_eq!(from_json(r#"{"data":1}"#), None);
@@ -248,13 +273,18 @@ mod tests {
         for (at, _) in html.char_indices() {
             let _ = from_html(&html[..at]);
         }
-        assert_eq!(from_json(&format!("{{\"data\":{}", "[".repeat(100_000))), None);
+        assert_eq!(
+            from_json(&format!("{{\"data\":{}", "[".repeat(100_000))),
+            None
+        );
     }
 
     #[test]
     fn maps() {
         let on = |kind: &str| {
-            from_json(&format!(r#"{{"data":[{{"type":"{kind}"}}]}}"#)).unwrap().on_a_map()
+            from_json(&format!(r#"{{"data":[{{"type":"{kind}"}}]}}"#))
+                .unwrap()
+                .on_a_map()
         };
         assert!(on("choropleth") && on("scattergeo") && on("scattermap") && on("densitymapbox"));
         assert!(!on("heatmap") && !on("scatter") && !on("treemap"));
