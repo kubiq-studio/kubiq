@@ -12,6 +12,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ids::NotebookRunId;
+use crate::messages::Secret;
 use crate::work::AgentId;
 
 pub use kubiq_cells::{DocEvent, RunState, RunStatus};
@@ -26,6 +27,40 @@ pub enum KernelChoice {
     Candidate(String),
     /// An interpreter the user typed or picked by path; its kernelspec is synthesised.
     Interpreter(String),
+    /// A kernel of a Jupyter Server this host has listed ([`NotebookRequest::ListServer`]). `url`
+    /// is [`NotebookEvent::ServerKernels`]' own; `name` is the server's kernelspec name.
+    Server { url: String, name: String },
+}
+
+/// One kernelspec a Jupyter Server offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerKernel {
+    pub name: String,
+    pub display_name: String,
+    pub language: String,
+}
+
+/// Which code cells one run covers, top to bottom.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RunRange {
+    All,
+    /// The cells before this one.
+    Above(String),
+    /// This cell and the cells after it.
+    FromHere(String),
+}
+
+/// What happened to one live widget model (`ipywidgets`). A model lives as long as its kernel and
+/// is never written to the file. `state` is a JSON object as text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum WidgetChange {
+    /// The model exists, with its whole state (also sent to a window that opens later).
+    Open { state: String },
+    /// These properties changed.
+    Update { state: String },
+    Close,
+    /// The outputs an `Output` widget holds now, the whole list.
+    Outputs { outputs: Vec<Output> },
 }
 
 /// What an agent's `run_cells` may do on this notebook. Kept per notebook in the project's `local/`
@@ -87,17 +122,40 @@ pub enum NotebookRequest {
     /// Undo the latest notebook-level step (structural edits and agent edits; typing inside a cell
     /// is the cell editor's own history).
     Undo,
+    /// Apply again the latest step [`NotebookRequest::Undo`] took back. A new edit empties it.
+    Redo,
+    /// Put whole cells (source, outputs, metadata, attachments) on this window's cell clipboard,
+    /// which the host holds and every notebook of the window shares. `cut` then deletes them.
+    Copy { cells: Vec<String>, cut: bool },
+    /// Insert the clipboard's cells at `index`, with fresh ids, as one step.
+    Paste { index: usize },
+    /// Insert a whole copy of a cell below it. The clipboard does not change.
+    Duplicate { cell: String },
     /// Write the file; `strip_outputs` writes it without outputs and counts (the open document
-    /// keeps them).
-    Save { strip_outputs: bool },
+    /// keeps them). When the file is not the one the host last read or wrote, nothing is written
+    /// and [`NotebookEvent::Conflict`] answers, unless `overwrite`.
+    Save { strip_outputs: bool, overwrite: bool },
+    /// Drop the unsaved edits and take the file on disk.
+    Reload,
     /// Find the kernels this notebook could run on. Answered with [`NotebookEvent::Kernels`].
     /// `run_project` is a person's consent to execute the project's own interpreters (and `uv`)
     /// to probe them; without it they are listed by path only. The consent lasts for the host's
     /// run, for the project.
     ResolveKernels { run_project: bool },
     StartKernel { choice: KernelChoice },
+    /// List the kernels of a Jupyter Server. Answered with [`NotebookEvent::ServerKernels`] or
+    /// `Failed`. The host keeps the token in memory for its run and sends it only to this server.
+    /// `None` uses the token it already holds for `url`.
+    ListServer { url: String, token: Option<Secret> },
     /// Run one cell's current source.
     Execute { run: NotebookRunId, cell: String },
+    /// Run several cells in order; an error stops the rest. The host names the runs
+    /// ([`NotebookEvent::Running`]).
+    ExecuteRange { range: RunRange },
+    /// A person moved a control: set these properties of a widget model (a JSON object as text).
+    WidgetUpdate { widget: String, state: String },
+    /// A custom message to a widget model (`{"event":"click"}` for a button), as JSON text.
+    WidgetMessage { widget: String, content: String },
     Interrupt,
     /// Restart the kernel; `run_all` then runs every code cell top to bottom.
     Restart { run_all: bool },
@@ -115,6 +173,12 @@ pub enum NotebookRequest {
     Bind { agent: Option<AgentId> },
     /// A person's question or remark about a cell, for the bound agent.
     Ask { cell: String, text: String },
+    /// Send the bound agent the notebook's news (a person's runs and edits) as it happens, or
+    /// queue it until [`NotebookRequest::NotifyAgent`] (off, the default: a notebook's cells run
+    /// far more often than a runbook's).
+    AutoNotify { on: bool },
+    /// Send the queued news to the bound agent now, in one message.
+    NotifyAgent,
 }
 
 /// Host → UI. Every event but the snapshot and the kernel list goes to every window.
@@ -126,10 +190,15 @@ pub enum NotebookEvent {
         cells: Vec<CellView>,
         dirty: bool,
         can_undo: bool,
+        can_redo: bool,
         kernel: KernelState,
         kernel_label: Option<String>,
+        /// The kernel's language, else the one the file's metadata names; lower case.
+        language: Option<String>,
         policy: RunPolicy,
         bound: Option<AgentId>,
+        auto_notify: bool,
+        pending_notify: usize,
     },
     /// Something changed. `order` is every cell id in order; `cells` are the ones whose content
     /// changed; `stale` names every stale cell.
@@ -141,14 +210,26 @@ pub enum NotebookEvent {
         origin: Origin,
         dirty: bool,
         can_undo: bool,
+        can_redo: bool,
     },
     Saved { rev: u64 },
-    /// The file changed on disk while the document held unsaved edits. Saving overwrites it.
+    /// The file changed on disk while the document held unsaved edits. A save is refused until
+    /// the person chooses: [`NotebookRequest::Reload`], or a `Save` with `overwrite`.
     Conflict,
     /// A request could not be carried out: `<what failed>: <cause>`.
     Failed { error: String },
     Kernels { candidates: Vec<Candidate> },
-    Kernel { state: KernelState, label: Option<String> },
+    /// The kernels of a Jupyter Server, to the window that asked. `url` is normalised.
+    ServerKernels { url: String, kernels: Vec<ServerKernel> },
+    Kernel {
+        state: KernelState,
+        label: Option<String>,
+        language: Option<String>,
+    },
+    /// A widget model changed. Every model ends with its kernel (`Off`, `Starting`, `Dead`).
+    Widget { widget: String, change: WidgetChange },
+    /// What the bound agent is sent, and how many news wait.
+    Notify { auto: bool, pending: usize },
     /// A run was queued or started on `cell`.
     Running { run: NotebookRunId, cell: String, origin: Origin },
     Done {
@@ -228,6 +309,7 @@ mod tests {
             origin: Origin::Agent("ag".into()),
             dirty: true,
             can_undo: true,
+            can_redo: false,
         });
         round(NotebookEvent::Kernel {
             state: KernelState::Dead {
@@ -235,6 +317,7 @@ mod tests {
                 tail: "boom".into(),
             },
             label: None,
+            language: Some("python".into()),
         });
         round(NotebookEvent::RunRequested {
             run,

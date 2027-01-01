@@ -88,7 +88,10 @@ impl AppState {
     /// The tab's ⌘S: the host serialises and writes the notebook.
     pub fn save_notebook(&mut self, key: &Key, _window: &mut Window, cx: &mut Context<Self>) {
         let strip_outputs = self.cells_settings().strip_outputs;
-        self.notebook_send(key, NotebookRequest::Save { strip_outputs });
+        self.notebook_send(key, NotebookRequest::Save {
+                strip_outputs,
+                overwrite: false,
+            });
         cx.notify();
     }
 }

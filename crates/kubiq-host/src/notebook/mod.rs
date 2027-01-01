@@ -672,10 +672,14 @@ impl Worker {
                         cells: doc.nb.views(),
                         dirty: doc.nb.dirty(),
                         can_undo: doc.nb.can_undo(),
+                        can_redo: false,
                         kernel: doc.state.clone(),
                         kernel_label: doc.label.clone(),
+                        language: None,
                         policy,
                         bound: doc.bound,
+                        auto_notify: false,
+                        pending_notify: 0,
                     },
                 ));
                 for p in &doc.pending {
@@ -694,7 +698,18 @@ impl Worker {
                     self.tell(key, event);
                 }
             }
-            NotebookRequest::Save { strip_outputs } => self.save(key, strip_outputs)?,
+            NotebookRequest::Redo
+            | NotebookRequest::Copy { .. }
+            | NotebookRequest::Paste { .. }
+            | NotebookRequest::Duplicate { .. }
+            | NotebookRequest::Reload
+            | NotebookRequest::ListServer { .. }
+            | NotebookRequest::ExecuteRange { .. }
+            | NotebookRequest::WidgetUpdate { .. }
+            | NotebookRequest::WidgetMessage { .. }
+            | NotebookRequest::AutoNotify { .. }
+            | NotebookRequest::NotifyAgent => return Err("Not available yet".into()),
+            NotebookRequest::Save { strip_outputs, overwrite: _ } => self.save(key, strip_outputs)?,
             NotebookRequest::ResolveKernels { run_project } => {
                 if run_project {
                     self.consent.insert(key.0);
@@ -750,6 +765,7 @@ impl Worker {
                     NotebookEvent::Kernel {
                         state: KernelState::Off,
                         label: None,
+                        language: None,
                     },
                 );
                 if let Some(d) = self.docs.get_mut(key) {
@@ -986,6 +1002,7 @@ impl Worker {
             NotebookEvent::Kernel {
                 state: KernelState::Starting,
                 label,
+                language: None,
             },
         );
         std::thread::spawn(move || {
@@ -1234,6 +1251,7 @@ impl Worker {
                             NotebookEvent::Kernel {
                                 state: KernelState::Idle,
                                 label: Some(label),
+                                language: None,
                             },
                         );
                         self.pump(&key);
@@ -1252,6 +1270,7 @@ impl Worker {
                                     tail: error,
                                 },
                                 label: None,
+                                language: None,
                             },
                         );
                     }
@@ -1304,6 +1323,7 @@ impl Worker {
                     NotebookEvent::Kernel {
                         state: KernelState::Dead { code, tail },
                         label,
+                        language: None,
                     },
                 );
             }
@@ -1335,6 +1355,7 @@ impl Worker {
                     events.push(NotebookEvent::Kernel {
                         state,
                         label: doc.label.clone(),
+                        language: None,
                     });
                 }
                 if mine
@@ -1787,6 +1808,7 @@ fn changed(doc: &Doc, change: &Change, origin: Origin) -> NotebookEvent {
         origin,
         dirty: doc.nb.dirty(),
         can_undo: doc.nb.can_undo(),
+        can_redo: false,
     }
 }
 

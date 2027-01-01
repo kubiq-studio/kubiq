@@ -12,6 +12,8 @@
 //! zoom. The header carries the kernel, its controls, the agent policy and the bound agent; a
 //! banner offers the `ipykernel` choices when no interpreter has it. Keys: `ui::cells::keys`.
 
+mod outputs;
+
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
@@ -24,7 +26,7 @@ use gpui_component::input::{Editor, EditorState, Input, InputEvent, InputState};
 use kubiq_cells::RunState;
 use kubiq_notebook::output as out;
 use kubiq_proto::notebook::{
-    CellKind, CellOp, CellView, EnvAction, KernelChoice, KernelState, NotebookRequest, Output,
+    CellKind, CellOp, CellView, EnvAction, KernelChoice, KernelState, NotebookRequest,
     RunPolicy,
 };
 
@@ -835,7 +837,7 @@ fn cell_row(
             );
         } else {
             for (i, o) in cell.outputs.iter().enumerate() {
-                body = body.child(output_view(&id, i, o, cx));
+                body = body.child(outputs::output_view(key, &id, i, o, cx));
             }
         }
     }
@@ -903,73 +905,6 @@ fn cell_row(
         .child(gutter)
         .child(body)
         .into_any_element()
-}
-
-fn output_view(cell: &str, i: usize, o: &Output, cx: &mut Context<AppState>) -> AnyElement {
-    let id = format!("nb-out-{cell}-{i}");
-    let title = format!("Cell {cell} \u{b7} output {}", i + 1);
-    match o {
-        Output::Stream { name, text } => {
-            let text = out::terminal_text(text);
-            let lines = text.lines().count();
-            let tone = if name == "stderr" {
-                theme::danger()
-            } else {
-                theme::text()
-            };
-            output::text_block(
-                id,
-                title,
-                format!("{name} \u{b7} {lines} lines"),
-                text,
-                tone,
-            )
-        }
-        Output::Error {
-            ename,
-            evalue,
-            traceback,
-        } => {
-            let text = out::terminal_text(&traceback.join("\n"));
-            let text = if text.trim().is_empty() {
-                format!("{ename}: {evalue}")
-            } else {
-                text
-            };
-            output::text_block(
-                id,
-                title,
-                format!("error \u{b7} {ename}"),
-                text,
-                theme::danger(),
-            )
-        }
-        Output::Data { bundle, .. } => match out::richest(bundle) {
-            Some((mime @ ("image/png" | "image/jpeg" | "image/gif" | "image/svg+xml"), data)) => {
-                match output::image(cx, mime, data) {
-                    Some(image) => output::image_block(id, title, image, 480.),
-                    None => output::placeholder(id, &[mime], None),
-                }
-            }
-            Some(("text/markdown", md)) => output::markdown_block(id, md.to_string()),
-            Some((mime, text)) => {
-                let text = if mime == "text/plain" {
-                    out::terminal_text(text)
-                } else {
-                    text.to_string()
-                };
-                output::text_block(id, title, mime.to_string(), text, theme::text())
-            }
-            None => {
-                let mimes: Vec<&str> = bundle.iter().map(|(m, _)| m.as_str()).collect();
-                let plain = bundle
-                    .iter()
-                    .find(|(m, _)| m == "text/plain")
-                    .map(|(_, v)| v.as_str());
-                output::placeholder(id, &mimes, plain)
-            }
-        },
-    }
 }
 
 // ── keys ───────────────────────────────────────────────────────────────────────────────────

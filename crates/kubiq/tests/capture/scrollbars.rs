@@ -97,10 +97,14 @@ fn scrollbars_capture() {
             cells,
             dirty: false,
             can_undo: false,
+            can_redo: false,
             kernel: KernelState::Off,
             kernel_label: None,
+            language: None,
             policy: RunPolicy::Ask,
             bound: None,
+            auto_notify: false,
+            pending_notify: 0,
         }),
     });
     fx.shot("bars-notebook");

@@ -12,7 +12,7 @@ use gpui::{App, Entity, Global, Subscription};
 use gpui_component::input::{EditorState, InputState};
 use kubiq_cells::{RunState, RunStatus};
 use kubiq_proto::ids::{NotebookRunId, ProjectId};
-use kubiq_proto::notebook::{Candidate, CellView, KernelState, NotebookEvent, RunPolicy};
+use kubiq_proto::notebook::{Candidate, CellView, KernelState, NotebookEvent, RunPolicy, ServerKernel};
 use kubiq_proto::work::AgentId;
 
 /// Command mode (keys act on cells) or edit mode (keys type into the focused cell).
@@ -36,7 +36,16 @@ pub struct Tab {
     pub cells: Vec<CellView>,
     pub dirty: bool,
     pub can_undo: bool,
+    pub can_redo: bool,
     pub kernel: KernelState,
+    /// The language of the code cells, lower case; `None` until the host knows it.
+    pub language: Option<String>,
+    /// The live widget models of the kernel.
+    pub widgets: crate::state::notebook_widgets::Widgets,
+    /// The Jupyter Server listed last: its address and its kernels.
+    pub server: Option<(String, Vec<ServerKernel>)>,
+    pub auto_notify: bool,
+    pub pending_notify: usize,
     pub kernel_label: Option<String>,
     pub candidates: Vec<Candidate>,
     pub policy: RunPolicy,
@@ -86,7 +95,13 @@ impl Default for Tab {
             cells: Vec::new(),
             dirty: false,
             can_undo: false,
+            can_redo: false,
             kernel: KernelState::Off,
+            language: None,
+            widgets: Default::default(),
+            server: None,
+            auto_notify: false,
+            pending_notify: 0,
             kernel_label: None,
             candidates: Vec::new(),
             policy: RunPolicy::Ask,
@@ -144,11 +159,19 @@ impl Tab {
                 cells,
                 dirty,
                 can_undo,
+                can_redo,
                 kernel,
                 kernel_label,
+                language,
                 policy,
                 bound,
+                auto_notify,
+                pending_notify,
             } => {
+                self.can_redo = can_redo;
+                self.language = language;
+                self.auto_notify = auto_notify;
+                self.pending_notify = pending_notify;
                 for cell in &cells {
                     self.incoming.insert(cell.id.clone(), cell.source.clone());
                 }
@@ -170,7 +193,9 @@ impl Tab {
                 origin,
                 dirty,
                 can_undo,
+                can_redo,
             } => {
+                self.can_redo = can_redo;
                 let mut by_id: HashMap<String, CellView> =
                     self.cells.drain(..).map(|c| (c.id.clone(), c)).collect();
                 for cell in cells {
@@ -200,7 +225,23 @@ impl Tab {
             NotebookEvent::Conflict => self.conflict = true,
             NotebookEvent::Failed { error } => self.notice = Some(error),
             NotebookEvent::Kernels { candidates } => self.candidates = candidates,
-            NotebookEvent::Kernel { state, label } => {
+            NotebookEvent::ServerKernels { url, kernels } => self.server = Some((url, kernels)),
+            NotebookEvent::Widget { widget, change } => self.widgets.apply(widget, change),
+            NotebookEvent::Notify { auto, pending } => {
+                self.auto_notify = auto;
+                self.pending_notify = pending;
+            }
+            NotebookEvent::Kernel {
+                state,
+                label,
+                language,
+            } => {
+                if !matches!(state, KernelState::Idle | KernelState::Busy) {
+                    self.widgets.clear();
+                }
+                if language.is_some() {
+                    self.language = language;
+                }
                 if let KernelState::Dead { tail, .. } = &state
                     && !tail.is_empty()
                 {
