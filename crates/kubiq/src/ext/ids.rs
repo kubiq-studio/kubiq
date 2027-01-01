@@ -263,12 +263,14 @@ pub const TITLEBAR_ITEM: SlotId = SlotId::new("titlebar-item");
 // ── The extension panel container (`ext::panel`, `D265`) ────────────
 
 /// The panels an edition draws (`PanelKind::Extension`) — one group. The base holds
-/// the figure tab, the canvas tab and the kitchen sink's demo panel.
+/// the figure tab, the canvas tab, the chart tab and the kitchen sink's demo panel.
 pub const EXT_PANEL: SlotId = SlotId::new("ext-panel");
 /// The tab of a figure that an agent in a terminal pane drew.
 pub const FIGURE_PANEL: SlotId = SlotId::new("kubiq.figure");
 /// The tab of an agent's canvas.
 pub const CANVAS_PANEL: SlotId = SlotId::new("kubiq.canvas");
+/// The tab of a notebook's interactive chart.
+pub const CHART_PANEL: SlotId = SlotId::new("kubiq.chart");
 /// The panels that a space puts in the docks, one spec for each side of the window.
 pub const SPACE_LEFT: SlotId = SlotId::new("kubiq.space-left");
 pub const SPACE_RIGHT: SlotId = SlotId::new("kubiq.space-right");

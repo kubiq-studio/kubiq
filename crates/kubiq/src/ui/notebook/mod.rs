@@ -12,7 +12,10 @@
 //! zoom. The header carries the kernel, its controls, the agent policy and the bound agent; a
 //! banner offers the `ipykernel` choices when no interpreter has it. Keys: `ui::cells::keys`.
 
-mod outputs;
+pub(crate) mod chart;
+pub(crate) mod outputs;
+mod table;
+mod widgets;
 
 use std::rc::Rc;
 
