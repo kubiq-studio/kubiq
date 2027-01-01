@@ -316,9 +316,7 @@ pub fn start(launch: Launch, tag: u64, events: flume::Sender<Tagged>) -> Result<
         &kubiq_notebook::connection_file(ports, &key_text, &launch.spec.display_name),
     )
     .map_err(|e| format!("Connection file not written: {e}"))?;
-    let argv = launch
-        .spec
-        .launch_argv(&connection_file.to_string_lossy(), "");
+    let argv = launch.spec.launch_argv(&connection_file.to_string_lossy());
     let mut cmd = Command::new(&argv[0]);
     cmd.args(&argv[1..])
         .current_dir(&launch.cwd)

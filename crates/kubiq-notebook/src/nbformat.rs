@@ -115,6 +115,18 @@ impl Cell {
         }
     }
 
+    /// The whole cell (source, outputs, metadata, and every key of its file) under another id.
+    /// A later `update_display_data` reaches the cell that was copied, not the copy.
+    pub fn copy(&self, id: String) -> Cell {
+        let mut cell = self.clone();
+        cell.id = id;
+        cell.id_minted = false;
+        for out in &mut cell.outputs {
+            out.display_id = None;
+        }
+        cell
+    }
+
     fn serialize(&self, write_id: bool) -> Json {
         let mut obj = self.raw.clone();
         obj.set("cell_type", Json::str(self.kind.as_str()));
@@ -299,7 +311,8 @@ impl NotebookFile {
             Json::Arr(self.cells.iter().map(|c| c.serialize(write_ids)).collect()),
         );
         root.set("metadata", self.metadata.clone());
-        let minor = if write_ids {
+        // A cell id belongs to 4.5: an edited file holds the ids of the cells that were added.
+        let minor = if write_ids || (edited && !self.cells.is_empty()) {
             self.nbformat_minor.max(5)
         } else {
             self.nbformat_minor

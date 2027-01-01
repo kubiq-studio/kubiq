@@ -151,6 +151,10 @@ pub fn platform() -> Platform {
                     .collect()
             })
             .unwrap_or_default(),
+        env_prefixes: ["VIRTUAL_ENV", "CONDA_PREFIX"]
+            .into_iter()
+            .filter_map(var)
+            .collect(),
         appdata: var("APPDATA"),
         programdata: var("PROGRAMDATA"),
     }
