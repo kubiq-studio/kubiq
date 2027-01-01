@@ -30,9 +30,28 @@ pub fn inline_lines() -> usize {
     INLINE_LINES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Images decoded from base64, by the hash of the text, so a frame decodes nothing.
+/// Images decoded from base64, by the hash of the text, so a frame decodes nothing. The hash of a
+/// large image is itself work, so a frame finds it by [`Place`]: the text is hashed once for each
+/// place it stands at.
 #[derive(Default)]
-struct Images(HashMap<u64, Option<Arc<gpui::Image>>>);
+struct Images {
+    decoded: HashMap<u64, Option<Arc<gpui::Image>>>,
+    places: HashMap<Place, u64>,
+}
+
+/// Where a text stands and a few of its bytes, read in constant time. The bytes tell two texts of
+/// one length apart when the second took the first one's memory.
+type Place = (usize, usize, u64);
+
+fn place(s: &str) -> Place {
+    let bytes = s.as_bytes();
+    let mut h = DefaultHasher::new();
+    let step = (bytes.len() / 32).max(1);
+    for at in (0..bytes.len()).step_by(step) {
+        bytes[at..(at + 8).min(bytes.len())].hash(&mut h);
+    }
+    (bytes.as_ptr() as usize, bytes.len(), h.finish())
+}
 
 impl Global for Images {}
 
@@ -44,9 +63,15 @@ fn hash(s: &str) -> u64 {
 
 /// The image a base64 payload decodes to, cached.
 pub fn image(cx: &mut App, mime: &str, base64: &str) -> Option<Arc<gpui::Image>> {
-    let key = hash(base64);
     let cache = cx.default_global::<Images>();
-    if let Some(found) = cache.0.get(&key) {
+    if cache.places.len() > 4096 {
+        cache.places.clear();
+    }
+    let key = *cache
+        .places
+        .entry(place(base64))
+        .or_insert_with(|| hash(base64));
+    if let Some(found) = cache.decoded.get(&key) {
         return found.clone();
     }
     let format = match mime {
@@ -62,31 +87,49 @@ pub fn image(cx: &mut App, mime: &str, base64: &str) -> Option<Arc<gpui::Image>>
         kubiq_notebook::output::base64_decode(base64)
     };
     let decoded = bytes.map(|b| Arc::new(gpui::Image::from_bytes(format, b)));
-    if cache.0.len() > 512 {
-        cache.0.clear();
+    if cache.decoded.len() > 512 {
+        cache.decoded.clear();
     }
-    cache.0.insert(key, decoded.clone());
+    cache.decoded.insert(key, decoded.clone());
     decoded
 }
 
+/// The name the highlighter knows a language by: what a fence and the zoom dialog take.
+#[cfg(not(target_family = "wasm"))]
+pub fn language_name(language: crate::state::editor::FileLanguage) -> &'static str {
+    crate::ui::editor::highlighter_language(language).name()
+}
+
+/// A browser build has no grammar: every language is plain text.
+#[cfg(target_family = "wasm")]
+pub fn language_name(_: crate::state::editor::FileLanguage) -> &'static str {
+    "text"
+}
+
 /// A fence that the text itself does not close.
-fn fenced(text: &str) -> String {
+fn fenced(text: &str, language: &str) -> String {
     let mut fence = "```".to_string();
     while text.contains(&fence) {
         fence.push('`');
     }
-    format!("{fence}text\n{text}\n{fence}")
+    format!("{fence}{language}\n{text}\n{fence}")
 }
 
 /// The zoom button, top right of a block, shown on hover.
-fn zoom_button(id: String, title: String, facts: String, text: String) -> AnyElement {
+fn zoom_button(
+    id: String,
+    title: String,
+    facts: String,
+    text: String,
+    language: Option<&'static str>,
+) -> AnyElement {
     kit::icon_button_if(
         gpui::ElementId::Name(format!("{id}-zoom").into()),
         IconName::Maximize,
         "Zoom (F)",
         true,
         move |_, _, cx| {
-            super::zoom::open_text(cx, title.clone(), facts.clone(), text.clone(), None);
+            super::zoom::open_text(cx, title.clone(), facts.clone(), text.clone(), language);
         },
     )
     .absolute()
@@ -109,20 +152,8 @@ pub fn text_block(
     text: String,
     tone: gpui::Rgba,
 ) -> AnyElement {
-    text_block_with(id, title, facts, text, tone, false)
-}
-
-/// [`text_block`], with `tight` asking for half the code block's vertical padding and room on the
-/// right for the zoom button (the runbook's commands and runs).
-pub fn text_block_with(
-    id: String,
-    title: String,
-    facts: String,
-    text: String,
-    tone: gpui::Rgba,
-    tight: bool,
-) -> AnyElement {
-    text_block_marked(id, title, facts, text, tone, tight, None)
+    let text = text.trim_end_matches('\n').to_string();
+    text_block_marked(id, title, facts, text, tone, true, None)
 }
 
 /// What a text block highlights while a find is open: every match of `query` under `options`, and
@@ -182,7 +213,8 @@ impl Marks {
     }
 }
 
-/// [`text_block_with`], with the find's matches highlighted when `marks` is given.
+/// A text block with the find's matches highlighted when `marks` is given. `tight` asks for half
+/// the code block's vertical padding and room on the right for the zoom button.
 pub fn text_block_marked(
     id: String,
     title: String,
@@ -190,6 +222,33 @@ pub fn text_block_marked(
     text: String,
     tone: gpui::Rgba,
     tight: bool,
+    marks: Option<&Marks>,
+) -> AnyElement {
+    block(id, title, facts, text, tone, tight, None, marks)
+}
+
+/// A `tight` text block highlighted as `language` ([`language_name`]): a cell's source.
+pub fn code_block(
+    id: String,
+    title: String,
+    facts: String,
+    text: String,
+    language: &'static str,
+    marks: Option<&Marks>,
+) -> AnyElement {
+    let tone = theme::text();
+    block(id, title, facts, text, tone, true, Some(language), marks)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn block(
+    id: String,
+    title: String,
+    facts: String,
+    text: String,
+    tone: gpui::Rgba,
+    tight: bool,
+    language: Option<&'static str>,
     marks: Option<&Marks>,
 ) -> AnyElement {
     let cap = inline_lines();
@@ -215,14 +274,16 @@ pub fn text_block_marked(
             Some(marks) => marks.painted(&shown, tight),
             None => TextView::markdown(
                 gpui::ElementId::Name(format!("{id}-text").into()),
-                fenced(&shown),
+                fenced(&shown, language.unwrap_or("text")),
             )
             .selectable(true)
+            // The zoom button sits in this corner: no language name under it.
+            .code_block_actions(|_, _, _| gpui::Empty)
             .text_size(theme::font(Family::Content, Role::Body))
-            .when(tight, |view| view.style(tight_style()))
+            .when(tight, |view| view.style(tight_style(tone)))
             .into_any_element(),
         })
-        .child(zoom_button(id, title, facts, text))
+        .child(zoom_button(id, title, facts, text, language))
         .into_any_element()
 }
 
@@ -297,9 +358,10 @@ pub fn numbered_block(
                             Some(marks) => marks.painted(&text, true),
                             None => TextView::markdown(
                                 gpui::ElementId::Name(format!("{id}-text-{at}").into()),
-                                fenced(&text),
+                                fenced(&text, "text"),
                             )
                             .selectable(true)
+                            .code_block_actions(|_, _, _| gpui::Empty)
                             .text_size(size)
                             .style(numbered_style())
                             .into_any_element(),
@@ -342,7 +404,7 @@ pub fn numbered_block(
         .text_color(tone)
         .cursor_text()
         .children(parts)
-        .child(zoom_button(id, title, facts, all))
+        .child(zoom_button(id, title, facts, all, None))
         .into_any_element()
 }
 
@@ -356,8 +418,10 @@ fn numbered_style() -> TextViewStyle {
 /// The code block of a [`text_block_with`] `tight` block: the editor's mono face and size
 /// (`Content`/`Body`) at the Markdown view's code line height, half the usual padding above and
 /// below (the spacing scale's `1.5`, `2`), and the zoom button's width kept clear on the right.
-fn tight_style() -> TextViewStyle {
-    TextViewStyle::default().code_block(tight_code())
+fn tight_style(tone: gpui::Rgba) -> TextViewStyle {
+    let mut code = tight_code();
+    code.text.color = Some(tone.into());
+    TextViewStyle::default().code_block(code)
 }
 
 /// The code block refinement [`tight_style`] applies.
@@ -397,9 +461,12 @@ pub fn image_block(
     div()
         .id(gpui::ElementId::Name(id.into()))
         .cursor_pointer()
+        .w_full()
+        .min_w(px(0.))
         .max_h(px(max_height))
         .child(
             img(image)
+                .max_w_full()
                 .max_h(px(max_height))
                 .object_fit(ObjectFit::ScaleDown),
         )
@@ -427,4 +494,21 @@ pub fn placeholder(id: String, mimes: &[&str], plain: Option<&str>) -> AnyElemen
         ));
     }
     col.into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_place_tells_two_texts_apart_without_reading_them() {
+        let one = "a".repeat(100_000);
+        let mut two = one.clone();
+        assert_eq!(place(&one), place(&one));
+        assert_ne!(place(&one), place(&two));
+        // The same memory with another image of the same length in it.
+        let before = place(&two);
+        two.replace_range(40_000..90_000, &"b".repeat(50_000));
+        assert_ne!(before, place(&two));
+    }
 }

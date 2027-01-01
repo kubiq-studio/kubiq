@@ -6,8 +6,10 @@
 //! [`CONTEXT`] with `mode=command` or `mode=edit`, so a letter binding names `mode == command` and
 //! can never reach a key an editor is typing.
 //!
-//! Each kind answers the actions it has with `.on_action` on its own list element: the runbook
-//! maps the run keys to its gate, `0 0` is the notebook's alone.
+//! Each kind answers the actions it has with `.on_action` on its own list element, so this one
+//! table is what both viewers mean by a key. Two keys differ by kind: Enter runs a runbook's cell
+//! and edits a notebook's, as Jupyter does. The keys that change a notebook's cells (insert,
+//! delete, copy, move, a change of type) and `0 0` have no meaning in a runbook.
 
 use gpui::{KeyBinding, actions};
 
@@ -38,9 +40,20 @@ actions!(
         SelectPrev,
         CopyCell,
         CutCell,
+        /// V: paste below.
         PasteCell,
+        /// Shift-V.
+        PasteCellAbove,
+        /// Shift-D.
+        DuplicateCell,
+        /// Alt-Up, also while the cell is edited.
+        MoveCellUp,
+        /// Alt-Down, also while the cell is edited.
+        MoveCellDown,
         /// Undo the last notebook-level step.
         UndoCells,
+        /// Shift-Z.
+        RedoCells,
         /// `I I`.
         InterruptChord,
         /// `0 0`.
@@ -49,17 +62,17 @@ actions!(
         /// F: open the selected cell's output (or its source) in the zoom dialog.
         ZoomCell,
         SaveCells,
-        /// Cmd/Ctrl-F: the document's find bar (the runbook's).
+        /// Cmd/Ctrl-F: the document's find bar.
         FindInCells,
-        /// Left: collapse the selected cell, or its selected result (runbook).
+        /// Left: collapse the selected cell, or its selected result.
         CollapseSelected,
-        /// Right: expand the selected cell, or its selected result (runbook).
+        /// Right: expand the selected cell, or its selected result.
         ExpandSelected,
-        /// Shift-Down: expand the cell and select its first result (runbook).
+        /// Shift-Down: expand the cell and select its first result.
         EnterResults,
-        /// Escape: leave results mode, or cancel the run confirmation (runbook).
+        /// Escape: leave results mode, or cancel a runbook's run confirmation.
         Back,
-        /// Cmd/Ctrl-Shift-N: the runbook's go-to-cell popover.
+        /// Cmd/Ctrl-Shift-N: the navigator.
         GoToCell,
     ]
 );
@@ -78,6 +91,10 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("alt-enter", RunInsert, any),
         KeyBinding::new("alt-enter", RunInsert, edit),
         KeyBinding::new("escape", CommandMode, edit),
+        KeyBinding::new("alt-up", MoveCellUp, any),
+        KeyBinding::new("alt-up", MoveCellUp, edit),
+        KeyBinding::new("alt-down", MoveCellDown, any),
+        KeyBinding::new("alt-down", MoveCellDown, edit),
         KeyBinding::new(crate::ui::secondary!("s"), SaveCells, any),
         // Inside a cell's editor the editor's own search wins: it binds at a deeper context.
         KeyBinding::new(crate::ui::secondary!("f"), FindInCells, any),
@@ -98,7 +115,10 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("c", CopyCell, c),
         KeyBinding::new("x", CutCell, c),
         KeyBinding::new("v", PasteCell, c),
+        KeyBinding::new("shift-v", PasteCellAbove, c),
+        KeyBinding::new("shift-d", DuplicateCell, c),
         KeyBinding::new("z", UndoCells, c),
+        KeyBinding::new("shift-z", RedoCells, c),
         KeyBinding::new("i", InterruptChord, c),
         KeyBinding::new("0", RestartChord, c),
         KeyBinding::new("o", ToggleOutput, c),
@@ -110,4 +130,46 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(crate::ui::secondary!("shift-n"), GoToCell, c),
     ]);
     bindings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    /// No key means two things in one context: the later binding would silently win.
+    #[test]
+    fn a_key_has_one_meaning_in_each_context() {
+        let mut seen: HashMap<(String, String), String> = HashMap::new();
+        for b in key_bindings() {
+            let keys = b
+                .keystrokes()
+                .iter()
+                .map(|k| format!("{:?} {}", k.inner().modifiers, k.inner().key))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let context = b.predicate().map(|p| p.to_string()).unwrap_or_default();
+            let action = b.action().name().to_string();
+            if let Some(other) = seen.insert((keys.clone(), context.clone()), action.clone()) {
+                panic!("{keys} in {context} is {other} and {action}");
+            }
+        }
+    }
+
+    /// A letter acts on cells only in command mode, so it can never reach a key being typed.
+    #[test]
+    fn a_plain_key_needs_command_mode() {
+        for b in key_bindings() {
+            let plain = b.keystrokes().iter().all(|k| {
+                let m = k.inner().modifiers;
+                !m.control && !m.alt && !m.platform && k.inner().key.len() == 1
+            });
+            let context = b.predicate().map(|p| p.to_string()).unwrap_or_default();
+            assert!(
+                !plain || context.contains("mode"),
+                "{:?} types in {context}",
+                b.keystrokes()
+            );
+        }
+    }
 }

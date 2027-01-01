@@ -167,6 +167,19 @@ pub fn agent_name(app: &AppState, agent: AgentId, cx: &gpui::App) -> Option<Stri
     })
 }
 
+/// What the agent with this id, as the host's text of it, is called in this project.
+pub fn named(app: &AppState, agent: &str, cx: &gpui::App) -> String {
+    app.open_project(cx)
+        .and_then(|open| {
+            open.work
+                .agents
+                .iter()
+                .find(|a| a.id.to_string() == agent)
+                .map(|a| a.title_or_handle().to_string())
+        })
+        .unwrap_or_else(|| "An agent".into())
+}
+
 /// Beside the bound agent: the auto-send switch, and while it is off the Notify button with the
 /// count of queued events as a badge. Icon buttons, the words in their tooltips.
 #[allow(clippy::too_many_arguments)]
