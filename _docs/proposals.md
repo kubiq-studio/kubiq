@@ -5,7 +5,7 @@ kind: meta
 status: current
 summary: The index of every proposal under `inbox/`, grouped by what the tree holds — implemented, partially implemented, or proposed only — with one line on where each one stands.
 read_when: you want to know whether an idea has a proposal, how much of it is built, or which proposal to pick up next
-updated: 2026-12-27
+updated: 2027-01-02
 verified: 2026-12-24
 depends_on: [meta-librarian]
 ---
@@ -19,7 +19,7 @@ The folder states the status:
 |---|---|---|
 | `inbox/completed/` | Implemented. The shape can differ from the text | 18, and 21 finished working notes |
 | `inbox/partial/` | Partially implemented. A block at the top lists what is done and what is missing | 46 |
-| `inbox/backlog/` | Proposed only. No part is in the tree | 16 |
+| `inbox/backlog/` | Proposed only. No part is in the tree | 17 |
 
 A proposal is a record of a design. It does not own facts about the product. The features and tech
 documents own them. Open work on a proposal also has rows in [`backlog.md`](./backlog.md).
@@ -89,6 +89,7 @@ commit. Then update its row here. When the status changes, move the file and its
 | [block future incompatibility — alternatives](./inbox/backlog/block-future-incompatibility.md) | Options to remove the `block 0.1.6` Rust future-incompatibility warning, with a small vendored patch recommended. | Nothing is built. `vendor/` has no `block` patch, and `Cargo.lock` still has `block 0.1.6`. |
 | [Custom tests as QA checks (HTTP, SQL, script) that agents author and Kubiq executes](./inbox/backlog/qa-checks-proposal.md) | Declarative `http`, `sql` and `script` checks that agents write and Kubiq runs without a test framework. | Nothing is built. Searched for check kinds, `check_propose`, `check_run` and check files. The test worker it builds on exists. |
 | [Dynamic workspaces, a scriptable workbench](./inbox/backlog/dynamic-workspace-proposal.md) | Spaces: user or agent built dynamic workspaces with their own panels, scripts and data. | Nothing is built. Searched for a `kubiq-space` crate, `space.toml`, `.kubiqspace`, `SpaceHost` and `PanelKind::Space`. |
+| [Kubiq Server, a host for several users that keeps work alive](./inbox/backlog/server-host-proposal.md) | A solo server with a passphrase, a team server with OIDC and one isolated host per seat, local and remote work side by side, teleport of work in progress, and a browser interface. | Nothing is built. Searched for OIDC in the host, a passphrase login, a resume key in `client_gone`, and teleport. The remote listener, its TLS and the WebAssembly build of the interface exist. |
 | [Many interfaces on one host](./inbox/backlog/tui/multi-attach-proposal.md) | What a host owes several attached interfaces: a write lease per pane, one geometry, a first frame for a joiner and safe disconnect. | Nothing is built. Panes have one owner, and `client_gone` still stops them. |
 | [Resolve and save credentials through a password manager](./inbox/backlog/password-manager-proposal.md) | Typed secret references resolved at launch from the environment, the keychain, 1Password or a command, with screens to pick and save them. | Nothing is built. Searched for `SecretRef`, `SecretResolver`, 1Password, Bitwarden, `op://` and `secret_providers`. `G413` is open. |
 | [The terminal interface — first release, key map, phases](./inbox/backlog/tui/tui-release-scope.md) | Scope of a first terminal interface release: command palette, screens, key model, exclusions and phases. | Nothing is built. Searched for a terminal interface crate and its binary target. |
